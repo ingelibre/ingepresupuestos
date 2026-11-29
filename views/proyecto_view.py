@@ -5857,18 +5857,16 @@ class ProyectoView(QWidget):
         dec = get_decimales_ppto()
         cd_all = totales.get('cd', total) if totales else total
         filas = [(tr("Costo directo (todos los sub-presupuestos)"), cd_all)]
-        nombre_total = tr("Total")
+        # El mismo rótulo que el «Resumen de costos» del Pie (y los reportes).
+        nombre_total = tr("PRESUPUESTO TOTAL")
         try:
-            from core.pie import calcular_pie
+            from core.pie import calcular_pie, nombre_total as _nombre_total
+            nombre_total = _nombre_total(self.pid, nombre_total)
             conn = get_db()
             try:
                 lineas, _t = calcular_pie(conn, self.pid, cd_all)
-                row = conn.execute("SELECT total_nombre FROM proyectos WHERE id=?",
-                                   (self.pid,)).fetchone()
             finally:
                 conn.close()
-            if row and (row['total_nombre'] or '').strip():
-                nombre_total = row['total_nombre'].strip()
             for l in lineas or []:
                 if l['tipo'] != 'subtotal':
                     filas.append((l['nombre'], l['valor']))
@@ -7416,6 +7414,26 @@ class ProyectoView(QWidget):
         """Llamado tras drag & drop: recarga colores y totales sin perder la selección."""
         self.recargar_partidas()   # conserva la selección
         self.actualizar_total()
+        self._refrescar_titulo_partida()
+
+    def _refrescar_titulo_partida(self):
+        """Mover o cambiar de nivel renumera: el rótulo «ítem  descripción»
+        del ACU, Especificaciones y Metrados seguía con el código viejo
+        (01.04.01 tras volver a 01.05 con Shift+Tab)."""
+        pid = self._partida_actual_id
+        if not pid:
+            return
+        conn = get_db()
+        row = conn.execute("SELECT item, descripcion, es_subanalisis FROM partidas"
+                           " WHERE id=?", (pid,)).fetchone()
+        conn.close()
+        if not row:
+            return
+        titulo = f"{row['item']}  {row['descripcion']}"
+        if row['es_subanalisis']:
+            titulo = tr("Sub-partida {titulo}").format(titulo=titulo)
+        for lbl in (self.lbl_acu_titulo, self.lbl_spec_titulo, self.lbl_met_titulo):
+            lbl.setText(titulo)
 
     def _deseleccionar(self):
         self.tree.clearSelection()
@@ -7616,6 +7634,12 @@ class ProyectoView(QWidget):
         bb.accepted.connect(dlg.accept)
         bb.button(QDialogButtonBox.Close).clicked.connect(dlg.accept)
         vl.addWidget(bb)
+        # El alto fijo de 540 recortaba las descripciones de dos líneas con
+        # el perfil PowerCost (seis filas más por F6–F11): se pide el alto
+        # que el contenido necesita a ese ancho, sin pasar de la pantalla.
+        alto = vl.totalHeightForWidth(dlg.width())
+        pantalla = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        dlg.resize(dlg.width(), max(dlg.height(), min(alto, pantalla.height() - 60)))
         dlg.exec()
 
     def _on_partida_seleccionada(self, current, previous):
@@ -7859,7 +7883,8 @@ class ProyectoView(QWidget):
             menu.addSeparator()
             _n = len(pids_impr)
             menu.addAction(
-                tr("Imprimir") + f" {_n} partida{'s' if _n != 1 else ''}…",
+                tr("Imprimir 1 partida…") if _n == 1
+                else tr("Imprimir {n} partidas…").format(n=_n),
                 lambda: self._imprimir_seleccion(pids_impr)
             )
         menu.exec(self.tree.mapToGlobal(pos))
@@ -12554,7 +12579,7 @@ class ProyectoView(QWidget):
         """QMenu del botón "?" del topbar. Reúne ayuda, info del producto y
         acciones de licencia/actualización."""
         from PySide6.QtWidgets import QMenu
-        from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+        from PySide6.QtGui import QAction, QDesktopServices
         from PySide6.QtCore import QUrl
         menu = QMenu(self)
 
@@ -12562,8 +12587,10 @@ class ProyectoView(QWidget):
         a_manual.triggered.connect(self._ayuda_manual)
         menu.addAction(a_manual)
 
-        a_atajos = QAction(tr("Atajos de teclado…"), self)
-        a_atajos.setShortcut(QKeySequence("F1"))
+        # F1 ya es un QShortcut de la ventana (`_mostrar_atajos`): si la
+        # acción también lo registrara, Qt lo vería ambiguo y no abriría
+        # ninguno. La tecla solo se rotula.
+        a_atajos = QAction(tr("Atajos de teclado…") + "\tF1", self)
         a_atajos.triggered.connect(self._mostrar_atajos)
         menu.addAction(a_atajos)
 

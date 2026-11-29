@@ -208,3 +208,16 @@ def test_configuracion_tiene_catalogos_y_datos():
     v.set_tab('datos')
     assert v._menu.currentItem().data(Qt.UserRole) == 'catalogos'
     assert hasattr(v, '_btn_base_limpia') and len(v._botones_catalogos) == 5
+
+
+def test_gestor_de_unidades_no_corta_los_rotulos():
+    """«Gastos generales» salía cortado con el ancho por defecto."""
+    from views.catalogo_usos_dialog import GestorUnidadesCatalogoDialog
+    g = GestorUnidadesCatalogoDialog()
+    g.show()
+    QApplication.processEvents()
+    cab = g.tbl.horizontalHeader()
+    for c in range(1, g.tbl.columnCount()):
+        rotulo = g.tbl.horizontalHeaderItem(c).text()
+        assert cab.sectionSize(c) >= cab.sectionSizeHint(c), rotulo
+    g.close()

@@ -106,6 +106,26 @@ def test_ningun_titulo_solo_al_pie(pid, escala, e, tmp_path):
         assert filas and 'PARTIDA ' in filas[-1], (e, i, filas[-3:])
 
 
+@pytest.mark.parametrize('e', ['100', '90', '75'])
+@pytest.mark.parametrize('tipo', ['presupuesto', 'presupuesto_cerrado',
+                                  'presupuesto_formula'])
+def test_el_titulo_empujado_se_lleva_su_monto(pid, escala, e, tipo, tmp_path):
+    """Al empujar un título a la hoja siguiente, su monto va con él. El salto
+    va en la celda Ítem+Descripción y Qt solo movía esa celda: el monto
+    quedaba solo al pie de la hoja anterior («33,264.79» sin título)."""
+    import re
+    escala(e)
+    ruta = tmp_path / 'ppto.pdf'
+    pr.generar_pdf_archivo(tipo, pid, str(ruta))
+    from pypdf import PdfReader
+    hojas = [p.extract_text(extraction_mode='layout') or ''
+             for p in PdfReader(ruta).pages]
+    for i, h in enumerate(hojas[1:], 2):            # la 1 es la portada
+        sueltos = [ln for ln in h.splitlines()
+                   if re.fullmatch(r'\s*(S/\s*)?[\d,]+\.\d\d\s*', ln)]
+        assert not sueltos, (tipo, e, i, sueltos)
+
+
 def test_lo_que_no_cabe_en_una_hoja_se_deja_partir():
     """Un bloque más alto que la hoja no se empuja (dejaría una hoja casi en
     blanco); uno pequeño que cruzaría el corte, sí."""

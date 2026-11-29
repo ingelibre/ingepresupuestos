@@ -197,6 +197,62 @@ def test_f1_muestra_el_perfil_activo(monkeypatch):
     atajos.set_perfil(atajos.PREDETERMINADO)
 
 
+def test_f1_de_verdad_abre_los_atajos(monkeypatch):
+    """Pulsar F1 abre el diálogo. La acción «Atajos de teclado…» del menú
+    «?» también registraba F1 y Qt, con dos dueños, no disparaba ninguno
+    («Ambiguous shortcut overload: F1»)."""
+    from PySide6.QtGui import QAction
+    vistas = []
+    monkeypatch.setattr(ProyectoView, '_mostrar_atajos',
+                        lambda self: vistas.append(self))
+    v = _vista()
+    arbol = _con_foco(v)
+    QTest.keyClick(arbol, Qt.Key_F1)
+    assert vistas == [v]
+    assert not [a for a in v.findChildren(QAction)
+                if a.shortcut().toString() == 'F1']
+
+
+def test_los_atajos_no_recortan_las_descripciones(monkeypatch):
+    """Con PowerCost (F6–F11, seis filas más) el alto fijo de 540 cortaba
+    las descripciones de dos líneas («Reporte: Resumen Ejecutivo»)."""
+    from PySide6.QtWidgets import QDialog, QLabel
+    v = _vista()
+    atajos.set_perfil('powercost')
+    v._aplicar_perfil_atajos()
+    cortadas = []
+
+    def _exec(dlg):
+        dlg.show()
+        QApplication.processEvents()
+        for lbl in dlg.findChildren(QLabel):
+            if lbl.wordWrap() and lbl.height() < lbl.heightForWidth(lbl.width()):
+                cortadas.append(lbl.text())
+        dlg.close()
+    monkeypatch.setattr(QDialog, 'exec', _exec)
+    v._mostrar_atajos()
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    assert not cortadas, cortadas
+
+
+def test_cambiar_de_nivel_actualiza_el_rotulo_del_acu():
+    """Tab / Shift+Tab renumeran la partida: el rótulo del ACU seguía con el
+    código de antes."""
+    v = _vista()
+    pid = _id_de('01.05')
+    arbol = _con_foco(v)
+    _seleccionar(v, pid)
+    v._on_partida_seleccionada(v._id_to_item[pid], None)
+    QTest.keyClick(arbol, Qt.Key_Tab)
+    nuevo = {i: it for i, it in _items().items()}[pid]
+    assert nuevo != '01.05'
+    assert v.lbl_acu_titulo.text().startswith(nuevo + ' '), v.lbl_acu_titulo.text()
+    _seleccionar(v, pid)
+    QTest.keyClick(arbol, Qt.Key_Backtab, Qt.ShiftModifier)
+    assert _items()[pid] == '01.05'
+    assert v.lbl_acu_titulo.text().startswith('01.05 '), v.lbl_acu_titulo.text()
+
+
 def test_configuracion_elige_el_perfil():
     from views.configuracion_view import ConfiguracionView
     atajos.set_perfil(atajos.PREDETERMINADO)
@@ -344,6 +400,8 @@ def test_el_total_de_arriba_dice_que_es():
     _, tot = d.calcular_totales(PID)
     from utils.formatting import fmt
     assert fmt(tot['cd'], v._moneda, d.get_decimales_ppto()) in tip
+    # La última línea se llama como en el Resumen de costos del Pie.
+    assert 'PRESUPUESTO TOTAL' in tip, tip
 
 
 def teardown_module(_m):

@@ -3294,5 +3294,8 @@
  "Línea gruesa": "Thick line",
  "Línea doble": "Double line",
  "Separador debajo": "Separator below",
- "poner separadores": "add separators"
+ "poner separadores": "add separators",
+ "No hay clave API configurada.": "No API key configured.",
+ "Imprimir 1 partida…": "Print 1 item…",
+ "Imprimir {n} partidas…": "Print {n} items…"
 }
