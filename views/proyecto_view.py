@@ -7616,6 +7616,12 @@ class ProyectoView(QWidget):
         bb.accepted.connect(dlg.accept)
         bb.button(QDialogButtonBox.Close).clicked.connect(dlg.accept)
         vl.addWidget(bb)
+        # El alto fijo de 540 recortaba las descripciones de dos líneas con
+        # el perfil PowerCost (seis filas más por F6–F11): se pide el alto
+        # que el contenido necesita a ese ancho, sin pasar de la pantalla.
+        alto = vl.totalHeightForWidth(dlg.width())
+        pantalla = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        dlg.resize(dlg.width(), max(dlg.height(), min(alto, pantalla.height() - 60)))
         dlg.exec()
 
     def _on_partida_seleccionada(self, current, previous):
@@ -12554,7 +12560,7 @@ class ProyectoView(QWidget):
         """QMenu del botón "?" del topbar. Reúne ayuda, info del producto y
         acciones de licencia/actualización."""
         from PySide6.QtWidgets import QMenu
-        from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+        from PySide6.QtGui import QAction, QDesktopServices
         from PySide6.QtCore import QUrl
         menu = QMenu(self)
 
@@ -12562,8 +12568,10 @@ class ProyectoView(QWidget):
         a_manual.triggered.connect(self._ayuda_manual)
         menu.addAction(a_manual)
 
-        a_atajos = QAction(tr("Atajos de teclado…"), self)
-        a_atajos.setShortcut(QKeySequence("F1"))
+        # F1 ya es un QShortcut de la ventana (`_mostrar_atajos`): si la
+        # acción también lo registrara, Qt lo vería ambiguo y no abriría
+        # ninguno. La tecla solo se rotula.
+        a_atajos = QAction(tr("Atajos de teclado…") + "\tF1", self)
         a_atajos.triggered.connect(self._mostrar_atajos)
         menu.addAction(a_atajos)
 

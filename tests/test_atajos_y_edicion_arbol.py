@@ -197,6 +197,44 @@ def test_f1_muestra_el_perfil_activo(monkeypatch):
     atajos.set_perfil(atajos.PREDETERMINADO)
 
 
+def test_f1_de_verdad_abre_los_atajos(monkeypatch):
+    """Pulsar F1 abre el diálogo. La acción «Atajos de teclado…» del menú
+    «?» también registraba F1 y Qt, con dos dueños, no disparaba ninguno
+    («Ambiguous shortcut overload: F1»)."""
+    from PySide6.QtGui import QAction
+    vistas = []
+    monkeypatch.setattr(ProyectoView, '_mostrar_atajos',
+                        lambda self: vistas.append(self))
+    v = _vista()
+    arbol = _con_foco(v)
+    QTest.keyClick(arbol, Qt.Key_F1)
+    assert vistas == [v]
+    assert not [a for a in v.findChildren(QAction)
+                if a.shortcut().toString() == 'F1']
+
+
+def test_los_atajos_no_recortan_las_descripciones(monkeypatch):
+    """Con PowerCost (F6–F11, seis filas más) el alto fijo de 540 cortaba
+    las descripciones de dos líneas («Reporte: Resumen Ejecutivo»)."""
+    from PySide6.QtWidgets import QDialog, QLabel
+    v = _vista()
+    atajos.set_perfil('powercost')
+    v._aplicar_perfil_atajos()
+    cortadas = []
+
+    def _exec(dlg):
+        dlg.show()
+        QApplication.processEvents()
+        for lbl in dlg.findChildren(QLabel):
+            if lbl.wordWrap() and lbl.height() < lbl.heightForWidth(lbl.width()):
+                cortadas.append(lbl.text())
+        dlg.close()
+    monkeypatch.setattr(QDialog, 'exec', _exec)
+    v._mostrar_atajos()
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    assert not cortadas, cortadas
+
+
 def test_configuracion_elige_el_perfil():
     from views.configuracion_view import ConfiguracionView
     atajos.set_perfil(atajos.PREDETERMINADO)
