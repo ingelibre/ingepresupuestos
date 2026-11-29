@@ -179,16 +179,121 @@ def _filas_01():
     return rows
 
 
-if __name__ == "__main__":
-    fallos = 0
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            try:
-                fn()
-                print(f"  OK  {name}")
-            except AssertionError as e:
-                fallos += 1
-                print(f"  FAIL {name}: {e}")
-    if os.path.exists(_tmpdb):
-        os.unlink(_tmpdb)
-    sys.exit(1 if fallos else 0)
+# ── 2. Esquema ▸ Contraer hasta el nivel N ───────────────────────────────────
+
+def _agregar_filas(filas):
+    """(item, es_titulo, descripción) en el Principal del proyecto."""
+    conn = d.get_db()
+    for item, es_tt, desc in filas:
+        conn.execute(
+            "INSERT INTO partidas (proyecto_id,item,descripcion,unidad,metrado,"
+            "precio_unitario,nivel,es_titulo,rendimiento) VALUES (?,?,?,?,1,10,?,?,1)",
+            (PID, item, desc, '' if es_tt else 'm3', len(item.split('.')), es_tt))
+    conn.commit()
+    conn.close()
+
+
+def _id_de(item: str) -> int:
+    conn = d.get_db()
+    row = conn.execute("SELECT id FROM partidas WHERE proyecto_id=? AND item=?"
+                       " AND sub_presupuesto_id IS NULL", (PID, item)).fetchone()
+    conn.close()
+    assert row, item
+    return row[0]
+
+
+def _vista_con_acarreo(mas_hondo=False) -> ProyectoView:
+    """El caso de Marco: «01 OBRAS PROVISIONALES» con partidas 01.01…01.07
+    y un subtítulo 01.08 ACARREO con sus partidas."""
+    _bd_fresca()
+    filas = [('01.08', 1, 'ACARREO'), ('01.08.01', 0, 'ACARREO DE MATERIAL')]
+    if mas_hondo:
+        filas += [('01.08.02', 1, 'ACARREO INTERNO'),
+                  ('01.08.02.01', 1, 'CON CARRETILLA'),
+                  ('01.08.02.01.01', 0, 'ARENA')]
+    _agregar_filas(filas)
+    v = ProyectoView(PID, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    return v
+
+
+def _visible(v, item) -> bool:
+    """A la vista: ni oculta ni dentro de un título cerrado."""
+    nodo = v._id_to_item[_id_de(item)]
+    if nodo.isHidden():
+        return False
+    p = nodo.parent()
+    while p is not None:
+        if p.isHidden() or not p.isExpanded():
+            return False
+        p = p.parent()
+    return True
+
+
+def _textos_menu(v, monkeypatch, disparar=None):
+    """Textos del menú del árbol («Sub ▸ acción»); `disparar` lo elige."""
+    from PySide6.QtWidgets import QMenu
+    import views.proyecto_view as pv
+    textos = []
+
+    def _junta(m, pref=''):
+        for a in m.actions():
+            if a.menu():
+                _junta(a.menu(), pref + a.text() + ' ▸ ')
+            elif a.text():
+                textos.append(pref + a.text())
+                if pref + a.text() == disparar:
+                    a.trigger()
+
+    class _Menu(QMenu):
+        def exec(self, *a):
+            _junta(self)
+
+    monkeypatch.setattr(pv, 'QMenu', _Menu)
+    v._menu_partida(v.tree.viewport().rect().center())
+    return textos
+
+
+def test_contraer_hasta_el_nivel_2_muestra_las_partidas_de_nivel_2():
+    v = _vista_con_acarreo()
+    v.mostrar_hasta_nivel(2, solo_titulos=False)
+    for it in ('01', '01.01', '01.03', '01.07', '01.08', '02', '02.01'):
+        assert _visible(v, it), it
+    assert not v._id_to_item[_id_de('01.08')].isExpanded()   # nivel 2 cerrado
+    assert not _visible(v, '01.08.01') and not _visible(v, '02.01.01')
+    # Sobrevive a una recarga (editar, recalcular).
+    v.recargar_partidas()
+    assert _visible(v, '01.03') and not _visible(v, '01.08.01')
+    v.mostrar_hasta_nivel(1, solo_titulos=False)
+    assert _visible(v, '01') and not _visible(v, '01.01')
+    v.mostrar_hasta_nivel(None)
+    assert _visible(v, '01.08.01')
+    v.deleteLater()
+
+
+def test_el_boton_de_niveles_sigue_mostrando_solo_titulos():
+    """El «≡» no cambia: el #6 pidió que un nivel muestre solo títulos."""
+    v = _vista_con_acarreo()
+    v.mostrar_hasta_nivel(2)
+    assert _visible(v, '01.08') and not _visible(v, '01.03')
+    v.deleteLater()
+
+
+def test_el_esquema_ofrece_todos_los_niveles_de_titulo(monkeypatch):
+    v = _vista_con_acarreo(mas_hondo=True)      # títulos hasta el nivel 4
+    textos = _textos_menu(v, monkeypatch, 'Esquema ▸ Contraer hasta el nivel 2')
+    for n in (1, 2, 3, 4):
+        assert f'Esquema ▸ Contraer hasta el nivel {n}' in textos, textos
+    assert 'Esquema ▸ Contraer hasta el nivel 5' not in textos
+    # La acción del menú es la de PowerCost (todas las filas ≤ N).
+    assert _visible(v, '01.03') and _visible(v, '01.08')
+    assert not _visible(v, '01.08.01')
+    v.deleteLater()
+
+
+def test_el_esquema_ofrece_al_menos_dos_niveles(monkeypatch):
+    v = _vista()                    # el seed: 02 → 02.01, dos niveles
+    textos = _textos_menu(v, monkeypatch)
+    assert 'Esquema ▸ Contraer hasta el nivel 2' in textos, textos
+    v.deleteLater()

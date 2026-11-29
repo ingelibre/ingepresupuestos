@@ -127,6 +127,26 @@ def expandir_hasta_nivel(root, nivel):
     _rec(root, 1)
 
 
+def contraer_hasta_nivel(root, nivel):
+    """«Esquema ▸ Contraer hasta el nivel N» (como PowerCost): se ven TODAS
+    las filas —títulos y partidas— de profundidad ≤ N; los títulos de
+    profundidad N quedan cerrados. `None` lo abre entero.
+
+    No es el «≡» (`expandir_hasta_nivel`), que por el #6 muestra solo
+    títulos. Con aquel, «hasta el nivel 2» bajo «01 OBRAS PROVISIONALES»
+    dejaba ver solo el subtítulo 01.08 y escondía sus partidas 01.01…01.07
+    (prueba en Windows, 29 nov 2026)."""
+    def _rec(item, prof):
+        for i in range(item.childCount()):
+            hijo = item.child(i)
+            hijo.setHidden(False)
+            if hijo.childCount():
+                hijo.setExpanded(nivel is None or prof < nivel)
+                _rec(hijo, prof + 1)
+
+    _rec(root, 1)
+
+
 # Alto común de los pies: árbol del presupuesto, ACU, Insumos y Metrados.
 ALTO_PIE = 46
 ALTO_MANIJA_CHAT = 4
@@ -5827,7 +5847,9 @@ class ProyectoView(QWidget):
         # El nivel elegido en «≡» sobrevive a la recarga: si no, cada edición
         # (o el botón recalcular) volvía a abrir el árbol entero.
         if getattr(self, '_nivel_visible', None) is not None:
-            expandir_hasta_nivel(self.tree.invisibleRootItem(), self._nivel_visible)
+            (contraer_hasta_nivel if getattr(self, '_nivel_esquema', False)
+             else expandir_hasta_nivel)(self.tree.invisibleRootItem(),
+                                        self._nivel_visible)
         elif getattr(self, '_rama_visible', None) in self._id_to_item:
             expandir_solo_rama(self.tree.invisibleRootItem(),
                                self._id_to_item[self._rama_visible])
@@ -7294,6 +7316,7 @@ class ProyectoView(QWidget):
         n_max = profundidad_titulos(self.tree.invisibleRootItem())
         act = m.addAction(tr("Todos"))
         act.setCheckable(True)
+        _nv = None if getattr(self, '_nivel_esquema', False) else self._nivel_visible
         act.setChecked(self._nivel_visible is None
                        and getattr(self, '_rama_visible', None) is None)
         act.triggered.connect(lambda: self.mostrar_hasta_nivel(None))
@@ -7304,9 +7327,9 @@ class ProyectoView(QWidget):
             a = QWidgetAction(m)
             a.setText(texto)
             a.setCheckable(True)
-            a.setChecked(self._nivel_visible == n)
+            a.setChecked(_nv == n)
             a.setDefaultWidget(_FilaNivelMenu(
-                texto, _nivel_fg(n), self._nivel_visible == n,
+                texto, _nivel_fg(n), _nv == n,
                 lambda n=n: self.mostrar_hasta_nivel(n), m))
             m.addAction(a)
         # PowerCost: «Expandir solo el título seleccionado».
@@ -7315,13 +7338,19 @@ class ProyectoView(QWidget):
                              self.expandir_solo_seleccion)
         a_rama.setEnabled(bool(self.tree.selectedItems()))
 
-    def mostrar_hasta_nivel(self, nivel):
+    def mostrar_hasta_nivel(self, nivel, solo_titulos: bool = True):
         """Abre el árbol hasta `nivel` (None = todo) y lo recuerda para las
         recargas. Si la partida seleccionada queda oculta, se mantiene
-        seleccionada: la búsqueda y la edición ya expanden sus ancestros."""
+        seleccionada: la búsqueda y la edición ya expanden sus ancestros.
+
+        `solo_titulos` es el «≡» (#6: solo títulos); False es «Esquema ▸
+        Contraer hasta el nivel N», que muestra todas las filas de
+        profundidad ≤ N (`contraer_hasta_nivel`)."""
         self._nivel_visible = nivel
+        self._nivel_esquema = not solo_titulos
         self._rama_visible = None
-        expandir_hasta_nivel(self.tree.invisibleRootItem(), nivel)
+        (expandir_hasta_nivel if solo_titulos else contraer_hasta_nivel)(
+            self.tree.invisibleRootItem(), nivel)
         self.tree.resizeColumnToContents(0)
 
     def expandir_solo_seleccion(self):
@@ -7415,14 +7444,22 @@ class ProyectoView(QWidget):
                 nodo.setData(0, Qt.UserRole + 2, tipo or None)
         self.tree.viewport().update()
 
+    MIN_NIVELES_ESQUEMA = 2
+
     def _menu_esquema(self, menu):
         """Submenú «Esquema» del menú del árbol (como PowerCost): contraer
-        hasta el nivel 1–4, expandir todo y expandir solo lo seleccionado."""
+        hasta el nivel N, expandir todo y expandir solo lo seleccionado.
+
+        Ofrece un nivel por cada nivel de título del árbol
+        (`profundidad_titulos`), con un mínimo de MIN_NIVELES_ESQUEMA: antes
+        el tope fijo en 4 (y en la práctica 1–3) no llegaba a los títulos
+        más hondos."""
         sub = menu.addMenu(tr("Esquema"))
-        n_max = min(profundidad_titulos(self.tree.invisibleRootItem()), 4)
+        n_max = max(profundidad_titulos(self.tree.invisibleRootItem()),
+                    self.MIN_NIVELES_ESQUEMA)
         for n in range(1, n_max + 1):
             sub.addAction(tr("Contraer hasta el nivel {n}").format(n=n),
-                          lambda n=n: self.mostrar_hasta_nivel(n))
+                          lambda n=n: self.mostrar_hasta_nivel(n, solo_titulos=False))
         if n_max:
             sub.addSeparator()
         sub.addAction(tr("Expandir todo"), lambda: self.mostrar_hasta_nivel(None))
