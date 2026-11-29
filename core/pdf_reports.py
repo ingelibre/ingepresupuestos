@@ -4873,6 +4873,7 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
     hechos = {}         # índice de regla -> deshacer()
     edicion = _Cursor(doc)
     perezoso_ya = []
+    directo = False     # ver más abajo, tras el plan
 
     def cambiar(fn, pos):
         # En modo perezoso Qt rehace solo un tramo tras el cambio, y los
@@ -4883,7 +4884,12 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
         desde = max(0, pos - 1)
         edicion.beginEditBlock()
         try:
-            if med.perezoso and not perezoso_ya:
+            if directo and stats['cambios'] == 1:
+                # Sin plan, el primer cambio suele ser el único: Qt rehace
+                # solo de ahí en adelante (en modo perezoso rehacía todo).
+                # Si viene otro, ese pasa a modo perezoso.
+                pass
+            elif med.perezoso and not perezoso_ya:
                 # Al primer cambio, a maquetación perezosa (antes no: si no
                 # hay nada que cambiar, la maquetación entera que ya está
                 # sirve). Como en `_a_perezoso`, marcando todo sucio.
@@ -4993,6 +4999,7 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
 
     plan = simular(0, 0.0) if med.perezoso else set()
     stats['plan'] = len(plan)
+    directo = not plan and sin_cabeceras is None
 
     def poner_plan():
         if sin_cabeceras is not None:
