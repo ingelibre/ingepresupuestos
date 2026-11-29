@@ -330,14 +330,14 @@ def _sembrar_valores(conn, serie: str) -> int:
     if int((row['valor'] if row else 0) or 0) >= VALORES_VERSION:
         return 0
     bloque = (_valores_oficiales().get('series') or {}).get(serie) or {}
-    n = 0
-    for f in _filas_de_bloque(serie, bloque):
-        conn.execute(
-            "INSERT OR IGNORE INTO indices_inei_valores "
-            "(codigo, serie, anio, mes, area, valor) VALUES (?,?,?,?,?,?)",
-            (f['codigo'], serie, f['anio'], f['mes'], f['area'], f['valor'])
-        )
-        n += 1
+    filas = [(f['codigo'], serie, f['anio'], f['mes'], f['area'], f['valor'])
+             for f in _filas_de_bloque(serie, bloque)]
+    # Un solo executemany: fila por fila eran ~36 000 execute en el primer
+    # arranque (benchmark del 29-11-2026).
+    conn.executemany(
+        "INSERT OR IGNORE INTO indices_inei_valores "
+        "(codigo, serie, anio, mes, area, valor) VALUES (?,?,?,?,?,?)", filas)
+    n = len(filas)
     conn.execute(
         "INSERT OR REPLACE INTO configuracion (clave, valor) VALUES (?,?)",
         (clave, str(VALORES_VERSION))
@@ -370,6 +370,11 @@ def refrescar_valores_oficiales(conn=None) -> int:
         if row and str(row['valor'] or '') == '1':
             return 0
         n = 0
+        # Lo guardado, leído de UNA vez: consultar valor por valor eran ~72 000
+        # SELECT en el primer arranque (benchmark del 29-11-2026).
+        guardado = {(r[0], r[1], r[2], r[3], r[4]): r[5] for r in conn.execute(
+            "SELECT codigo, serie, anio, mes, area, valor FROM indices_inei_valores")}
+        cambios = []
         for serie, bloque in (_valores_oficiales().get('series') or {}).items():
             areas = bloque.get('areas') or []
             for periodo, codigos in (bloque.get('datos') or {}).items():
@@ -381,17 +386,14 @@ def refrescar_valores_oficiales(conn=None) -> int:
                     for i, valor in enumerate(valores):
                         if valor is None or i >= len(areas):
                             continue
-                        cur = conn.execute(
-                            "SELECT valor FROM indices_inei_valores WHERE "
-                            "codigo=? AND serie=? AND anio=? AND mes=? AND area=?",
-                            (codigo, serie, anio, mes, areas[i])).fetchone()
-                        if cur is None or abs(cur['valor'] - float(valor)) < 0.005:
+                        cur = guardado.get((codigo, serie, anio, mes, areas[i]))
+                        if cur is None or abs(cur - float(valor)) < 0.005:
                             continue
-                        conn.execute(
-                            "UPDATE indices_inei_valores SET valor=? WHERE "
-                            "codigo=? AND serie=? AND anio=? AND mes=? AND area=?",
-                            (float(valor), codigo, serie, anio, mes, areas[i]))
-                        n += 1
+                        cambios.append((float(valor), codigo, serie, anio, mes, areas[i]))
+        conn.executemany(
+            "UPDATE indices_inei_valores SET valor=? WHERE "
+            "codigo=? AND serie=? AND anio=? AND mes=? AND area=?", cambios)
+        n += len(cambios)
         # La base Julio 1992 dejó de existir en diciembre de 2025: cualquier
         # valor suyo posterior es residuo de un import viejo y confunde al
         # mirar el histórico.
