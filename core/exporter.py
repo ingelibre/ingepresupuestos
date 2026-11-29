@@ -217,12 +217,20 @@ def _calcular_rubros_pie(conn, proyecto_id, cd):
 # ─── EXCEL: Fórmula Polinómica ────────────────────────────────────────────────
 
 @con_moneda_del_proyecto
-def exportar_formula_polinomica(proyecto_id):
+def exportar_formula_polinomica(proyecto_id, formula_id=None):
+    """Excel de UNA fórmula (la primera si no se dice cuál). Antes leía los
+    monomios de todo el proyecto: con dos fórmulas salían mezclados (#46)."""
+    from core.formula_polinomica import listar_formulas
+    formulas = listar_formulas(proyecto_id)
+    if formula_id is None:
+        formula_id = formulas[0]['id']
+    formula = next((f for f in formulas if f['id'] == formula_id), formulas[0])
     conn     = get_db()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
     monomios = conn.execute(
-        "SELECT * FROM formula_monomios WHERE proyecto_id=? ORDER BY orden",
-        (proyecto_id,)
+        "SELECT * FROM formula_monomios WHERE proyecto_id=? AND formula_id=? "
+        "ORDER BY orden, id",
+        (proyecto_id, formula_id)
     ).fetchall()
     conn.close()
 
@@ -247,6 +255,12 @@ def exportar_formula_polinomica(proyecto_id):
     ws.cell(r, 1, 'FÓRMULA POLINÓMICA').font      = Font(name='Inter', bold=True, italic=True, size=16)
     ws.cell(r, 1).alignment = al_c
     r += 1
+    if len(formulas) > 1:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=N)
+        ws.cell(r, 1, formula['nombre'] or f"Fórmula {formula['numero']:02d}").font = Font(
+            name='Inter', bold=True, size=12)
+        ws.cell(r, 1).alignment = al_c
+        r += 1
 
     info = [('Proyecto', proyecto['nombre'] or ''),
             ('Cliente',  proyecto['cliente'] or ''),
@@ -330,7 +344,7 @@ def exportar_formula_polinomica(proyecto_id):
     # Sin esto un monomio agrupado es un coeficiente sin origen, imposible de
     # auditar. Vacío en fórmulas escritas a mano o anteriores a la 3.0.4.
     from core.formula_polinomica import cargar_componentes
-    comps = cargar_componentes(proyecto_id)
+    comps = cargar_componentes(proyecto_id, formula_id=formula_id)
     cd_total = sum(c['monto'] for lista in comps.values() for c in lista)
     if comps and cd_total > 0:
         r += 2
