@@ -204,6 +204,12 @@ class AgregarPartidaDialog(QDialog):
         self._build_ui()
         self._cargar_grupos()
         self._tabs.select(tab_inicial)
+        # Enter no debe «pulsar» el primer botón que encuentre Qt (✕, una
+        # pestaña…), que cerraba la ventana sin agregar nada: lo decide
+        # keyPressEvent según la pestaña.
+        for _b in self.findChildren(QPushButton):
+            _b.setAutoDefault(False)
+            _b.setDefault(False)
 
     def _leer_grupo_proyecto(self) -> str:
         try:
@@ -556,6 +562,20 @@ class AgregarPartidaDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
         hl.addWidget(btn_cancel)
         return footer
+
+    def keyPressEvent(self, event):
+        """Enter agrega, como el botón de la pestaña visible: en Manual, la
+        partida escrita; en Biblioteca, las marcadas (si no hay ninguna, no
+        hace nada en vez de cerrar). Esc sigue cancelando."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and \
+                not (event.modifiers() & (Qt.ControlModifier | Qt.AltModifier)):
+            if self._stack.currentIndex() == 1:
+                self._agregar_manual()
+            elif self._seleccionados:
+                self._agregar_desde_biblioteca()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # ── Lógica de tabs ────────────────────────────────────────────────────────
 
