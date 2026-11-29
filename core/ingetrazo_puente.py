@@ -22,12 +22,29 @@ from core.mcp_registro import _casa
 
 PROTOCOLO = 2
 ESPERA_DESCUBRIR = 1.5
-ESPERA_OPERACION = 180.0
+#: IngeTrazo corta una llamada a los `INGETRAZO_AI_TIMEOUT` segundos (180 por
+#: defecto, `plugins/ai_bridge.py`) y contesta «timed out on the UI thread».
+#: Se espera un poco más que él para oír esa respuesta y no un corte mudo.
+ESPERA_INGETRAZO = 180.0
+MARGEN = 15.0
 MAX_RESPUESTA = 256 * 1024 * 1024
+
+
+def espera_operacion() -> float:
+    try:
+        t = float(os.environ.get("INGETRAZO_AI_TIMEOUT", ESPERA_INGETRAZO))
+    except ValueError:
+        t = ESPERA_INGETRAZO
+    return (t if t > 0 else ESPERA_INGETRAZO) + MARGEN
+
 
 SIN_INGETRAZO = ("No hay ningún IngeTrazo abierto con el puente encendido. "
                  "En IngeTrazo: pestaña IA ▸ Puente de IA (MCP) ▸ Iniciar.")
 
+
+OCUPADO = ("IngeTrazo está abierto pero no contestó a tiempo: puede estar "
+           "ocupado (abriendo o guardando un archivo, con un diálogo abierto). "
+           "Reintenta en unos segundos.")
 
 ANTIGUO = ("Este IngeTrazo no tiene el enlace con IngePresupuestos: "
            "hace falta una versión posterior a la 0.6.3.2.")
@@ -46,6 +63,41 @@ class IngeTrazoAntiguo(ErrorIngeTrazo):
 
     def __init__(self):
         super().__init__(ANTIGUO)
+
+
+class IngeTrazoOcupado(ErrorIngeTrazo):
+    """Un puente registrado aceptó la conexión pero no contestó."""
+
+    def __init__(self, texto=OCUPADO):
+        super().__init__(texto)
+
+
+#: Lo que responde IngeTrazo, en lo que entiende el usuario. Las que dicen
+#: «call list_documents» se arreglan solas volviendo a descubrir.
+_REDESCUBRIR = ("stale document_id", "Stale instance_id",
+                "Document replacement in progress")
+
+
+class DocumentoCambiado(ErrorIngeTrazo):
+    def __init__(self):
+        super().__init__("El documento de IngeTrazo cambió (se abrió otro "
+                         "archivo o se está abriendo); vuelve a intentarlo.")
+
+
+def _traducir(error: str) -> ErrorIngeTrazo:
+    if any(x in error for x in _REDESCUBRIR):
+        return DocumentoCambiado()
+    if "timed out on the UI thread" in error:
+        return IngeTrazoOcupado(
+            "IngeTrazo no terminó a tiempo (el modelo es grande o está "
+            "ocupado). Reintenta; si se repite, sube INGETRAZO_AI_TIMEOUT "
+            "en el entorno de los dos programas.")
+    if "still running the previous call" in error:
+        return IngeTrazoOcupado("IngeTrazo está atendiendo otra petición; "
+                                "reintenta en unos segundos.")
+    if "AI bridge stopped" in error:
+        return SinIngeTrazo(SIN_INGETRAZO)
+    return ErrorIngeTrazo("IngeTrazo: " + error)
 
 
 class VariosDocumentos(ErrorIngeTrazo):
@@ -114,6 +166,11 @@ def _pedir(reg: dict, herramienta: str, args: dict,
             con.sendall((json.dumps(req) + "\n").encode())
             with con.makefile("rb") as fh:
                 linea = fh.readline(MAX_RESPUESTA)
+    except ConnectionRefusedError:
+        # Registro de un IngeTrazo que ya se cerró (o se colgó sin borrarlo).
+        raise SinIngeTrazo(SIN_INGETRAZO) from None
+    except TimeoutError:
+        raise IngeTrazoOcupado() from None
     except OSError as e:
         raise ErrorIngeTrazo(f"IngeTrazo no responde ({e})") from None
     if not linea.endswith(b"\n"):
@@ -129,19 +186,25 @@ def _pedir(reg: dict, herramienta: str, args: dict,
         if (f"unknown tool {herramienta!r}" in error
                 or "unexpected keyword argument 'global_ids'" in error):
             raise IngeTrazoAntiguo()
-        raise ErrorIngeTrazo("IngeTrazo: " + error)
+        raise _traducir(error)
     if not isinstance(resp.get("result"), dict):
         raise ErrorIngeTrazo("respuesta no válida de IngeTrazo")
     return resp["result"]
 
 
-def documentos() -> list[dict]:
-    """Documentos abiertos en los IngeTrazo con el puente encendido."""
+def documentos(ocupados: list | None = None) -> list[dict]:
+    """Documentos abiertos en los IngeTrazo con el puente encendido. Los
+    registros que aceptan la conexión pero no contestan van a `ocupados`;
+    los que la rechazan son de un IngeTrazo ya cerrado y se ignoran."""
     out = []
     for reg in _registros():
         try:
             docs = _pedir(reg, "list_documents", {}, None,
                           ESPERA_DESCUBRIR).get("documents")
+        except IngeTrazoOcupado:
+            if ocupados is not None:
+                ocupados.append(reg)
+            continue
         except ErrorIngeTrazo:
             continue
         for d in docs if isinstance(docs, list) else []:
@@ -154,13 +217,18 @@ def documentos() -> list[dict]:
 
 
 def _elegir(document_id: str | None) -> dict:
-    docs = documentos()
+    ocupados: list = []
+    docs = documentos(ocupados)
     if document_id:
         for d in docs:
             if d["document_id"] == document_id:
                 return d
+        if ocupados:
+            raise IngeTrazoOcupado()
         raise ErrorIngeTrazo("ese documento de IngeTrazo ya no está abierto")
     if not docs:
+        if ocupados:
+            raise IngeTrazoOcupado()
         raise SinIngeTrazo(SIN_INGETRAZO)
     if len(docs) > 1:
         raise VariosDocumentos([{k: v for k, v in d.items()
@@ -170,8 +238,18 @@ def _elegir(document_id: str | None) -> dict:
 
 def _llamar(herramienta: str, args: dict, document_id: str | None) -> dict:
     d = _elegir(document_id)
+    try:
+        return _pedir(d["_registro"], herramienta, args, d["document_id"],
+                      espera_operacion())
+    except DocumentoCambiado:
+        # Cambió entre list_documents y la llamada (el usuario abrió otro
+        # archivo): se vuelve a descubrir UNA vez, sin elegir por él si
+        # ahora hay varios ni si había pedido uno concreto.
+        if document_id:
+            raise
+    d = _elegir(None)
     return _pedir(d["_registro"], herramienta, args, d["document_id"],
-                  ESPERA_OPERACION)
+                  espera_operacion())
 
 
 def traer_takeoff(document_id: str | None = None) -> dict:

@@ -136,3 +136,98 @@ def test_un_ingetrazo_sin_el_enlace_lo_dice_claro(reg, monkeypatch, error):
     with pytest.raises(ip.IngeTrazoAntiguo, match="0.6.3.2"):
         ip._pedir({"instance_id": "i", "host": "127.0.0.1", "port": 1}, h, {},
                   "i:d1", 1)
+
+
+# ── Lo que se vio contra el IngeTrazo 0.6.4.2 real (29-11) ──────────────────
+
+class Guion(Falso):
+    """Responde a get_takeoff con los errores de `guion`, en orden, y luego
+    con el takeoff; list_documents siempre."""
+
+    def __init__(self, carpeta, inst, guion):
+        self.guion = list(guion)
+        super().__init__(carpeta, inst)
+
+    def _servir(self):
+        while True:
+            try:
+                con, _ = self.s.accept()
+            except OSError:
+                return
+            with con, con.makefile("rb") as fh:
+                req = json.loads(fh.readline())
+                self.pedidos.append(req)
+                if req["tool"] == "list_documents":
+                    r = {"id": 1, "ok": True, "result": {"documents": [
+                        {"document_id": f"{self.inst}:d1", "name": "Plaza.igz",
+                         "instance_id": self.inst}]}}
+                elif self.guion:
+                    r = {"id": 1, "ok": False, "error": self.guion.pop(0)}
+                else:
+                    r = {"id": 1, "ok": True, "result": self.takeoff}
+                con.sendall((json.dumps(r) + "\n").encode())
+
+
+def _registro_viejo(carpeta, inst):
+    """Un JSON que dejó un IngeTrazo cerrado de golpe: nadie en ese puerto."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    puerto = s.getsockname()[1]
+    s.close()
+    (carpeta / f"{inst}.json").write_text(json.dumps({
+        "protocol": 2, "instance_id": inst, "pid": 99, "host": "127.0.0.1",
+        "port": puerto}))
+
+
+def test_los_registros_viejos_no_estorban(reg):
+    for n in range(9):                  # la laptop tenía 10, uno solo vivo
+        _registro_viejo(reg, f"viejo{n}")
+    Falso(reg, "vivo")
+    import time
+    t = time.monotonic()
+    assert ip.traer_takeoff() == TAKE
+    assert time.monotonic() - t < 2
+
+
+def test_esperamos_mas_que_ingetrazo(monkeypatch):
+    monkeypatch.delenv("INGETRAZO_AI_TIMEOUT", raising=False)
+    assert ip.espera_operacion() > 180         # su DEFAULT_CALL_TIMEOUT
+    monkeypatch.setenv("INGETRAZO_AI_TIMEOUT", "600")
+    assert ip.espera_operacion() > 600
+    monkeypatch.setenv("INGETRAZO_AI_TIMEOUT", "basura")
+    assert ip.espera_operacion() > 180
+
+
+def test_un_ingetrazo_ocupado_no_se_confunde_con_cerrado(reg, monkeypatch):
+    monkeypatch.setattr(ip, "ESPERA_DESCUBRIR", 0.3)
+    s = socket.socket()                 # acepta y nunca contesta
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    (reg / "mudo.json").write_text(json.dumps({
+        "protocol": 2, "instance_id": "mudo", "pid": 1, "host": "127.0.0.1",
+        "port": s.getsockname()[1]}))
+    with pytest.raises(ip.IngeTrazoOcupado, match="ocupado"):
+        ip.traer_takeoff()
+    s.close()
+
+
+def test_si_cambia_el_documento_se_vuelve_a_descubrir(reg):
+    f = Guion(reg, "uno", ["ValueError: Missing or stale document_id; call "
+                           "list_documents."])
+    assert ip.traer_takeoff() == TAKE
+    assert [p["tool"] for p in f.pedidos] == [
+        "list_documents", "get_takeoff", "list_documents", "get_takeoff"]
+    # Con un documento elegido por el usuario no se elige otro por él.
+    Guion(reg, "dos", ["RuntimeError: Document replacement in progress; call "
+                       "list_documents again."])
+    with pytest.raises(ip.DocumentoCambiado, match="cambió"):
+        ip.traer_takeoff("dos:d1")
+
+
+@pytest.mark.parametrize("error, texto", [
+    ("timed out on the UI thread", "INGETRAZO_AI_TIMEOUT"),
+    ("IngeTrazo is still running the previous call", "otra petición")])
+def test_los_errores_de_espera_salen_en_castellano(reg, error, texto):
+    Guion(reg, "uno", [error])
+    with pytest.raises(ip.IngeTrazoOcupado, match=texto):
+        ip.traer_takeoff()
