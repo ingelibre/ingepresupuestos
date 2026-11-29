@@ -4870,15 +4870,17 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
         # líneas (alto 0: se comían los espacios entre tablas). Marcar sucio
         # hasta el final, en la misma edición, los rehace enteros.
         stats['cambios'] += 1
-        if med.perezoso and not perezoso_ya:
-            # Al primer cambio, a maquetación perezosa (antes no: si no hay
-            # nada que cambiar, la maquetación entera que ya está sirve).
-            _a_perezoso(doc)
-            perezoso_ya.append(True)
+        desde = max(0, pos - 1)
         edicion.beginEditBlock()
         try:
+            if med.perezoso and not perezoso_ya:
+                # Al primer cambio, a maquetación perezosa (antes no: si no
+                # hay nada que cambiar, la maquetación entera que ya está
+                # sirve). Como en `_a_perezoso`, marcando todo sucio.
+                doc.setPageSize(doc.pageSize())
+                perezoso_ya.append(True)
+                desde = 0
             fn()
-            desde = max(0, pos - 1)
             doc.markContentsDirty(desde, doc.characterCount() - desde)
         finally:
             edicion.endEditBlock()
