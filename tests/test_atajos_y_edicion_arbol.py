@@ -382,6 +382,8 @@ def test_el_total_de_arriba_dice_que_es():
     _, tot = d.calcular_totales(PID)
     from utils.formatting import fmt
     assert fmt(tot['cd'], v._moneda, d.get_decimales_ppto()) in tip
+    # La última línea se llama como en el Resumen de costos del Pie.
+    assert 'PRESUPUESTO TOTAL' in tip, tip
 
 
 def teardown_module(_m):

@@ -5857,18 +5857,16 @@ class ProyectoView(QWidget):
         dec = get_decimales_ppto()
         cd_all = totales.get('cd', total) if totales else total
         filas = [(tr("Costo directo (todos los sub-presupuestos)"), cd_all)]
-        nombre_total = tr("Total")
+        # El mismo rótulo que el «Resumen de costos» del Pie (y los reportes).
+        nombre_total = tr("PRESUPUESTO TOTAL")
         try:
-            from core.pie import calcular_pie
+            from core.pie import calcular_pie, nombre_total as _nombre_total
+            nombre_total = _nombre_total(self.pid, nombre_total)
             conn = get_db()
             try:
                 lineas, _t = calcular_pie(conn, self.pid, cd_all)
-                row = conn.execute("SELECT total_nombre FROM proyectos WHERE id=?",
-                                   (self.pid,)).fetchone()
             finally:
                 conn.close()
-            if row and (row['total_nombre'] or '').strip():
-                nombre_total = row['total_nombre'].strip()
             for l in lineas or []:
                 if l['tipo'] != 'subtotal':
                     filas.append((l['nombre'], l['valor']))
