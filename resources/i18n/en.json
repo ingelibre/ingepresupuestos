@@ -3265,5 +3265,8 @@
  "Por metrado (mayor primero)": "By quantity (largest first)",
  "Vista ordenada: {orden}. El orden guardado no cambia — clic aquí para volver al orden original.": "Sorted view: {orden}. The saved order does not change — click here to go back to the original order.",
  "Ordenar vista": "Sort view",
- "Orden original": "Original order"
+ "Orden original": "Original order",
+ "Ctrl+1 mano de obra · Ctrl+2 materiales · Ctrl+3 equipos · Ctrl+5 subcontratos · Ctrl+4 todos": "Ctrl+1 labor · Ctrl+2 materials · Ctrl+3 equipment · Ctrl+5 subcontracts · Ctrl+4 all",
+ "Insumos: solo MO / MAT / EQ / SC": "Resources: only labor / materials / equipment / subcontracts",
+ "Insumos: todos los tipos": "Resources: all types"
 }

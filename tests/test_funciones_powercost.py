@@ -228,3 +228,41 @@ def test_el_menu_ofrece_ordenar_la_vista(monkeypatch):
     for t in ('Orden original', 'Por parcial (mayor primero)', 'Alfabético',
               'Por metrado (mayor primero)'):
         assert 'Ordenar vista ▸ ' + t in textos, textos
+
+
+# ── 5. Insumos: Ctrl+1…Ctrl+5 filtran por grupo ──────────────────────────────
+
+def _tipos_en_tabla(v):
+    return {v.tbl_ins.item(r, 0).text() for r in range(v.tbl_ins.rowCount())}
+
+
+def test_ctrl_numero_filtra_los_insumos_por_grupo():
+    from PySide6.QtGui import QKeySequence, QShortcut
+    v = _vista()
+    for otra in _VIVAS:
+        if otra is not v:
+            otra.hide()
+    v.show()
+    QApplication.processEvents()     # el panel de pestañas entra diferido
+    v.tabs.setCurrentIndex(1)
+    v.cargar_insumos(None)
+    total = v.tbl_ins.rowCount()
+    assert {'MO', 'MAT', 'EQ'} <= _tipos_en_tabla(v)
+    sub_antes = {t: lv.text() for t, lv in v._ins_tipo_labels.items()}
+    v.tbl_ins.setFocus()
+    QApplication.processEvents()
+    for tecla, tipo in ((Qt.Key_1, 'MO'), (Qt.Key_2, 'MAT'), (Qt.Key_3, 'EQ')):
+        QTest.keyClick(v.tbl_ins, tecla, Qt.ControlModifier)
+        assert v._ins_tipo_filtro == tipo
+        assert 0 < v.tbl_ins.rowCount() < total
+        assert _tipos_en_tabla(v) == {tipo}
+        # Los subtotales del pie no cambian con el filtro.
+        assert {t: lv.text() for t, lv in v._ins_tipo_labels.items()} == sub_antes
+    assert 'EQUIPOS' in v.lbl_ins_titulo.text()
+    QTest.keyClick(v.tbl_ins, Qt.Key_4, Qt.ControlModifier)
+    assert v._ins_tipo_filtro is None and v.tbl_ins.rowCount() == total
+    # Ninguna de las teclas está dos veces en la ventana.
+    todas = [k.toString(QKeySequence.PortableText)
+             for sc in v.findChildren(QShortcut) for k in sc.keys()]
+    for k in ('Ctrl+1', 'Ctrl+2', 'Ctrl+3', 'Ctrl+4', 'Ctrl+5'):
+        assert todas.count(k) == 1, (k, todas)

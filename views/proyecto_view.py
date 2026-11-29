@@ -3285,6 +3285,18 @@ class ProyectoView(QWidget):
         self.tbl_ins.customContextMenuRequested.connect(self._ins_menu_contextual)
         self.tbl_ins.verticalHeader().setVisible(False)
         self.tbl_ins.setShowGrid(True)
+        # Filtro por grupo con Ctrl+número, como la lista de insumos de
+        # PowerCost («Presione Ctrl+(num) para filtrar por grupo», «Ctrl+4
+        # para limpiar filtro de grupo»). Sus tres grupos son MO, MAT y EQ;
+        # aquí hay un cuarto tipo (SC), que va en Ctrl+5 para no mover el
+        # Ctrl+4 = todos de PowerCost. Valen con el foco en esta pestaña.
+        self._ins_tipo_filtro = None
+        self._atajos_ins = []
+        for tecla, tipo in self._TECLAS_FILTRO_INS:
+            sc = QShortcut(QKeySequence(tecla), w)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(lambda t=tipo: self.filtrar_insumos_tipo(t))
+            self._atajos_ins.append(sc)
         self.tbl_ins.setStyleSheet(f"""
             QTableWidget {{ border:none; font-size:11px; gridline-color:#E8EAED; }}
             QTableWidget::item {{ padding:2px 4px; }}
@@ -6179,6 +6191,18 @@ class ProyectoView(QWidget):
                 ids.extend(self._partidas_bajo_titulo(child))
         return ids
 
+    _TECLAS_FILTRO_INS = (('Ctrl+1', 'MO'), ('Ctrl+2', 'MAT'), ('Ctrl+3', 'EQ'),
+                          ('Ctrl+4', None), ('Ctrl+5', 'SC'))
+    _NOMBRE_TIPO_INS = {'MO': N_("Mano de obra"), 'MAT': N_("Materiales"),
+                        'EQ': N_("Equipos"), 'SC': N_("Subcontratos")}
+
+    def filtrar_insumos_tipo(self, tipo):
+        """Muestra solo los insumos de `tipo` (MO/MAT/EQ/SC; None = todos)
+        en la pestaña Insumos. Los subtotales del pie siguen siendo los de
+        todos los tipos."""
+        self._ins_tipo_filtro = tipo if tipo in self._NOMBRE_TIPO_INS else None
+        self.cargar_insumos(self._ins_estado)
+
     def cargar_insumos(self, estado: 'int | list[int] | None' = None):
         """
         estado=None       → insumos totales del proyecto
@@ -6233,8 +6257,14 @@ class ProyectoView(QWidget):
 
         conn.close()
 
+        tipo_f = getattr(self, '_ins_tipo_filtro', None)
+        if tipo_f:
+            label = f"{label}  ·  {tr(self._NOMBRE_TIPO_INS[tipo_f]).upper()}"
         if hasattr(self, 'lbl_ins_titulo'):
             self.lbl_ins_titulo.setText(label)
+            self.lbl_ins_titulo.setToolTip(tr(
+                "Ctrl+1 mano de obra · Ctrl+2 materiales · Ctrl+3 equipos ·"
+                " Ctrl+5 subcontratos · Ctrl+4 todos"))
 
         tipo_color = {'MO': QColor("#FFF9C4"), 'MAT': QColor("#E8F5E9"),
                       'EQ': QColor("#ECEFF1"), 'SC': QColor("#F3EAFA")}
@@ -6249,6 +6279,12 @@ class ProyectoView(QWidget):
         for row in rows:
             desc = row['descripcion'] or ''
             if buscar and buscar not in norm_busqueda(desc):
+                continue
+            if tipo_f and (row['tipo'] or 'MAT') != tipo_f:
+                # Fuera del filtro de grupo, pero cuenta en los subtotales.
+                _t = row['tipo'] or 'MAT'
+                totales_tipo[_t] = totales_tipo.get(_t, 0.0) + _rn(
+                    float(row['parcial_total'] or 0), dec)
                 continue
             ri = self.tbl_ins.rowCount()
             self.tbl_ins.insertRow(ri)
@@ -7470,6 +7506,8 @@ class ProyectoView(QWidget):
                     (tr('Doble clic'),         tr('Editar valor de la celda')),
                     ('Tab / Shift+Tab',    tr('Navegar entre celdas')),
                     ('Alt+↑ / Alt+↓',      tr('Subir / bajar insumo del ACU')),
+                    ('Ctrl+1 / 2 / 3 / 5', tr('Insumos: solo MO / MAT / EQ / SC')),
+                    ('Ctrl+4',             tr('Insumos: todos los tipos')),
                 ]),
                 (tr('Predecesoras (columna "Pred.")'), [
                     ('5',                  tr('FS: inicia cuando 5 termina')),

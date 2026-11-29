@@ -3264,5 +3264,8 @@
  "Por metrado (mayor primero)": "Por quantitativo (maior primeiro)",
  "Vista ordenada: {orden}. El orden guardado no cambia — clic aquí para volver al orden original.": "Vista ordenada: {orden}. A ordem salva não muda — clique aqui para voltar à ordem original.",
  "Ordenar vista": "Ordenar a vista",
- "Orden original": "Ordem original"
+ "Orden original": "Ordem original",
+ "Ctrl+1 mano de obra · Ctrl+2 materiales · Ctrl+3 equipos · Ctrl+5 subcontratos · Ctrl+4 todos": "Ctrl+1 mão de obra · Ctrl+2 materiais · Ctrl+3 equipamentos · Ctrl+5 subempreitadas · Ctrl+4 todos",
+ "Insumos: solo MO / MAT / EQ / SC": "Insumos: só MO / MAT / EQ / SC",
+ "Insumos: todos los tipos": "Insumos: todos os tipos"
 }
