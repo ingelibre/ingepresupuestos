@@ -2212,8 +2212,12 @@ class ProyectoView(QWidget):
         hl.addSpacing(10)
         self._refrescar_pill_estado()
 
-        lbl_tt = QLabel(tr("TOTAL"))
+        # Rotulado (issue #75): es el total CON el pie de todo el proyecto
+        # (todos los sub-presupuestos). El costo directo del sub a la vista
+        # ya está en la barra de sub-presupuestos; el desglose, en el tooltip.
+        lbl_tt = QLabel(tr("TOTAL CON PIE"))
         lbl_tt.setStyleSheet(f"color:{SLATE_100}; font-size:10px; letter-spacing:0.5px; border:none;")
+        self._lbl_total_k = lbl_tt
         hl.addWidget(lbl_tt)
 
         self.lbl_total = QLabel("—")
@@ -5620,8 +5624,45 @@ class ProyectoView(QWidget):
             _, totales = calcular_totales(self.pid)
             total = totales.get('total', cd)
         except Exception:
-            total = cd
+            totales, total = {}, cd
         self.lbl_total.setText(fmt(total, self._moneda, get_decimales_ppto()))
+        tip = self._tooltip_total(totales, total)
+        self.lbl_total.setToolTip(tip)
+        if hasattr(self, '_lbl_total_k'):
+            self._lbl_total_k.setToolTip(tip)
+
+    def _tooltip_total(self, totales: dict, total: float) -> str:
+        """Qué suma el total de arriba: costo directo de todo el proyecto y
+        cada línea activa del pie (issue #75). Así se ve si incluye o no el
+        IGV/IVA según cómo esté configurado el pie."""
+        import html
+        dec = get_decimales_ppto()
+        cd_all = totales.get('cd', total) if totales else total
+        filas = [(tr("Costo directo (todos los sub-presupuestos)"), cd_all)]
+        nombre_total = tr("Total")
+        try:
+            from core.pie import calcular_pie
+            conn = get_db()
+            try:
+                lineas, _t = calcular_pie(conn, self.pid, cd_all)
+                row = conn.execute("SELECT total_nombre FROM proyectos WHERE id=?",
+                                   (self.pid,)).fetchone()
+            finally:
+                conn.close()
+            if row and (row['total_nombre'] or '').strip():
+                nombre_total = row['total_nombre'].strip()
+            for l in lineas or []:
+                if l['tipo'] != 'subtotal':
+                    filas.append((l['nombre'], l['valor']))
+        except Exception:
+            pass
+        cuerpo = ''.join(
+            f"<tr><td>{html.escape(str(n))}</td><td align='right'>"
+            f"&nbsp;&nbsp;{fmt(v, self._moneda, dec)}</td></tr>" for n, v in filas)
+        return (f"<b>{tr('Total con el pie de presupuesto')}</b><table>{cuerpo}"
+                f"<tr><td><b>{html.escape(nombre_total)}</b></td><td align='right'>"
+                f"&nbsp;&nbsp;<b>{fmt(total, self._moneda, dec)}</b></td></tr></table>"
+                f"{tr('Las líneas se activan o quitan en el Pie de presupuesto.')}")
 
     # ── Decimales de Configuración ─────────────────────────────────────────
     # El proyecto sigue vivo en el stack mientras se va a Configuración, así
