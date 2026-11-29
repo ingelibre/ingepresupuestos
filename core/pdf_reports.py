@@ -4401,20 +4401,258 @@ def _fila_de(tabla, pos: int) -> int:
     return lo
 
 
+#: Si es True, cada medida de `_MedidorTablas` se compara con la de
+#: `frameBoundingRect` (lenta: maqueta todo cada vez). Solo para los tests.
+_VERIFICAR_MEDIDAS = False
+
+#: Si es True, `_evitar_cortes` decide las reglas literalmente, de una en
+#: una con `frameBoundingRect` (lo de la 3.2.6, lento). Solo para los tests:
+#: el camino rápido debe dar exactamente lo mismo.
+_CORTES_LITERAL = False
+
+#: Contadores de la última llamada a `_evitar_cortes` (para los tests).
+_ULTIMOS_CORTES = {}
+
+
+def _a_perezoso(doc: QTextDocument):
+    """Vuelve a la maquetación perezosa (ver `_MedidorTablas`).
+
+    `setPageSize` la reinicia, pero sola deja mal a Qt: los bloques de un
+    tramo que maqueta sin habérselos pedido quedan sin líneas (alto 0) y lo
+    que sigue se corre. Marcar todo sucio en la misma edición los rehace."""
+    from PySide6.QtGui import QTextCursor as _Cursor
+    c = _Cursor(doc)
+    c.beginEditBlock()
+    doc.setPageSize(doc.pageSize())
+    doc.markContentsDirty(0, doc.characterCount())
+    c.endEditBlock()
+
+
+class _MedidorTablas:
+    """`rect(tabla) -> (arriba, abajo)` de una tabla de primer nivel, igual a
+    `frameBoundingRect`, pero sin obligar a Qt a maquetar el documento
+    entero.
+
+    Por qué: con páginas, cada cambio de formato hace que Qt maquete de nuevo
+    TODO lo que sigue, tablas incluidas (~1.4 s el Reporte Completo del seed).
+    En modo perezoso (el de `setHtml` antes de pedir medidas; se vuelve a él
+    con `setPageSize`) Qt solo maqueta hasta donde se le pregunta, y un cambio
+    rehace solo un tramo. Pero `frameBoundingRect` (y `documentSize`,
+    `pageCount`) termina la maquetación entera; `blockBoundingRect`, no.
+
+    Las medidas salen de bloques, con las reglas de `QTextDocumentLayout`
+    (Qt 6, qtextdocumentlayout.cpp). `frameBoundingRect` de una tabla es
+    (posición + celda (0, 0), tamaño):
+    - arriba: el desplazamiento del primer bloque de la celda (0, 0) (su
+      rect menos su posición en la celda) es exactamente ese arriba.
+    - posición: donde termina lo anterior, o el arriba de la hoja siguiente
+      si la tabla salta.
+    - posición + alto: donde Qt deja el bloque que sigue a la tabla.
+    Se calibra contra `frameBoundingRect` con todo maquetado: si alguna tabla
+    no cuadra exacto, `perezoso` queda en False y se mide siempre con
+    `frameBoundingRect` (lento, como antes). Un caso que el cálculo no cubre
+    también la pide, y vuelve al modo perezoso."""
+
+    def __init__(self, doc: QTextDocument, tablas: list):
+        from PySide6.QtGui import QTextFormat
+        self.doc = doc
+        self.lay = doc.documentLayout()
+        self.lh = doc.pageSize().height()
+        self.inicios = {t.firstPosition() for t in tablas}
+        self.exactas = 0
+        self._HR = QTextFormat.BlockTrailingHorizontalRulerWidth
+        # Arriba de la celda (0, 0) menos la posición de la tabla, cuando Qt
+        # no bajó la primera fila: se calibra con las que no están al pie.
+        # Las que están al pie toman la de otra con el mismo formato.
+        self.celda, por_formato = {}, {}
+        for t in tablas:
+            top, y = self.arriba(t), self.y_antes(t)
+            if (y is not None and not self.salta(t.format())
+                    and top < (int(y // self.lh) + 1) * self.lh):
+                self.celda[t.firstPosition()] = top - y
+                por_formato.setdefault(self._firma(t), set()).add(top - y)
+        for t in tablas:
+            vistas = por_formato.get(self._firma(t), ())
+            if t.firstPosition() not in self.celda and len(vistas) == 1:
+                self.celda[t.firstPosition()] = next(iter(vistas))
+        malas = 0
+        for t in tablas:
+            r = self.calcular(t)
+            malas += r is not None and r != self.exacta(t)
+        self.perezoso = not malas
+
+    @staticmethod
+    def _firma(t):
+        """Lo que decide dónde va la celda (0, 0) dentro de la tabla."""
+        f = t.format()
+        cf = t.cellAt(0, 0).format().toTableCellFormat()
+        return (t.columns(), f.topMargin(), f.border(), f.padding(),
+                f.cellSpacing(), f.cellPadding(), cf.topPadding(),
+                cf.topBorder(), cf.verticalAlignment().value,
+                t.cellAt(0, 0).columnSpan())
+
+    @staticmethod
+    def salta(fmt) -> bool:
+        from PySide6.QtGui import QTextFormat
+        return bool(fmt.pageBreakPolicy() & QTextFormat.PageBreak_AlwaysBefore)
+
+    def exacta(self, t):
+        r = self.lay.frameBoundingRect(t)
+        return r.top(), r.bottom()
+
+    def arriba(self, t):
+        b0 = self.doc.findBlock(t.cellAt(0, 0).firstPosition())
+        return self.lay.blockBoundingRect(b0).top() - b0.layout().position().y()
+
+    def y_antes(self, t):
+        """Donde Qt deja la `y` justo antes de la tabla (o None)."""
+        import math
+        from PySide6.QtGui import QTextBlockFormat, QTextFormat
+        eb = self.doc.findBlock(t.firstPosition() - 1)
+        bf = eb.blockFormat()
+        # (Un salto ANTES de este bloque no importa: su posición y sus
+        # líneas ya lo incluyen. Uno después, sí.)
+        if (eb.position() + eb.length() != t.firstPosition()
+                or bf.pageBreakPolicy() & QTextFormat.PageBreak_AlwaysAfter):
+            return None
+        self.lay.blockBoundingRect(eb)      # que Qt lo haya maquetado ya
+        tl = eb.layout()
+        if (eb.length() == 1 and not bf.hasProperty(self._HR)
+                and not bf.hasProperty(QTextFormat.BackgroundBrush)):
+            # El bloque vacío que Qt esconde delante de la tabla: su posición
+            # no se mueve aunque su línea pase a la hoja siguiente.
+            return tl.position().y()
+        if not tl.lineCount():
+            return tl.position().y()        # sin líneas: no ocupa alto
+        if bf.lineHeightType() in (QTextBlockFormat.FixedHeight,
+                                   QTextBlockFormat.MinimumHeight):
+            return None                     # esas corren la línea
+        # Tras su última línea (`blockBoundingRect` no ve que Qt bajó las
+        # líneas que cruzaban el pie: las mide donde estaban).
+        ln = tl.lineAt(tl.lineCount() - 1)
+        fijo = lambda v: round(v * 64) / 64                     # noqa: E731
+        crudo = math.ceil(ln.ascent() + ln.descent() + ln.leading())
+        alto = max(fijo(bf.lineHeight(crudo, 1)),
+                   fijo(bf.lineHeight(ln.height(), 1)))
+        return tl.position().y() + ln.y() + alto
+
+    def y_despues(self, t):
+        """Donde Qt deja la `y` justo después de la tabla (o None)."""
+        from PySide6.QtGui import QTextFormat
+        nb = self.doc.findBlock(t.lastPosition() + 1)
+        if not nb.isValid() or nb.position() != t.lastPosition() + 1:
+            return None
+        self.lay.blockBoundingRect(nb)      # maqueta hasta pasar la tabla
+        tl = nb.layout()
+        bf = nb.blockFormat()
+        if nb.length() == 1:
+            antes_de_tabla = (nb.position() + 1 in self.inicios
+                              and not bf.hasProperty(self._HR)
+                              and not bf.hasProperty(QTextFormat.BackgroundBrush))
+            if not antes_de_tabla:          # Qt lo esconde al pie de la tabla
+                return tl.position().y() + tl.boundingRect().height()
+        elif nb.text()[:1] == ' ':
+            return None
+        return None if self.salta(bf) else tl.position().y()
+
+    def calcular(self, t):
+        """(arriba, abajo) desde los bloques, o None si no es seguro."""
+        top, fin, y = self.arriba(t), self.y_despues(t), self.y_antes(t)
+        if fin is None or y is None:
+            return None
+        hoja_sig = (int(y // self.lh) + 1) * self.lh
+        if self.salta(t.format()):
+            pos = hoja_sig
+        elif top < hoja_sig or hoja_sig - y > 8:
+            # Aunque Qt baje la primera fila a la hoja siguiente (y con ella
+            # el arriba de la celda), la tabla sigue donde iba.
+            pos = y
+        else:
+            # Pegada al pie: o Qt pasó la tabla entera a la hoja siguiente
+            # (la celda queda donde siempre respecto de ella) o solo su
+            # primera fila (la celda queda más arriba: sin borde ni margen).
+            celda = self.celda.get(t.firstPosition())
+            if celda is None or celda <= 0:
+                return None
+            if top - hoja_sig == celda:
+                pos = hoja_sig
+            elif top - hoja_sig < celda:
+                pos = y
+            else:
+                return None
+        return top, top + fin - pos
+
+    def rect(self, t):
+        if not self.perezoso:
+            return self.exacta(t)
+        r = self.calcular(t)
+        if r is None:
+            self.exactas += 1
+            r = self.exacta(t)
+            _a_perezoso(self.doc)
+        elif _VERIFICAR_MEDIDAS:
+            assert r == self.exacta(t), (t.firstPosition(), r, self.exacta(t))
+            _a_perezoso(self.doc)
+        return r
+
+    def primera_linea(self, t):
+        """Alto de la línea más alta con que empieza la fila 0 (None si
+        alguna celda empieza con otra tabla)."""
+        alto = 0.0
+        for c in range(t.columns()):
+            b = self.doc.findBlock(t.cellAt(0, c).firstPosition())
+            tl = b.layout()
+            if b.length() == 1 or not tl.lineCount():
+                return None
+            alto = max(alto, tl.lineAt(0).height())
+        return alto
+
+    def holgura(self, t, sin_cabeceras: bool) -> float:
+        """Cota de lo que Qt puede estirar la tabla al partirla entre dos
+        hojas: en un corte empuja a la hoja siguiente a lo más una línea (o
+        la fila cuya primera línea no entra) por columna, repite márgenes y
+        bordes de las tablas que siguen y sus cabeceras. Se cuenta de más:
+        una cota grande solo hace que se mida de verdad más seguido."""
+        maxlinea = 0.0
+        b = self.doc.findBlock(t.firstPosition())
+        while b.isValid() and b.position() <= t.lastPosition():
+            tl = b.layout()
+            for i in range(tl.lineCount()):
+                maxlinea = max(maxlinea, tl.lineAt(i).height())
+            b = b.next()
+        margen = cabeceras = 0.0
+        pila = [t]
+        while pila:
+            f = pila.pop()
+            ff = f.format()
+            margen += (ff.topMargin() + ff.bottomMargin()
+                       + 2 * ff.border() + 2 * ff.padding())
+            if hasattr(f, 'cellAt'):
+                tf = f.format()
+                margen += tf.cellSpacing() + 2 * tf.cellPadding()
+                if tf.headerRowCount() and (f is t or not sin_cabeceras):
+                    cabeceras += tf.headerRowCount() * (
+                        2 * maxlinea + 2 * tf.cellPadding() + 10)
+            pila.extend(f.childFrames())
+        return 2 * maxlinea + 2 * margen + cabeceras + 20
+
+
 def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
     """Salta de página delante de cada ACU/tabla marcada que quedaría partida
     (si cabe en una hoja), de cada título que quedaría solo al pie (con la
     fila que lo sigue) y de cada encabezado `<h2>` sin lo que encabeza.
     Lo que no cabe en una hoja se deja partir: un salto no lo arregla y
-    dejaría una hoja casi en blanco. Devuelve cuántos saltos insertó."""
+    dejaría una hoja casi en blanco. Devuelve cuántos saltos insertó.
+
+    Las reglas se deciden en orden, cada una medida con los saltos de las
+    anteriores ya puestos. Hacerlo así, literal, costaba una maquetación
+    entera por salto (57 s el Reporte Completo del seed); ver
+    `_decidir_cortes` para cómo se llega al mismo resultado más rápido."""
     from PySide6.QtGui import QTextFormat
     lay = doc.documentLayout()
     raiz = doc.rootFrame()
     lh = alto_pagina
     MIN_SIGUE = 40      # px de lo que encabeza un título que deben acompañarlo
-
-    def pag(y):
-        return int(y // lh)
 
     def alto_fila(tabla, r):
         # El arriba de la fila es el de su celda más alta, no solo el de la
@@ -4423,16 +4661,19 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         top = bot = None
         for c in range(tabla.columns()):
             cel = tabla.cellAt(r, c)
-            a = lay.blockBoundingRect(cel.firstCursorPosition().block()).top()
-            z = lay.blockBoundingRect(cel.lastCursorPosition().block()).bottom()
+            a = lay.blockBoundingRect(doc.findBlock(cel.firstPosition())).top()
+            z = lay.blockBoundingRect(doc.findBlock(cel.lastPosition())).bottom()
             top = a if top is None else min(top, a)
             bot = z if bot is None else max(bot, z)
         return top, bot
 
+    # Cada salto devuelve cómo deshacerlo (los formatos de antes, tal cual).
     def saltar_bloque(cursor):
+        viejo = cursor.blockFormat()
         bf = cursor.blockFormat()
         bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
         cursor.setBlockFormat(bf)
+        return lambda: cursor.setBlockFormat(viejo)
 
     def saltar_fila(tabla, r):
         # El salto va en la primera celda (Ítem+Descripción). Qt mueve SOLO
@@ -4441,22 +4682,30 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         # con ella: la fila se ve entera en la hoja nueva. (Poner el salto en
         # todas las celdas tampoco sirve: Qt baja la fila entera y luego
         # vuelve a saltar, dejando una hoja casi en blanco.)
-        saltar_bloque(tabla.cellAt(r, 0).firstCursorPosition())
+        deshacer = [saltar_bloque(tabla.cellAt(r, 0).firstCursorPosition())]
         for c in range(1, tabla.columns()):
             cel = tabla.cellAt(r, c)
             if cel.column() != c:           # parte de una celda combinada
                 continue
+            viejo = cel.format().toTableCellFormat()
             cf = cel.format().toTableCellFormat()
             cf.setVerticalAlignment(QTextCharFormat.AlignBottom)
             cel.setFormat(cf)
+            deshacer.append(lambda cel=cel, viejo=viejo: cel.setFormat(viejo))
+
+        def deshacer_todo():
+            for d in reversed(deshacer):
+                d()
+        return deshacer_todo
 
     def saltar_tabla(tabla):
+        viejo = tabla.format()
         f = tabla.format()
         f.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
         tabla.setFormat(f)
+        return lambda: tabla.setFormat(viejo)
 
     juntas = set()
-    reglas = []         # (posición, medir() -> (top, bot), aplicar())
     elementos = []      # primer nivel en orden: ('b', bloque) | ('t', tabla)
     it = raiz.begin()
     while not it.atEnd():
@@ -4465,7 +4714,7 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             if hasattr(fr, 'cellAt'):
                 elementos.append(('t', fr))
                 if _MARCA_JUNTO in _anclas_del_bloque(
-                        fr.cellAt(0, 0).firstCursorPosition().block()):
+                        doc.findBlock(fr.cellAt(0, 0).firstPosition())):
                     juntas.add(fr.firstPosition())
         else:
             b = it.currentBlock()
@@ -4479,22 +4728,25 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
     caben = [el for tipo, el in elementos
              if tipo == 't' and el.firstPosition() in juntas
              and lay.frameBoundingRect(el).height() < lh * 0.97]
-    edicion = QTextCursor(doc)
-    edicion.beginEditBlock()            # una sola maquetación al final
-    for el in caben:
-        for hija in el.childFrames():
-            if hasattr(hija, 'cellAt') and hija.format().headerRowCount():
-                f = hija.format()
-                f.setHeaderRowCount(0)
-                hija.setFormat(f)
-    edicion.endEditBlock()
 
+    con_cabecera = [hija for el in caben for hija in el.childFrames()
+                    if hasattr(hija, 'cellAt') and hija.format().headerRowCount()]
+
+    def sin_cabeceras():
+        for hija in con_cabecera:
+            f = hija.format()
+            f.setHeaderRowCount(0)
+            hija.setFormat(f)
+
+    med = _MedidorTablas(doc, [el for tipo, el in elementos if tipo == 't'])
+    rect_tabla = med.exacta if _CORTES_LITERAL else med.rect
+
+    reglas = []
     for k, (tipo, el) in enumerate(elementos):
         if tipo == 't' and el.firstPosition() in juntas:
-            reglas.append((el.firstPosition(),
-                           lambda t=el: (lay.frameBoundingRect(t).top(),
-                                         lay.frameBoundingRect(t).bottom()),
-                           lambda t=el: saltar_tabla(t)))
+            reglas.append(_Regla(el.firstPosition(), el.lastPosition(),
+                                 lambda t=el: rect_tabla(t),
+                                 lambda t=el: saltar_tabla(t), tabla=el))
         elif tipo == 'b' and el.blockFormat().headingLevel() > 0:
             sig = next((e for e in elementos[k + 1:]
                         if e[0] == 't' or e[1].text().strip()), None)
@@ -4504,13 +4756,25 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             def medir(b=el, s=sig):
                 top = lay.blockBoundingRect(b).top()
                 if s[0] == 't':
-                    r = lay.frameBoundingRect(s[1])
-                    alto = (r.height() if s[1].firstPosition() in juntas
-                            and r.height() <= lh else MIN_SIGUE)
-                    return top, r.top() + min(r.height(), alto)
+                    r_top, r_bot = rect_tabla(s[1])
+                    r_alto = r_bot - r_top
+                    alto = (r_alto if s[1].firstPosition() in juntas
+                            and r_alto <= lh else MIN_SIGUE)
+                    return top, r_top + min(r_alto, alto)
                 return top, lay.blockBoundingRect(s[1]).bottom()
-            reglas.append((el.position(), medir,
-                           lambda b=el: saltar_bloque(QTextCursor(b))))
+            if sig[0] == 'b':
+                fin = sig[1].position()
+            elif (sig[1].firstPosition() in juntas
+                  or lay.frameBoundingRect(sig[1]).height() < 2 * MIN_SIGUE):
+                fin = sig[1].lastPosition()
+            else:
+                # Solo cuenta el arriba de la tabla (y su alto, que con
+                # saltos dentro solo crece): basta su primera celda.
+                fin = sig[1].cellAt(0, 0).firstPosition()
+            reglas.append(_Regla(
+                el.position(), fin, medir,
+                lambda b=el: saltar_bloque(QTextCursor(b)),
+                titulo=el, sig=sig[1] if sig[0] == 't' else None))
 
     # Filas de título (con su racha de títulos seguidos) + la fila siguiente.
     titulos: dict = {}
@@ -4529,19 +4793,311 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             r0 = r
             while r0 - 1 in filas:
                 r0 -= 1
-            reglas.append((
+            reglas.append(_Regla(
                 t.cellAt(r0, 0).firstPosition(),
+                t.cellAt(r + 1, t.columns() - 1).lastPosition(),
                 lambda t=t, a=r0, z=r + 1: (alto_fila(t, a)[0], alto_fila(t, z)[1]),
                 lambda t=t, a=r0: saltar_fila(t, a)))
 
-    reglas.sort(key=lambda x: x[0])
-    saltos = 0
-    for _pos, medir, aplicar in reglas:
-        top, bot = medir()
-        if bot - top < lh * 0.97 and pag(top) != pag(bot - 1):
-            aplicar()
-            saltos += 1
-    return saltos
+    reglas.sort(key=lambda x: x.pos)
+    if _CORTES_LITERAL:
+        sin_cabeceras()
+        saltos = 0
+        for R in reglas:
+            top, bot = R.medir()
+            if bot - top < lh * 0.97 and int(top // lh) != int((bot - 1) // lh):
+                R.aplicar()
+                saltos += 1
+        return saltos
+    return _decidir_cortes(doc, reglas, lh, med,
+                           sin_cabeceras if con_cabecera else None,
+                           {el.firstPosition() for el in caben}, MIN_SIGUE)
+
+
+class _Regla:
+    """Una regla de `_evitar_cortes`. `medir() -> (arriba, abajo)` del bloque
+    que no debe partirse; `aplicar()` pone el salto y devuelve cómo
+    deshacerlo. `fin`: la última posición cuyo maquetado puede cambiar la
+    medida (un salto más allá no la afecta). `tabla`: la tabla marcada que
+    salta (reglas de ACU); `titulo`/`sig`: el encabezado y la tabla que lo
+    sigue (reglas de `<h2>`)."""
+    __slots__ = ('pos', 'fin', 'medir', 'aplicar', 'tabla', 'titulo', 'sig')
+
+    def __init__(self, pos, fin, medir, aplicar, tabla=None, titulo=None,
+                 sig=None):
+        self.pos, self.fin, self.medir, self.aplicar = pos, fin, medir, aplicar
+        self.tabla, self.titulo, self.sig = tabla, titulo, sig
+
+
+def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
+                    MIN_SIGUE) -> int:
+    """Decide las reglas como si se fuera de una en una (cada una medida con
+    los saltos de las anteriores puestos), con muchas menos maquetaciones.
+
+    1. Plan: con la maquetación que ya está hecha (sin saltos) se simula el
+       documento corriendo hacia abajo lo que sigue a cada salto, y se ponen
+       de una vez los saltos de ACU que salen, en modo perezoso (Qt solo
+       maqueta lo que se le pregunta).
+    2. Verificación, regla por regla y en orden, con la maquetación real.
+       Donde la simulación falló (Qt también estira lo que cruza una hoja,
+       borra el alto del párrafo que sigue a una tabla que saltó…) se corrige
+       esa regla y se vuelve a simular el resto desde ahí, aprendiendo el
+       error. Corregir no invalida lo ya verificado: lo de antes no cambia.
+       - Regla sin salto: se mide tal cual. Es la medida exacta salvo que un
+         salto posterior caiga dentro de lo que mide (`fin`); entonces, o se
+         acota (un `<h2>` y su ACU), o se quita ese salto y se mide.
+       - Salto puesto: la regla se decidió sin él. Se sabe dónde empezaría
+         la tabla (lo de antes no cambia) y su alto sin cortar (el de ahora,
+         arriba de la hoja); cortada, Qt la estira menos que
+         `_MedidorTablas.holgura`. Si con eso la decisión no queda segura,
+         se quita el salto, se mide y se vuelve a poner si corresponde."""
+    from PySide6.QtGui import QTextCursor as _Cursor
+    pag = lambda y: int(y // lh)                                  # noqa: E731
+
+    def corta(top, bot):
+        return bot - top < lh * 0.97 and pag(top) != pag(bot - 1)
+
+    n = len(reglas)
+    stats = {'reglas': n, 'perezoso': med.perezoso, 'plan': 0, 'cambios': 0,
+             'quitados': 0, 'replanes': 0}
+    hechos = {}         # índice de regla -> deshacer()
+    edicion = _Cursor(doc)
+    perezoso_ya = []
+
+    def cambiar(fn, pos):
+        # En modo perezoso Qt rehace solo un tramo tras el cambio, y los
+        # bloques de ese tramo que aún no había maquetado los deja sin
+        # líneas (alto 0: se comían los espacios entre tablas). Marcar sucio
+        # hasta el final, en la misma edición, los rehace enteros.
+        stats['cambios'] += 1
+        desde = max(0, pos - 1)
+        edicion.beginEditBlock()
+        try:
+            if med.perezoso and not perezoso_ya:
+                # Al primer cambio, a maquetación perezosa (antes no: si no
+                # hay nada que cambiar, la maquetación entera que ya está
+                # sirve). Como en `_a_perezoso`, marcando todo sucio.
+                doc.setPageSize(doc.pageSize())
+                perezoso_ya.append(True)
+                desde = 0
+            fn()
+            doc.markContentsDirty(desde, doc.characterCount() - desde)
+        finally:
+            edicion.endEditBlock()
+
+    def poner(j, y_luego=None):
+        def fn():
+            hechos[j] = reglas[j].aplicar()
+            if y_luego is not None:
+                y_luego()
+        cambiar(fn, reglas[j].pos)
+
+    def quitar(j, y_luego=None):
+        stats['quitados'] += 1
+        deshacer = hechos.pop(j)
+
+        def fn():
+            deshacer()
+            if y_luego is not None:
+                y_luego()
+        cambiar(fn, reglas[j].pos)
+
+    # Lo medido sin saltos (la maquetación de ahora está completa: medir es
+    # barato), y por tabla de ACU su celda (arriba - posición) y su holgura.
+    foto, celda, holgura, linea = [], {}, {}, {}
+    if med.perezoso:
+        for j, R in enumerate(reglas):
+            foto.append(R.medir())
+            if R.tabla is not None:
+                celda[j] = med.celda.get(R.tabla.firstPosition(), 0.0)
+                holgura[j] = med.holgura(R.tabla,
+                                         R.tabla.firstPosition() in caben)
+                linea[j] = med.primera_linea(R.tabla)
+    # Lo que la simulación erra tras un salto (Qt borra el alto del párrafo
+    # que sigue a la tabla que saltó, le quita lo que estiraba…): la mediana
+    # de lo visto (casi siempre 0; el promedio corría todo lo que seguía).
+    errores = []
+    aprendido = [0.0]
+
+    def simular(desde, d):
+        """Saltos de ACU de `desde` en adelante, corriendo lo medido `d`."""
+        plan = set()
+        for i in range(desde, n):
+            top, bot = foto[i]
+            top, bot = top + d, bot + d
+            if corta(top, bot):
+                if reglas[i].tabla is not None:
+                    plan.add(i)
+                d += (pag(top) + 1) * lh + celda.get(i, 0.0) - top + aprendido[0]
+        return plan
+
+    def difiere(desde, d):
+        """¿La simulación desde aquí contradice los saltos puestos antes del
+        próximo salto (el que se puede prever bien)?"""
+        for i in range(desde, n):
+            top, bot = foto[i]
+            si = corta(top + d, bot + d) and reglas[i].tabla is not None
+            if si != (i in hechos):
+                return True
+            if si or corta(top + d, bot + d):
+                return False
+        return False
+
+    def replanear(desde, d, antes=None):
+        """Rehace los saltos de ACU de `desde` en adelante (si el documento
+        está corrido `d` respecto de lo medido sin saltos), en un solo cambio
+        junto con `antes` (la regla `desde - 1`: poner o quitar su salto)."""
+        if not med.perezoso:
+            if antes is not None:
+                antes(None)
+            return
+        nuevo = simular(desde, d)
+        sacar = sorted((a for a in hechos if a >= desde and a not in nuevo),
+                       reverse=True)
+        meter = sorted(a for a in nuevo if a not in hechos)
+        if sacar or meter:
+            stats['replanes'] += 1
+        elif antes is None:
+            return
+
+        def fn():
+            for a in sacar:
+                hechos.pop(a)()
+            for a in meter:
+                hechos[a] = reglas[a].aplicar()
+        if antes is None:
+            cambiar(fn, reglas[min(sacar + meter)].pos)
+        else:
+            antes(fn)
+
+    def corrido(j, top):
+        """Cuánto está corrida la regla j (en `top`) respecto de la foto."""
+        return top - foto[j][0] if med.perezoso else 0.0
+
+    def tras_poner(j, top):
+        """`d` previsto tras el salto de la regla j, que estaba en `top`."""
+        if not med.perezoso:
+            return 0.0
+        return ((pag(top) + 1) * lh + celda.get(j, 0.0) - foto[j][0]
+                + aprendido[0])
+
+    plan = simular(0, 0.0) if med.perezoso else set()
+    stats['plan'] = len(plan)
+
+    def poner_plan():
+        if sin_cabeceras is not None:
+            sin_cabeceras()
+        for j in sorted(plan):
+            hechos[j] = reglas[j].aplicar()
+    if plan or sin_cabeceras is not None:
+        cambiar(poner_plan, 0)
+
+    def sin_salto(j):
+        """(arriba, alto mínimo, alto máximo) de la tabla de la regla j, ya
+        con su salto, si no lo tuviera; None si no se puede acotar."""
+        t = reglas[j].tabla
+        top_c, bot_c = med.rect(t)
+        alto = bot_c - top_c
+        if pag(bot_c - 1) != pag(top_c):
+            return None                 # ni arriba de la hoja entra sin cortar
+        y = med.y_antes(t)
+        if y is None:
+            return None
+        top_u = y + top_c - pag(top_c) * lh
+        borde = (pag(y) + 1) * lh
+        if top_u + alto <= borde:
+            return top_u, alto, alto    # entera antes del corte: sin estirar
+        primera = linea[j] if linea[j] is not None else holgura[j]
+        if top_u + primera + 1 >= borde:
+            return None                 # su primera fila pudo pasar entera
+        return top_u, alto, alto + holgura[j]
+
+    def acotar(cruza, entra, lo, hi):
+        """`cruza` y `entra` son monótonas en el alto: ¿corta para todo alto
+        en [lo, hi]? True/False, o None si depende."""
+        if cruza(lo) and entra(hi):
+            return True
+        if not cruza(hi) or not entra(lo):
+            return False
+        return None
+
+    def decide_tabla_puesta(j):
+        """(¿corta sin el salto?, dónde empezaría sin él), o (None, None)."""
+        su = sin_salto(j)
+        if su is None:
+            return None, None
+        top_u, lo, hi = su
+        return acotar(lambda s: pag(top_u) != pag(top_u + s - 1),
+                      lambda s: s < lh * 0.97, lo, hi), top_u
+
+    def decide_titulo(i, j):
+        """La regla `<h2>` i, con la tabla que encabeza (regla j) saltada."""
+        su = sin_salto(j)
+        if su is None:
+            return None
+        top_u, lo, hi = su
+        top_h = med.lay.blockBoundingRect(reglas[i].titulo).top()
+        if hi <= lh:                    # alto = el de la tabla entera
+            return acotar(lambda s: pag(top_h) != pag(top_u + s - 1),
+                          lambda s: top_u + s - top_h < lh * 0.97, lo, hi)
+        if lo > lh:
+            return corta(top_h, top_u + MIN_SIGUE)
+        return None
+
+    # Cada corrección va en un solo cambio con el replan de lo que sigue (el
+    # replan solo adivina: lo que adivine mal se corrige al verificarlo).
+    tras_salto = None   # regla de ACU que saltó justo antes (para aprender)
+    for j in range(n):
+        R = reglas[j]
+        if j in hechos:
+            v, top_u = decide_tabla_puesta(j)
+            if v is None:
+                quitar(j)
+                top, bot = R.medir()
+                v = corta(top, bot)
+                if v:
+                    replanear(j + 1, tras_poner(j, top),
+                              lambda fn, j=j: poner(j, fn))
+                else:
+                    replanear(j + 1, corrido(j, top))
+            elif not v:
+                replanear(j + 1, corrido(j, top_u),
+                          lambda fn, j=j: quitar(j, fn))
+            tras_salto = j if v else None
+            continue
+        dentro = sorted(a for a in hechos if a > j and reglas[a].pos <= R.fin)
+        v = None
+        if (len(dentro) == 1 and R.sig is not None
+                and reglas[dentro[0]].tabla is not None
+                and reglas[dentro[0]].pos == R.sig.firstPosition()):
+            v = decide_titulo(j, dentro[0])
+            top = None
+        if v is None:
+            for a in reversed(dentro):
+                quitar(a)
+            top, bot = R.medir()
+            v = corta(top, bot)
+            if med.perezoso and tras_salto is not None:
+                # Cuánto corrió lo que sigue al salto, de más o de menos.
+                k = tras_salto
+                errores.append(top - foto[j][0]
+                               - (reglas[k].medir()[0] - foto[k][0]))
+                aprendido[0] = sorted(errores)[len(errores) // 2]
+            tras_salto = None
+            if med.perezoso and not v and difiere(j + 1, top - foto[j][0]):
+                replanear(j + 1, top - foto[j][0])
+        if v:
+            if top is None:
+                top = R.medir()[0]
+            replanear(j + 1, tras_poner(j, top),
+                      lambda fn, j=j: poner(j, fn))
+            tras_salto = j if R.tabla is not None else None
+
+    stats['saltos'] = len(hechos)
+    stats['exactas'] = med.exactas
+    _ULTIMOS_CORTES.clear()
+    _ULTIMOS_CORTES.update(stats)
+    return len(hechos)
 
 
 class _PdfRenderer:
