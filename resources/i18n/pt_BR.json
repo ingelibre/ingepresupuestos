@@ -3293,5 +3293,7 @@
  "Línea doble": "Linha dupla",
  "Separador debajo": "Separador abaixo",
  "poner separadores": "inserir separadores",
- "No hay clave API configurada.": "Nenhuma chave de API configurada."
+ "No hay clave API configurada.": "Nenhuma chave de API configurada.",
+ "Imprimir 1 partida…": "Imprimir 1 serviço…",
+ "Imprimir {n} partidas…": "Imprimir {n} serviços…"
 }

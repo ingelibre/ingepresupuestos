@@ -7863,7 +7863,8 @@ class ProyectoView(QWidget):
             menu.addSeparator()
             _n = len(pids_impr)
             menu.addAction(
-                tr("Imprimir") + f" {_n} partida{'s' if _n != 1 else ''}…",
+                tr("Imprimir 1 partida…") if _n == 1
+                else tr("Imprimir {n} partidas…").format(n=_n),
                 lambda: self._imprimir_seleccion(pids_impr)
             )
         menu.exec(self.tree.mapToGlobal(pos))
