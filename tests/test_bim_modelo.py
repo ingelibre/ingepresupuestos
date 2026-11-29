@@ -485,3 +485,18 @@ def test_copiar_y_pegar(base):
     # Copiar no arrastra los cambios: borrar el modelo conserva los metrados.
     bim.eliminar_modelo(mid)
     assert _met(part) == 25.38 and len(_q("SELECT 1 FROM metrados_detalle WHERE partida_id=?", part)) == 2
+
+
+def test_el_proxy_de_ingetrazo_tiene_nombre():
+    """IngeTrazo 0.6.4.2 exporta como IfcBuildingElementProxy lo que no está
+    en su lista de clases (un IfcFurniture, por ejemplo)."""
+    from core import bim_modelo as bm
+    m = bm.leer_takeoff({"schema": "inge-takeoff", "version": 1,
+                         "source": {"app": "IngeTrazo", "document": "x.igz"},
+                         "elements": [{"global_id": "1TLdHI19HMOAFDJJ06gGvI",
+                                       "ifc_class": "IfcBuildingElementProxy",
+                                       "name": "Cosa", "quantities": {},
+                                       "metrado": {"value": 6.0, "unit": "m2"}}]})
+    (p,) = bm.proponer_partidas(m)
+    assert "BUILDINGELEMENTPROXY" not in p["descripcion"]
+    assert p["descripcion"].startswith("ELEMENTO GENÉRICO")

@@ -130,6 +130,9 @@ _GRUPOS = {
     'IfcCovering': ('11', N_('REVESTIMIENTOS'), N_('REVESTIMIENTO')),
     'IfcFurnishingElement': ('12', N_('MOBILIARIO'), N_('MOBILIARIO')),
     'IfcFurniture': ('12', N_('MOBILIARIO'), N_('MOBILIARIO')),
+    # IngeTrazo exporta así toda clase que no conoce (mobiliario incluido):
+    # sin esto la partida propuesta se llamaba «BUILDINGELEMENTPROXY».
+    'IfcBuildingElementProxy': ('99', N_('OTROS ELEMENTOS'), N_('ELEMENTO GENÉRICO')),
     'IfcSanitaryTerminal': ('13', N_('APARATOS SANITARIOS'), N_('APARATO SANITARIO')),
     'IfcPipeSegment': ('14', N_('INSTALACIONES'), N_('TUBERÍA')),
     'IfcDuctSegment': ('14', N_('INSTALACIONES'), N_('DUCTO')),
