@@ -3298,5 +3298,6 @@
  "No hay clave API configurada.": "No API key configured.",
  "Imprimir 1 partida…": "Print 1 item…",
  "Imprimir {n} partidas…": "Print {n} items…",
- "Solo un título puede tener partidas dentro.": "Only a title can contain items."
+ "Solo un título puede tener partidas dentro.": "Only a title can contain items.",
+ "Agregar subtítulo (nivel {n})": "Add subtitle (level {n})"
 }

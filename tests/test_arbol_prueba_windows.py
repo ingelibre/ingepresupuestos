@@ -297,3 +297,47 @@ def test_el_esquema_ofrece_al_menos_dos_niveles(monkeypatch):
     textos = _textos_menu(v, monkeypatch)
     assert 'Esquema ▸ Contraer hasta el nivel 2' in textos, textos
     v.deleteLater()
+
+
+# ── 3. Shift+Ins abre «Agregar subtítulo» ────────────────────────────────────
+
+def _titulo_del_dialogo(v, monkeypatch, accion) -> str:
+    from views.agregar_titulo_dialog import AgregarTituloDialog
+    vistos = []
+    monkeypatch.setattr(AgregarTituloDialog, 'exec',
+                        lambda self: vistos.append(self.windowTitle()) or 0)
+    accion()
+    assert len(vistos) == 1, vistos
+    return vistos[0]
+
+
+def test_shift_ins_con_un_titulo_abre_agregar_subtitulo(monkeypatch):
+    v = _vista()
+    tit = v._id_to_item[TITULO_01]
+    v.tree.setCurrentItem(tit)
+    tit.setSelected(True)
+    assert _titulo_del_dialogo(v, monkeypatch, v._nuevo_titulo) == \
+        'Agregar subtítulo (nivel 2)'
+    v.deleteLater()
+
+
+def test_agregar_titulo_en_la_raiz_sigue_diciendo_titulo(monkeypatch):
+    v = _vista()
+    v.tree.clearSelection()
+    assert _titulo_del_dialogo(v, monkeypatch, v._nuevo_titulo) == 'Agregar título'
+    # Ctrl+Ins (título hermano) con el capítulo 01 elegido: nivel 1.
+    tit = v._id_to_item[TITULO_01]
+    v.tree.setCurrentItem(tit)
+    tit.setSelected(True)
+    assert _titulo_del_dialogo(v, monkeypatch, v._nuevo_titulo_mismo_nivel) == \
+        'Agregar título'
+    v.deleteLater()
+
+
+def test_el_subtitulo_de_nivel_3_lo_dice():
+    from views.agregar_titulo_dialog import AgregarTituloDialog
+    _bd_fresca()
+    dlg = AgregarTituloDialog(PID, Usuario(id=1, nombre="t", rol="admin"),
+                              contexto_item='02.01', contexto_es_titulo=True)
+    assert dlg.windowTitle() == 'Agregar subtítulo (nivel 3)'
+    dlg.deleteLater()

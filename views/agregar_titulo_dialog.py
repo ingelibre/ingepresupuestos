@@ -85,7 +85,7 @@ class AgregarTituloDialog(QDialog):
 
         from utils.i18n import tr
         self._tr = tr
-        self.setWindowTitle(tr("Agregar título"))
+        self.setWindowTitle(self.texto_titulo())
         self.setMinimumSize(520, 440)
         self.resize(560, 480)
         self.setModal(True)
@@ -120,7 +120,7 @@ class AgregarTituloDialog(QDialog):
         )
         hl = QHBoxLayout(hdr)
         hl.setContentsMargins(20, 0, 16, 0)
-        lbl = QLabel(tr("Agregar título"))
+        lbl = QLabel(self.texto_titulo())
         lbl.setStyleSheet("color:white; font-size:15px; font-weight:700; border:none;")
         hl.addWidget(lbl, stretch=1)
         btn_x = QPushButton("✕")
@@ -327,22 +327,36 @@ class AgregarTituloDialog(QDialog):
         self.partidas_agregadas.emit()
         self.accept()
 
+    def _prefijo(self) -> str:
+        """Código del título dentro del que va el nuevo ('' = la raíz)."""
+        ctx      = self._contexto_item
+        es_titulo = self._contexto_es_titulo
+        if ctx and es_titulo:
+            return ctx
+        if ctx:
+            # Insertar DESPUÉS de la partida → hermano al mismo nivel
+            return ctx.rpartition('.')[0]
+        return ''      # sin títulos → siguiente en la raíz
+
+    def nivel_nuevo(self) -> int:
+        prefijo = self._prefijo()
+        return len(prefijo.split('.')) + 1 if prefijo else 1
+
+    def texto_titulo(self) -> str:
+        """«Agregar título» en la raíz; dentro de otro título, «Agregar
+        subtítulo (nivel n)». Shift+Ins (perfil PowerCost) abría un subtítulo
+        de nivel 2 con la ventana rotulada «Agregar título» (prueba en
+        Windows, 29 nov 2026)."""
+        n = self.nivel_nuevo()
+        if n <= 1:
+            return self._tr("Agregar título")
+        return self._tr("Agregar subtítulo (nivel {n})").format(n=n)
+
     def _siguiente_item(self, conn) -> str:
         existing = {r[0] for r in conn.execute(
             "SELECT item FROM partidas_ppto WHERE proyecto_id=?", (self.pid,)
         ).fetchall()}
-
-        ctx      = self._contexto_item
-        es_titulo = self._contexto_es_titulo
-
-        if ctx and es_titulo:
-            prefijo = ctx
-        elif ctx:
-            # Insertar DESPUÉS de la partida → hermano al mismo nivel
-            prefijo = ctx.rpartition('.')[0]
-        else:
-            prefijo = ''      # sin títulos → siguiente en la raíz
-        return siguiente_codigo(prefijo, existing)
+        return siguiente_codigo(self._prefijo(), existing)
 
     def _on_tab(self, idx: int):
         self._stack.setCurrentIndex(idx)
