@@ -101,6 +101,13 @@ def zip_de(tmp_path, entradas, nombre='x.zip'):
     r = tmp_path / nombre
     with zipfile.ZipFile(r, 'w', zipfile.ZIP_DEFLATED) as z:
         for n, b in entradas:
+            if isinstance(n, str):
+                # El nombre tal cual: en Windows `ZipInfo` cambia «\\» por
+                # «/» y «a\\b.txt» se volvía la ruta buena «a/b.txt».
+                i = zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0))
+                i.filename = i.orig_filename = n
+                i.compress_type = zipfile.ZIP_DEFLATED
+                n = i
             z.writestr(n, b)
     return r
 
@@ -158,6 +165,39 @@ OK = ('complemento.json', json.dumps(BASE))
 def test_zip_con_rutas_o_tipos_malos(tmp_path, nombre):
     with pytest.raises(paquete.ErrorPaquete):
         paquete.leer_zip(zip_de(tmp_path, [OK, (nombre, 'x')]))
+
+
+MALAS_EN_WINDOWS = [
+    '..\\x.txt', 'a\\..\\..\\b.txt', 'a/..\\b.txt', '\\x.txt',
+    '\\\\srv\\c\\x.txt', '//srv/c/x.txt', 'C:/x.txt', 'c:x.txt', 'C:',
+    'a\\b.txt', 'a/b\\c.txt', '.\\a.txt', 'a.txt:flujo', 'conin$.txt',
+    'COM\u00b9.txt', 'lpt3.json', 'a\\']
+
+
+@pytest.mark.parametrize('nombre', MALAS_EN_WINDOWS)
+@pytest.mark.parametrize('sep', ['/', '\\'], ids=['posix', 'windows'])
+def test_zip_con_rutas_de_windows(tmp_path, monkeypatch, nombre, sep):
+    """Como en Windows (os.sep = «\\»): zipfile pasa «\\» a «/» en
+    `filename`, pero se valida `orig_filename`, lo que trae el .zip."""
+    monkeypatch.setattr(os, 'sep', sep)
+    with pytest.raises(paquete.ErrorPaquete, match='ruta no admitida'):
+        paquete.leer_zip(zip_de(tmp_path, [OK, (nombre, 'x')]))
+    with pytest.raises(paquete.ErrorPaquete):
+        paquete.ruta_segura(nombre)
+
+
+@pytest.mark.parametrize('sep', ['/', '\\'], ids=['posix', 'windows'])
+def test_zip_con_carpetas_buenas_en_windows(tmp_path, monkeypatch, sep):
+    monkeypatch.setattr(os, 'sep', sep)
+    p = paquete.leer_zip(zip_de(tmp_path, [OK, ('datos/a/b.txt', 'x')]))
+    assert 'datos/a/b.txt' in p.archivos
+
+
+def test_escribir_no_se_sale_aunque_el_paquete_venga_armado(tmp_path):
+    malo = paquete.Paquete(BASE, {'..\\x.txt': b'x'}, '')
+    with pytest.raises(paquete.ErrorPaquete):
+        paquete.escribir(malo, tmp_path / 'dest')
+    assert not (tmp_path / 'x.txt').exists()
 
 
 def test_zip_con_enlace(tmp_path):
