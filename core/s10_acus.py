@@ -234,7 +234,51 @@ def _leer(filas) -> list[dict]:
         ult = None
 
     # Sin una sola línea leída no es este formato (p. ej. un ACU de PowerCost).
-    return acus if any(a['items'] for a in acus) else []
+    if not any(a['items'] for a in acus):
+        return []
+    for a in acus:
+        _porcentajes(a)
+    return acus
+
+
+# Base que el programa sabe aplicar a un porcentaje → la unidad que la nombra.
+_UND_BASE = {'MO': '%MO', 'MAT': '%MT', 'EQ': '%EQ'}
+
+
+def _porcentajes(acu) -> None:
+    """Un «%» de S10 sobre su PROPIO grupo (p. ej. «TRANSPORTE Y PUESTA EN
+    OBRA 12 %» dentro de Subcontratos, con precio = el subtotal de los
+    subcontratos) el programa lo leía como % de la mano de obra: salía 0 y
+    el análisis quedaba un 12 % corto. Si la base que trae el precio es la de
+    mano de obra, materiales o equipos, se nombra con su unidad (%MO, %MT,
+    %EQ) y sigue al subtotal. Si no hay una así (subcontratos), queda como
+    monto fijo: cantidad 1 y el parcial del archivo, marcada para el aviso."""
+    from core.database import base_overhead
+    subt: dict = {}
+    for i in acu['items']:
+        if not (i['unidad'] or '').startswith('%'):
+            subt[i['tipo']] = subt.get(i['tipo'], 0.0) + (
+                i['parcial'] if i['parcial'] is not None
+                else (i['cantidad'] or 0) * (i['precio'] or 0))
+    for i in acu['items']:
+        u = (i['unidad'] or '').strip()
+        if not u.startswith('%') or not i['precio']:
+            continue
+        tol = max(0.02, 0.0005 * i['precio'])
+        if abs(subt.get(base_overhead(u), 0.0) - i['precio']) <= tol:
+            continue                      # el programa ya da lo mismo
+        if i['parcial'] is not None and abs(
+                (i['cantidad'] or 0) / 100 * i['precio'] - i['parcial']) > 0.011:
+            continue                      # no es «cantidad % de precio»: no tocar
+        base = next((b for b, v in subt.items()
+                     if b in _UND_BASE and abs(v - i['precio']) <= tol), None)
+        if base:
+            i['unidad'] = _UND_BASE[base]
+            continue
+        parcial = (i['parcial'] if i['parcial'] is not None
+                   else round((i['cantidad'] or 0) / 100 * i['precio'], 2))
+        i['pct_fijo'] = (i['cantidad'], i['precio'])
+        i['unidad'], i['cantidad'], i['precio'] = 'glb', 1.0, parcial
 
 
 def _unidad_cu(celdas) -> str:
@@ -463,6 +507,13 @@ def avisos_s10(partidas, acus, datos, sin_acu, sin_partida, eligio_acus=True) ->
                   [f"{p['item']} {p['descripcion'][:50]}" for p in sin_acu])
     out += _lista(tr("Análisis sin partida en el presupuesto (no se importaron)"),
                   [f"{a['item']} {a['descripcion'][:50]}" for a in sin_partida])
+    out += _lista(tr("Porcentajes sobre subcontratos: quedan como monto fijo "
+                     "(el programa no calcula % de subcontratos; si cambias el "
+                     "subcontrato, actualiza este monto)"), [
+        tr("{item}: {desc} = {pct} % de {base}").format(
+            item=a['item'], desc=i['descripcion'][:40],
+            pct=f"{i['pct_fijo'][0]:g}", base=f"{i['pct_fijo'][1]:,.2f}")
+        for a in datos.values() for i in a['items'] if i.get('pct_fijo')])
     n0 = sum(1 for a in datos.values() for i in a['items']
              if not i['precio'] and not (i['unidad'] or '').startswith('%'))
     if n0:

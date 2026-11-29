@@ -207,3 +207,34 @@ def test_guardar_importacion_no_cruza_recursos_en_la_biblioteca(base):
                                     "JOIN recursos r ON r.id=b.recurso_id")}
     conn.close()
     assert d == {'OPERARIO', 'PEON'}
+
+
+# Variante real: «Partida:» con dos puntos,
+# rendimiento en la misma celda y un «%» dentro de Subcontratos cuyo precio
+# es el subtotal de los subcontratos. Antes salía 0 y el ACU quedaba 12 % corto.
+PCT = [['Analisis de Costos Unitarios'],
+       ['Partida:', '03.09.01.01', 'PUERTA METALICA P-2 (1.00x2.90m)', 'Rendimiento:1 und/Día'],
+       ['Costo unitario por und', None, None, None, None, None, 1926.78],
+       ['Código', 'Descripción', 'Unid.', 'Recursos', 'Cantidad', 'Precio', 'Parcial'],
+       ['SUBCONTRATOS', None, None, None, None, None, 1926.78],
+       [300010567, 'SC  PUERTA METALICA P-2 (1.00x2.90m)', 'und', '-', 1, 1720.34, 1720.34],
+       [300010966, 'TRANSPORTE Y PUESTA EN OBRA', '%', '-', 12, 1720.34, 206.44],
+       [],
+       ['Partida:', '03.09.01.02', 'CERCO', 'Rendimiento:10 m/Día'],
+       ['Costo unitario por m', None, None, None, None, None, 52.0],
+       ['Código', 'Descripción', 'Unid.', 'Recursos', 'Cantidad', 'Precio', 'Parcial'],
+       ['MATERIALES', None, None, None, None, None, 52.0],
+       [20010285, 'CLAVOS', 'kg', '-', 10, 5, 50.0],
+       [20010999, 'DESPERDICIO', '%', '-', 4, 50, 2.0]]
+
+
+def test_porcentaje_sobre_su_grupo_cuadra_con_el_archivo(tmp_path):
+    a, b = s10.leer_s10_acus(_xlsx(tmp_path / 'pct.xlsx', PCT))
+    assert s10.no_cuadran([a, b]) == []
+    sc = a['items'][1]
+    assert (sc['unidad'], sc['cantidad'], sc['precio'], sc['pct_fijo']) == (
+        'glb', 1.0, 206.44, (12.0, 1720.34))
+    # Sobre materiales sí hay base en el programa: sigue siendo un %.
+    assert b['items'][1]['unidad'] == '%MT' and 'pct_fijo' not in b['items'][1]
+    aviso = s10.avisos_s10([], [a, b], {'x': a}, [], [])
+    assert 'monto fijo' in aviso and '12 % de 1,720.34' in aviso
