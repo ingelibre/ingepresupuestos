@@ -6,13 +6,40 @@ naming the dialog, so the test fails at once and says why.  A test that
 expects a message box patches it itself (monkeypatch wins over this).
 """
 import os
+import sys
+from pathlib import Path
 
 import shutil
 import tempfile
 
 import pytest
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+_FUENTES_APP = Path(__file__).resolve().parent.parent / 'resources' / 'fonts'
+
+
+def preparar_qpa(env=os.environ, plataforma=sys.platform):
+    """Plataforma de Qt para las pruebas: `offscreen` salvo que se pida otra.
+
+    Windows: el `offscreen` de Qt no usa el DirectWrite/GDI del sistema, sino
+    una base de fuentes propia que solo mira `QT_QPA_FONTDIR` (y si no, una
+    carpeta `lib/fonts` que PySide no trae). Sin ella no hay NINGUNA fuente:
+    los PDF salen sin texto, 57 pruebas fallaban y otras (como
+    test_paginacion_velocidad) pasaban sin medir nada. Se decidió apuntarla a
+    `%WINDIR%\\Fonts`, que es lo que el usuario tiene (Arial, Segoe, las de
+    reserva para símbolos), y si no existiera a `resources/fonts` (Inter y
+    Roboto Condensed, las de los reportes). No se usa la plataforma
+    `windows`: abriría ventanas de verdad y cambiaría el comportamiento de
+    las pruebas respecto de Linux. Si ya viene `QT_QPA_FONTDIR` se respeta.
+    """
+    env.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    if plataforma == 'win32' and env['QT_QPA_PLATFORM'].startswith('offscreen'):
+        windir = env.get('WINDIR') or env.get('SystemRoot') or r'C:\Windows'
+        sistema = Path(windir) / 'Fonts'
+        env.setdefault('QT_QPA_FONTDIR',
+                       str(sistema if sistema.is_dir() else _FUENTES_APP))
+
+
+preparar_qpa()
 
 
 def _no_modal(kind):

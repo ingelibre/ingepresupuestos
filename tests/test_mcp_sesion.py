@@ -161,7 +161,7 @@ def test_el_script_suelto_tambien_sirve(app):
     c.cerrar()
 
 
-def test_argumentos_estrictos_y_mensajes(app):
+def test_argumentos_estrictos_y_mensajes(app, tmp_path):
     _b, env = app
     c = Cliente(env, [sys.executable, str(RAIZ / 'main.py'), '--mcp'])
     assert "no existe" in c.error("list_projects", sql="SELECT 1")
@@ -171,8 +171,10 @@ def test_argumentos_estrictos_y_mensajes(app):
     assert "no existe el proyecto" in c.error("totals", project_id=999999)
     assert "absoluta" in c.error("export_report", project_id=397,
                                  report="resumen", path="x.pdf")
+    # Absoluta en cualquier sistema: en Windows «/tmp/x.db» no lo es (sin
+    # unidad) y el error era «absoluta» en vez de «.pdf».
     assert ".pdf" in c.error("export_report", project_id=397,
-                             report="resumen", path="/tmp/x.db")
+                             report="resumen", path=str(tmp_path / "x.db"))
     r = c.rpc("inventado")
     assert r["error"]["code"] == -32601
     c.p.stdin.write("esto no es json\n")
@@ -207,8 +209,11 @@ def _mandar(puerto, datos: bytes) -> bytes:
 def test_registro_privado_y_token(app):
     base, _env = app
     a, reg = _registro(base)
-    assert stat.S_IMODE(a.stat().st_mode) == 0o600
-    assert stat.S_IMODE(a.parent.stat().st_mode) == 0o700
+    if sys.platform != 'win32':
+        # En Windows los modos POSIX no existen (stat da 0o666/0o777): ahí lo
+        # privado es la carpeta del perfil y lo que protege es el token.
+        assert stat.S_IMODE(a.stat().st_mode) == 0o600
+        assert stat.S_IMODE(a.parent.stat().st_mode) == 0o700
     req = {"id": 1, "instancia": reg["instancia"], "tool": "list_projects",
            "args": {}}
 

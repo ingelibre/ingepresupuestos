@@ -211,7 +211,7 @@ def test_invitado_solo_lee(ops):
     assert huella() == h
 
 
-def test_un_usuario_no_ve_ni_toca_los_proyectos_de_otro(ops):
+def test_un_usuario_no_ve_ni_toca_los_proyectos_de_otro(ops, tmp_path):
     sql("INSERT OR IGNORE INTO usuarios (id,nombre,username,email,password_hash)"
         " VALUES (501,'a','a','a@x','h'),(502,'b','b','b@x','h')")
     sql("UPDATE proyectos SET usuario_id=501 WHERE id=?", PID)
@@ -221,7 +221,9 @@ def test_un_usuario_no_ve_ni_toca_los_proyectos_de_otro(ops):
     for f, a in (('totals', (PID,)), ('list_items', (PID,)), ('get_acu', (p,)),
                  ('get_metrados', (p,)), ('validate', (PID,)),
                  ('project_info', (PID,)), ('set_metrado', (p, None, 3.0, True)),
-                 ('export_report', (PID, 'resumen', '/tmp/no.pdf'))):
+                 # Ruta absoluta en cualquier sistema (en Windows «/tmp/…»
+                 # no lo es y el error era otro).
+                 ('export_report', (PID, 'resumen', str(tmp_path / 'no.pdf')))):
         with pytest.raises(ErrorMCP, match="no existe"):
             getattr(otro, f)(*a)
     Operaciones(Usuario(id=501, rol='usuario'), ops.pila).set_metrado(
@@ -665,15 +667,19 @@ def test_registro_en_snap_y_flatpak(monkeypatch, tmp_path):
     monkeypatch.delenv(r.VARIABLE, raising=False)
     monkeypatch.setattr(sys, 'platform', 'linux')
     monkeypatch.setenv('HOME', str(tmp_path))
+    # Path.home() en Windows lee USERPROFILE, no HOME: se fija a mano para
+    # que la lógica de Linux (que se simula) vea el mismo home en todos lados.
+    monkeypatch.setattr(r.Path, 'home', classmethod(
+        lambda cls: cls(os.environ['HOME'])))
     monkeypatch.setenv('XDG_STATE_HOME', '/sandbox/state')     # Flatpak: se ignora
-    normal = tmp_path / '.local/state/ingepresupuestos/mcp'
+    normal = tmp_path / '.local' / 'state' / 'ingepresupuestos' / 'mcp'
     assert r.carpeta() == normal
-    comun = tmp_path / 'snap/ingepresupuestos/common'
+    comun = tmp_path / 'snap' / 'ingepresupuestos' / 'common'
     assert comun / 'mcp' in r.carpetas_lectura()               # host lee del snap
     monkeypatch.setenv('SNAP_NAME', 'ingepresupuestos')
     monkeypatch.setenv('SNAP_USER_COMMON', str(comun))
     monkeypatch.setenv('SNAP_REAL_HOME', str(tmp_path))
-    monkeypatch.setenv('HOME', str(tmp_path / 'snap/ingepresupuestos/3'))
+    monkeypatch.setenv('HOME', str(tmp_path / 'snap' / 'ingepresupuestos' / '3'))
     assert r.carpeta() == comun / 'mcp'
     a = r.publicar('i1', 1, r.nuevo_token())
     monkeypatch.delenv('SNAP_NAME')
@@ -682,6 +688,22 @@ def test_registro_en_snap_y_flatpak(monkeypatch, tmp_path):
     # Nadie escucha en el puerto 1: se poda.
     monkeypatch.setenv(r.VARIABLE, str(comun / 'mcp'))
     assert r.podar() == 1 and not a.exists()
+
+
+@pytest.mark.parametrize("plat", ["win32", "darwin"])
+def test_registro_en_windows_y_mac(monkeypatch, tmp_path, plat):
+    from core import mcp_registro as r
+    monkeypatch.delenv(r.VARIABLE, raising=False)
+    for v in ('SNAP_NAME', 'SNAP_USER_COMMON', 'SNAP_REAL_HOME'):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(sys, 'platform', plat)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'Local'))
+    monkeypatch.setattr(r.Path, 'home', classmethod(lambda cls: tmp_path))
+    espera = (tmp_path / 'Local' / 'IngePresupuestos' / 'mcp' if plat == 'win32'
+              else tmp_path / 'Library' / 'Application Support'
+              / 'ingepresupuestos' / 'mcp')
+    assert r.carpeta() == espera
+    assert r.carpetas_lectura() == [espera]
 
 
 def test_validador_rechaza_nan_y_bool():
