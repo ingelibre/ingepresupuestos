@@ -90,7 +90,7 @@ class DialogoIndice(QDialog):
 
         self.inp_codigo = QLineEdit(codigo)
         self.inp_codigo.setPlaceholderText(tr("Dos dígitos, ej. 85"))
-        self.inp_codigo.setMaxLength(2)
+        self.inp_codigo.setMaxLength(4)          # «47-1»
         self.inp_codigo.setEnabled(not self._edicion)
         form.addRow(tr("Código *:"), self.inp_codigo)
 
@@ -121,9 +121,11 @@ class DialogoIndice(QDialog):
 
     def _guardar(self):
         codigo, nombre = self.datos()
-        if not codigo.isdigit():
+        from core.indices_inei import es_codigo_iu
+        if not es_codigo_iu(codigo):
             QMessageBox.warning(self, tr("Código inválido"),
-                                tr("El código debe ser numérico (01 a 99)."))
+                                tr("El código debe ser numérico (01 a 99), o con su "
+                                   "guion como el 47-1."))
             return
         if not nombre:
             QMessageBox.warning(self, tr("Falta el nombre"),

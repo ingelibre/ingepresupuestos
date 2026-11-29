@@ -91,3 +91,50 @@ def test_los_montos_del_donut_van_en_una_linea():
     assert ch._fuente_leyenda(600).pointSizeF() == 8
     # Con una sola línea por entrada, el alto que pide es el de una línea.
     assert ch._alto_necesario(W) == ch._alto_necesario(600)
+
+
+def test_con_dos_formulas_el_excel_es_de_la_elegida_y_no_pisa_la_otra(monkeypatch, tmp_path):
+    """Leía los monomios de todo el proyecto (salían mezclados) y la vista
+    guardaba la fórmula elegida encima de la primera antes de exportar."""
+    import openpyxl
+    from core import formula_polinomica as fp
+    f1 = fp.formula_por_defecto(PID)
+    f2 = fp.crear_formula(PID, 'Fórmula 02 — Instalaciones')
+    otra = [dict(simbolo='E', descripcion='ELÉCTRICOS', indice_inei='32',
+                 coeficiente=.6),
+            dict(simbolo='T', descripcion='TUBERÍAS', indice_inei='72',
+                 coeficiente=.4)]
+    fp.guardar_monomios(PID, otra, f2)
+
+    def filas(fid):
+        ws = openpyxl.load_workbook(io.BytesIO(
+            ex.exportar_formula_polinomica(PID, fid).getvalue())).active
+        return [[c.value for c in r] for r in ws.iter_rows()]
+
+    def simbolos(fs):
+        ini = next(i for i, r in enumerate(fs) if r[0] == 'Símbolo')
+        fin = next(i for i, r in enumerate(fs) if r[0] == 'TOTAL')
+        return [r[0] for r in fs[ini + 1:fin]]
+
+    assert simbolos(filas(f1)) == [m[0] for m in MONOMIOS]
+    assert simbolos(filas(None)) == [m[0] for m in MONOMIOS]
+    f = filas(f2)
+    assert simbolos(f) == ['E', 'T']
+    assert any(r[0] == 'Fórmula 02 — Instalaciones' for r in f)
+
+    # La vista, con la fórmula 2 elegida, exporta la 2 y deja la 1 intacta.
+    from views import formula_view as fv
+    v = fv.FormulaView(PID, "X")
+    v._formula_id = f2
+    v._monomios = fp.cargar_monomios(PID, f2)
+    destino = tmp_path / 'f.xlsx'
+    monkeypatch.setattr(fv.QFileDialog, 'getSaveFileName',
+                        staticmethod(lambda *a, **k: (str(destino), '')))
+    monkeypatch.setattr(fv.QMessageBox, 'information',
+                        staticmethod(lambda *a, **k: None))
+    v._exportar_excel()
+    assert [m['simbolo'] for m in fp.cargar_monomios(PID, f1)] == [
+        m[0] for m in MONOMIOS]
+    ws = openpyxl.load_workbook(destino).active
+    assert simbolos([[c.value for c in r] for r in ws.iter_rows()]) == ['E', 'T']
+    fp.eliminar_formula(f2)

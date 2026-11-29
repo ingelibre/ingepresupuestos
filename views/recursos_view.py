@@ -166,7 +166,7 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
 
         self.inp_inei_libre = QLineEdit()
         self.inp_inei_libre.setPlaceholderText(tr("Código de 2 dígitos, ej: 15"))
-        self.inp_inei_libre.setMaxLength(2)
+        self.inp_inei_libre.setMaxLength(4)   # «47-1»
         self.inp_inei_libre.setVisible(False)
         self.inp_inei_libre.textChanged.connect(self._auto_codigo)
         form.addRow("", self.inp_inei_libre)
@@ -282,7 +282,8 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
         if self._codigo_manual:
             return
         inei = self._inei_actual()
-        if len(inei) == 2 and inei.isdigit():
+        from core.indices_inei import es_codigo_iu
+        if es_codigo_iu(inei):
             conn = get_db()
             self.inp_codigo.setText(_siguiente_codigo_inei(conn, inei))
             conn.close()
@@ -324,10 +325,13 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
             return
 
         inei = self._inei_actual()
-        if not (len(inei) == 2 and inei.isdigit()):
-            self.lbl_err.setText(tr("El Índice INEI es obligatorio (2 dígitos)."))
+        from core.indices_inei import codigo_iu, es_codigo_iu
+        if not es_codigo_iu(inei):
+            self.lbl_err.setText(tr("El Índice INEI es obligatorio: dos dígitos, o con su "
+                                    "guion como el 47-1."))
             self.cmb_inei.setFocus()
             return
+        inei = codigo_iu(inei)
 
         tipo = self.cmb_tipo.currentData()
         unidad = self.inp_unidad.text().strip()

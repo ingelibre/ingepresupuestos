@@ -3139,5 +3139,14 @@
  "{n} unidades salieron de la lista.": "{n} units left the list.",
  "{r} insumos · {c} CU": "{r} resources · {c} unit costs",
  "¿Dónde se usa?": "Where is it used?",
- "Índices unificados INEI": "INEI unified indices"
+ "Índices unificados INEI": "INEI unified indices",
+ "{nombre} no respondió en {min} minutos. Puede estar saturado o la conexión es lenta: vuelve a intentarlo en un rato o elige otro modelo en Configuración → Inteligencia artificial.": "{nombre} did not answer within {min} minutes. It may be overloaded or the connection is slow: try again in a while or choose another model in Settings → Artificial intelligence.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}».": "Google gives this key no free quota (quota = 0) with the model “{modelo}”.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}», y tampoco con «{otro}», que se probó solo.": "Google gives this key no free quota (quota = 0) with the model “{modelo}”, nor with “{otro}”, which was tried automatically.",
+ "• Casi siempre es la clave: créala en aistudio.google.com/app/apikey (las de Google Cloud Console vienen con cuota 0).\n• O elige «gemini-2.5-flash-lite» en Configuración → Inteligencia artificial.": "• It is almost always the key: create it at aistudio.google.com/app/apikey (keys from Google Cloud Console come with quota 0).\n• Or choose “gemini-2.5-flash-lite” in Settings → Artificial intelligence.",
+ "Detalle: {err}": "Details: {err}",
+ "Porcentajes sobre subcontratos: quedan como monto fijo (el programa no calcula % de subcontratos; si cambias el subcontrato, actualiza este monto)": "Percentages of subcontracts: kept as a fixed amount (the program does not compute % of subcontracts; if you change the subcontract, update this amount)",
+ "{item}: {desc} = {pct} % de {base}": "{item}: {desc} = {pct} % of {base}",
+ "El Índice INEI es obligatorio: dos dígitos, o con su guion como el 47-1.": "The INEI index is required: two digits, or with its hyphen like 47-1.",
+ "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "The code must be numeric (01 to 99), or with its hyphen like 47-1."
 }

@@ -3138,5 +3138,14 @@
  "{n} unidades salieron de la lista.": "{n} unidades saíram da lista.",
  "{r} insumos · {c} CU": "{r} insumos · {c} CPU",
  "¿Dónde se usa?": "Onde é usado?",
- "Índices unificados INEI": "Índices unificados INEI"
+ "Índices unificados INEI": "Índices unificados INEI",
+ "{nombre} no respondió en {min} minutos. Puede estar saturado o la conexión es lenta: vuelve a intentarlo en un rato o elige otro modelo en Configuración → Inteligencia artificial.": "{nombre} não respondeu em {min} minutos. Pode estar sobrecarregado ou a conexão está lenta: tente de novo daqui a pouco ou escolha outro modelo em Configurações → Inteligência artificial.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}».": "O Google não dá cota gratuita a esta chave (cota = 0) com o modelo «{modelo}».",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}», y tampoco con «{otro}», que se probó solo.": "O Google não dá cota gratuita a esta chave (cota = 0) com o modelo «{modelo}», nem com «{otro}», que foi testado automaticamente.",
+ "• Casi siempre es la clave: créala en aistudio.google.com/app/apikey (las de Google Cloud Console vienen con cuota 0).\n• O elige «gemini-2.5-flash-lite» en Configuración → Inteligencia artificial.": "• Quase sempre é a chave: crie-a em aistudio.google.com/app/apikey (as do Google Cloud Console vêm com cota 0).\n• Ou escolha «gemini-2.5-flash-lite» em Configurações → Inteligência artificial.",
+ "Detalle: {err}": "Detalhe: {err}",
+ "Porcentajes sobre subcontratos: quedan como monto fijo (el programa no calcula % de subcontratos; si cambias el subcontrato, actualiza este monto)": "Percentuais sobre subempreitadas: ficam como valor fixo (o programa não calcula % de subempreitadas; se mudar a subempreitada, atualize este valor)",
+ "{item}: {desc} = {pct} % de {base}": "{item}: {desc} = {pct} % de {base}",
+ "El Índice INEI es obligatorio: dos dígitos, o con su guion como el 47-1.": "O índice INEI é obrigatório: dois dígitos, ou com hífen como o 47-1.",
+ "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "O código deve ser numérico (01 a 99), ou com hífen como o 47-1."
 }

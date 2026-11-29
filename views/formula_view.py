@@ -2035,9 +2035,10 @@ class FormulaView(QWidget):
 
         try:
             # Asegurar que esté guardada antes de exportar
-            guardar_monomios(self.pid, self._monomios)
+            # Con SU fórmula: sin el id se guardaba encima de la primera (#46).
+            guardar_monomios(self.pid, self._monomios, self._formula_id)
             from core.exporter import exportar_formula_polinomica
-            buf = exportar_formula_polinomica(self.pid)
+            buf = exportar_formula_polinomica(self.pid, self._formula_id)
             with open(path, "wb") as f:
                 f.write(buf.getvalue())
         except Exception as e:

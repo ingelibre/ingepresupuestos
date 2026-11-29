@@ -182,3 +182,84 @@ def test_el_prompt_sigue_al_pais(deepseek):
         p = pedidos[-1]['messages'][0]['content']
         assert dentro in p and fuera not in p
     d.set_config('pais', '')
+
+
+class APITimeoutError(Exception):
+    """Mismo nombre que la del SDK de openai."""
+
+
+def test_sin_respuesta_avisa_que_no_respondio_y_no_espera_media_hora(deepseek):
+    # Los SDK esperaban 10 min y reintentaban dos veces sin decir nada (#50).
+    cola, _ = deepseek
+    cola.append(APITimeoutError('Request timed out.'))
+    ps, err = ai.sugerir_partidas_ia(_pid())
+    assert ps is None and 'DeepSeek no respondió' in err
+    assert not err.startswith('Error IA:')       # no mandar a revisar la clave
+    o = ai._opciones_red()
+    assert o['max_retries'] <= 1
+
+
+def test_si_falla_el_pedido_con_mas_espacio_dice_por_que(deepseek):
+    cola, _ = deepseek
+    cola += [(None, 'length'),
+             Exception('400 Invalid max_tokens value, the valid range is '
+                       '[1, 8192]')]
+    ps, err = ai.sugerir_partidas_ia(_pid())
+    assert ps is None and 'razonar' in err and '8192' in err
+
+
+def _gemini_falso(monkeypatch, responde):
+    pedidos = []
+
+    class _Cli:
+        def __init__(self, **k):
+            self.models = NS(generate_content=self._gen)
+
+        def _gen(self, model, contents, config):
+            pedidos.append(model)
+            return responde(model)
+
+    genai = types.ModuleType('google.genai')
+    genai.Client = _Cli
+    tps = types.ModuleType('google.genai.types')
+    tps.ThinkingConfig = lambda **k: k
+    tps.GenerateContentConfig = lambda **k: k
+    tps.HttpOptions = lambda **k: k
+    genai.types = tps
+    google = types.ModuleType('google')
+    google.genai = genai
+    for n, m in (('google', google), ('google.genai', genai),
+                 ('google.genai.types', tps)):
+        monkeypatch.setitem(sys.modules, n, m)
+    d.set_config('ia_proveedor', 'gemini')
+    return pedidos
+
+
+_CUOTA_0 = ('429 RESOURCE_EXHAUSTED. Quota exceeded for metric: generate_'
+            'content_free_tier_requests, limit: 0, model: gemini-2.0-flash')
+
+
+def test_gemini_sin_cuota_prueba_el_modelo_con_cuota(monkeypatch, deepseek):
+    # Configurado con gemini-2.0-flash, una clave nueva recibe «limit: 0».
+    d.set_config('gemini_modelo', 'gemini-2.0-flash')
+
+    def responde(model):
+        if model == 'gemini-2.0-flash':
+            raise Exception(_CUOTA_0)
+        return NS(text=JSON, candidates=[NS(finish_reason=NS(name='STOP'))])
+    pedidos = _gemini_falso(monkeypatch, responde)
+    ps, err = ai.sugerir_partidas_ia(_pid())
+    assert err is None and len(ps) == 40
+    assert pedidos[-1] == 'gemini-2.5-flash'
+    assert d.get_config('gemini_modelo') == 'gemini-2.5-flash'
+
+
+def test_gemini_sin_cuota_en_ninguno_explica_la_clave(monkeypatch, deepseek):
+    d.set_config('gemini_modelo', 'gemini-2.0-flash')
+
+    def responde(model):
+        raise Exception(_CUOTA_0)
+    _gemini_falso(monkeypatch, responde)
+    ps, err = ai.sugerir_partidas_ia(_pid())
+    assert ps is None and 'cuota = 0' in err and 'aistudio' in err
+    d.set_config('gemini_modelo', 'gemini-2.5-flash')

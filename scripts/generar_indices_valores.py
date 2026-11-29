@@ -86,6 +86,12 @@ RESOLUCIONES_ELPERUANO = {
     (2026, 4): 2516442,      # R.J. 125-2026-INEI
     (2026, 5): 2526641,      # R.J. 149-2026-INEI
     (2026, 6): 2535771,      # R.J. 171-2026-INEI
+    # Julio y septiembre se capturaron de gob.pe cuando salieron, pero los
+    # lectores de entonces descartaban el 47-1 (#74); agosto no se capturó
+    # nunca. Las tres están en El Peruano con sus 78 índices.
+    (2026, 7): 2544736,      # R.J. 187-2026-INEI
+    (2026, 8): 2555405,      # R.J. 200-2026-INEI
+    (2026, 9): 2565744,      # R.J. 216-2026-INEI
 }
 
 

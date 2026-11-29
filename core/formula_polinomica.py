@@ -1007,6 +1007,7 @@ def _indice_ponderado(comps, obtener_valor, oa, om, ra, rm, area):
 
     Devuelve (valor_oferta, valor_reajuste, n_sin_dato, detalle_componentes).
     """
+    from core.indices_inei import codigo_iu
     # Art. 2: el índice del monomio es el del elemento más representativo o el
     # promedio ponderado de HASTA TRES. El monomio puede agrupar la incidencia
     # de más índices —si no, se perdería costo directo— pero solo los tres de
@@ -1018,7 +1019,7 @@ def _indice_ponderado(comps, obtener_valor, oa, om, ra, rm, area):
     utiles = []
     sin_dato = 0
     for c in representativos:
-        cod = str(c.get('codigo') or '').strip().zfill(2)[:2]
+        cod = codigo_iu(c.get('codigo'))     # '47-1' no es el 47
         vo = obtener_valor(cod, oa, om, area) if cod else None
         vr = obtener_valor(cod, ra, rm, area) if cod else None
         if vo and vr and vo > 0:
@@ -1076,7 +1077,7 @@ def calcular_reajuste_k(proyecto_id: int,
             'monomios_sin_datos': int,
         }
     """
-    from core.indices_inei import obtener_valor
+    from core.indices_inei import codigo_iu, obtener_valor
 
     per = cargar_periodos(proyecto_id)
     oa = oferta_anio   or per['oferta_anio']
@@ -1114,7 +1115,7 @@ def calcular_reajuste_k(proyecto_id: int,
     k_total = 0.0
     sin_datos = 0
     for m in monomios:
-        cod = (m.get('indice_inei') or '').strip().zfill(2)[:2]
+        cod = codigo_iu(m.get('indice_inei'))
         k = float(m.get('coeficiente') or 0)
         comps = componentes.get(m.get('orden'), [])
 
