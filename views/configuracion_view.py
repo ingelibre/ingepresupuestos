@@ -1160,6 +1160,27 @@ class ConfiguracionView(QWidget):
             f"background:transparent; border:none;"
         )
         vl.addWidget(self.lbl_escala_estado)
+
+        # Perfil de atajos del árbol del presupuesto (issue #67).
+        from PySide6.QtWidgets import QComboBox
+        from core import atajos as _at
+        hl_at = QHBoxLayout()
+        lbl_at = QLabel(tr("Atajos de teclado del presupuesto:"))
+        lbl_at.setStyleSheet(f"color:{SLATE_700}; background:transparent; border:none;")
+        hl_at.addWidget(lbl_at)
+        self.cmb_perfil_atajos = QComboBox()
+        for clave, p in _at.PERFILES.items():
+            self.cmb_perfil_atajos.addItem(p['nombre'], clave)
+        self.cmb_perfil_atajos.setCurrentIndex(
+            max(0, self.cmb_perfil_atajos.findData(_at.perfil_activo())))
+        self.cmb_perfil_atajos.currentIndexChanged.connect(
+            lambda _i: _at.set_perfil(self.cmb_perfil_atajos.currentData()))
+        self.cmb_perfil_atajos.setToolTip(tr(
+            "Teclas del árbol de partidas como en el programa del que vienes. "
+            "F1 en el proyecto muestra las del perfil elegido."))
+        hl_at.addWidget(self.cmb_perfil_atajos)
+        hl_at.addStretch()
+        vl.addLayout(hl_at)
         return card
 
     # ── Acciones ──────────────────────────────────────────────────────────

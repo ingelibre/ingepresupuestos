@@ -3051,5 +3051,19 @@
  "Estrecha (Roboto Condensed)": "Estreita (Roboto Condensed)",
  "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "A estreita deixa mais espaço para os números: útil com valores muito grandes ou colunas apertadas. Só afeta o PDF.",
  "Presupuesto por Fórmula Polinómica": "Orçamento por Fórmula Polinômica",
- "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "Os serviços de cada fórmula polinômica com o seu subtotal de custo direto, e a incidência de cada fórmula na obra."
+ "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "Os serviços de cada fórmula polinômica com o seu subtotal de custo direto, e a incidência de cada fórmula na obra.",
+ "Atajos de teclado del presupuesto:": "Atalhos de teclado do orçamento:",
+ "Costo directo (todos los sub-presupuestos)": "Custo direto (todos os suborçamentos)",
+ "Insertar partida debajo": "Inserir item abaixo",
+ "Insertar subtítulo dentro del título": "Inserir subtítulo dentro do título",
+ "Insertar título al mismo nivel": "Inserir título no mesmo nível",
+ "Las líneas se activan o quitan en el Pie de presupuesto.": "As linhas são ativadas ou removidas no Fechamento do orçamento.",
+ "Perfil de atajos: <b>{perfil}</b> — se cambia en Configuración ▸ Apariencia.": "Perfil de atalhos: <b>{perfil}</b> — altere em Configurações ▸ Aparência.",
+ "Renumerar ítems": "Renumerar itens",
+ "TOTAL CON PIE": "TOTAL COM FECHAMENTO",
+ "Teclas del árbol de partidas como en el programa del que vienes. F1 en el proyecto muestra las del perfil elegido.": "Teclas da árvore de itens como no programa de onde você vem. F1 no projeto mostra as do perfil escolhido.",
+ "Total con el pie de presupuesto": "Total com o fechamento do orçamento",
+ "renumerar ítems": "renumerar itens",
+ "Árbol de partidas — perfil {perfil}": "Árvore de itens — perfil {perfil}",
+ "Ítems renumerados.": "Itens renumerados."
 }

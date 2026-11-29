@@ -3052,5 +3052,19 @@
  "Estrecha (Roboto Condensed)": "Condensed (Roboto Condensed)",
  "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "The condensed typeface leaves more room for figures: useful with very large amounts or tight columns. Only affects the PDF.",
  "Presupuesto por Fórmula Polinómica": "Budget by Price Adjustment Formula",
- "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "The items of each price adjustment formula with their direct cost subtotal, and the weight of each formula in the project."
+ "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "The items of each price adjustment formula with their direct cost subtotal, and the weight of each formula in the project.",
+ "Atajos de teclado del presupuesto:": "Budget keyboard shortcuts:",
+ "Costo directo (todos los sub-presupuestos)": "Direct cost (all sub-budgets)",
+ "Insertar partida debajo": "Insert item below",
+ "Insertar subtítulo dentro del título": "Insert subtitle inside the title",
+ "Insertar título al mismo nivel": "Insert title at the same level",
+ "Las líneas se activan o quitan en el Pie de presupuesto.": "Lines are turned on or removed in the Budget summary.",
+ "Perfil de atajos: <b>{perfil}</b> — se cambia en Configuración ▸ Apariencia.": "Shortcut profile: <b>{perfil}</b> — change it in Settings ▸ Appearance.",
+ "Renumerar ítems": "Renumber items",
+ "TOTAL CON PIE": "TOTAL WITH SUMMARY",
+ "Teclas del árbol de partidas como en el programa del que vienes. F1 en el proyecto muestra las del perfil elegido.": "Item tree keys like in the program you come from. F1 in the project shows the chosen profile keys.",
+ "Total con el pie de presupuesto": "Total with the budget summary",
+ "renumerar ítems": "renumber items",
+ "Árbol de partidas — perfil {perfil}": "Item tree — {perfil} profile",
+ "Ítems renumerados.": "Items renumbered."
 }
