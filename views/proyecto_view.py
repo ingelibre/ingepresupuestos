@@ -1054,6 +1054,21 @@ class _PresupuestoTree(QTreeWidget):
     """QTreeWidget con drag & drop interno y renumeración automática de ítems."""
 
     partidas_reordenadas = Signal()
+    # Tab / Shift+Tab cambian de nivel (perfil de atajos, issue #67): True =
+    # Shift+Tab (sube). Solo sin celda en edición: el editor del metrado
+    # recibe su Tab antes y sigue funcionando como siempre.
+    tab_nivel = Signal(bool)
+    tab_cambia_nivel = False
+
+    def event(self, ev):
+        if (self.tab_cambia_nivel and ev.type() == QEvent.KeyPress
+                and ev.key() in (Qt.Key_Tab, Qt.Key_Backtab)
+                and not (ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
+                and self.state() != QAbstractItemView.EditingState):
+            self.tab_nivel.emit(ev.key() == Qt.Key_Backtab
+                                or bool(ev.modifiers() & Qt.ShiftModifier))
+            return True
+        return super().event(ev)
 
     def sizeHint(self):
         # Devuelve un tamaño fijo para que el QSplitter no se mueva
@@ -2141,24 +2156,60 @@ class ProyectoView(QWidget):
         QShortcut(QKeySequence("Ctrl+End"),  self, self._ir_a_ultima)
 
         # ── Atajos del árbol (solo con foco en el árbol o sus hijos) ─────────
-        # Limitados a WidgetWithChildrenShortcut para no chocar con Ctrl+C/V/X
-        # de celdas de tablas (ACU, Metrados, Acero, Insumos).
-        def _sc_tree(seq, slot):
-            sc = QShortcut(QKeySequence(seq), self.tree, slot)
-            sc.setContext(Qt.WidgetWithChildrenShortcut)
-            return sc
+        # Salen del perfil elegido en Configuración (IngePresupuestos /
+        # PowerCost / S10, issue #67); ver `_aplicar_perfil_atajos`.
+        self._atajos_arbol: list = []
+        self._perfil_atajos_aplicado = None
+        self.tree.tab_nivel.connect(
+            lambda atras: self._subir_nivel() if atras else self._bajar_nivel())
+        self._aplicar_perfil_atajos()
 
-        _sc_tree(QKeySequence.Copy,  self._copiar_partidas_seleccionadas)
-        _sc_tree(QKeySequence.Paste, self._pegar_partidas_clipboard)
-        _sc_tree(QKeySequence.Cut,   self._cortar_partidas_seleccionadas)
-        _sc_tree("Ins",        self._nueva_partida)         # Insertar partida
-        _sc_tree("Ctrl+Ins",   self._nuevo_titulo)          # Insertar título
-        _sc_tree("F2",         self._editar_partida_actual) # Renombrar/editar
-        _sc_tree("Ctrl+D",     self._duplicar_actual)       # Duplicar
-        _sc_tree("Alt+Up",     self._mover_arriba)
-        _sc_tree("Alt+Down",   self._mover_abajo)
-        _sc_tree("Alt+Right",  self._bajar_nivel)           # Indent
-        _sc_tree("Alt+Left",   self._subir_nivel)           # Outdent
+    def _aplicar_perfil_atajos(self):
+        """(Re)crea los atajos del árbol según el perfil activo. Limitados a
+        WidgetWithChildrenShortcut para no chocar con Ctrl+C/V/X de las
+        tablas (ACU, Metrados, Acero, Insumos)."""
+        from core import atajos as _at
+        perfil = _at.perfil_activo()
+        if perfil == self._perfil_atajos_aplicado:
+            return
+        for sc in self._atajos_arbol:
+            sc.setEnabled(False)
+            sc.setParent(None)
+            sc.deleteLater()
+        self._atajos_arbol = []
+        t = _at.teclas(perfil)
+        usadas = _at.teclas_usadas(perfil)
+
+        def _sc_tree(seqs, slot):
+            if not seqs:
+                return
+            sc = QShortcut(self.tree)
+            sc.setKeys([QKeySequence(s) if isinstance(s, str) else s for s in seqs])
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
+            self._atajos_arbol.append(sc)
+
+        # Copiar / Pegar / Cortar con las teclas del sistema MENOS las que
+        # el perfil usa: Ctrl+Ins es también Copiar y Shift+Ins Pegar, y con
+        # las dos registradas Qt no dispara ninguna (atajo ambiguo).
+        def _estandar(std):
+            return [k for k in QKeySequence.keyBindings(std)
+                    if k.toString(QKeySequence.PortableText) not in usadas]
+
+        _sc_tree(_estandar(QKeySequence.Copy),  self._copiar_partidas_seleccionadas)
+        _sc_tree(_estandar(QKeySequence.Paste), self._pegar_partidas_clipboard)
+        _sc_tree(_estandar(QKeySequence.Cut),   self._cortar_partidas_seleccionadas)
+        _sc_tree(t['partida'],      self._nueva_partida)
+        _sc_tree(t['titulo'],       self._nuevo_titulo_mismo_nivel)
+        _sc_tree(t['subtitulo'],    self._nuevo_titulo)
+        _sc_tree(t['editar'],       self._editar_partida_actual)
+        _sc_tree(t['duplicar'],     self._duplicar_actual)
+        _sc_tree(t['mover_arriba'], self._mover_arriba)
+        _sc_tree(t['mover_abajo'],  self._mover_abajo)
+        _sc_tree(t['bajar_nivel'],  self._bajar_nivel)
+        _sc_tree(t['subir_nivel'],  self._subir_nivel)
+        self.tree.tab_cambia_nivel = bool(t['tab_nivel'])
+        self._perfil_atajos_aplicado = perfil
 
     # ── Topbar ────────────────────────────────────────────────────────────────
 
@@ -5683,6 +5734,9 @@ class ProyectoView(QWidget):
             pass
         if pintados is not None and pintados != self._huella_decimales():
             QTimer.singleShot(0, self._repintar_por_decimales)
+        # El perfil de atajos se cambia en Configuración con el proyecto vivo.
+        if hasattr(self, '_atajos_arbol'):
+            self._aplicar_perfil_atajos()
 
     def _repintar_por_decimales(self):
         self.recargar_partidas()
@@ -7067,6 +7121,48 @@ class ProyectoView(QWidget):
         if self.tabs.currentIndex() == 1:
             self.cargar_insumos()
 
+    def _nombre_perfil_atajos(self) -> str:
+        from core import atajos as _at
+        return _at.teclas(self._perfil_atajos_aplicado)['nombre']
+
+    def _atajos_arbol_filas(self) -> list:
+        """Filas (teclas, qué hace) del árbol con el perfil activo (#67)."""
+        from core import atajos as _at
+        t = _at.teclas(self._perfil_atajos_aplicado)
+        flechas = {'Up': '↑', 'Down': '↓', 'Left': '←', 'Right': '→'}
+
+        def _k(*acciones):
+            out = []
+            for a in acciones:
+                for k in t[a]:
+                    for en, fl in flechas.items():
+                        k = k.replace('+' + en, '+' + fl)
+                    out.append(k.replace('Ins', 'Insert'))
+            return ' / '.join(out)
+
+        filas = [
+            (_k('partida'),   tr('Insertar partida debajo')),
+            (_k('titulo'),    tr('Insertar título al mismo nivel')),
+            (_k('subtitulo'), tr('Insertar subtítulo dentro del título')),
+            (_k('editar'),    tr('Editar partida seleccionada')),
+            (_k('duplicar'),  tr('Duplicar partida')),
+            (tr('Supr / Delete'), tr('Eliminar partida(s)')),
+            ('Ctrl+C / Ctrl+V', tr('Copiar / Pegar + subárbol')),
+            ('Ctrl+X',        tr('Cortar (copia y elimina)')),
+            (_k('mover_arriba', 'mover_abajo'), tr('Mover arriba / abajo')),
+        ]
+        if t['subir_nivel'] or t['bajar_nivel']:
+            filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
+        if t['tab_nivel']:
+            filas.append(('Shift+Tab / Tab', tr('Subir / bajar nivel')))
+        filas += [
+            (tr('Ctrl+Inicio'),  tr('Ir a la primera partida')),
+            (tr('Ctrl+Fin'),     tr('Ir a la última partida')),
+            (tr('Doble clic'),   tr('Editar metrado inline')),
+            (tr('Clic derecho'), tr('Menú de partida')),
+        ]
+        return [f for f in filas if f[0]]
+
     def _mostrar_atajos(self):
         """Muestra un diálogo con todos los atajos de teclado del proyecto,
         distribuidos en 3 columnas balanceadas."""
@@ -7101,6 +7197,13 @@ class ProyectoView(QWidget):
         vl.setContentsMargins(16, 12, 16, 12)
         vl.setSpacing(10)
 
+        lbl_perfil = QLabel(
+            tr("Perfil de atajos: <b>{perfil}</b> — se cambia en "
+               "Configuración ▸ Apariencia.").format(
+                perfil=self._nombre_perfil_atajos()))
+        lbl_perfil.setObjectName("perfil_atajos")
+        vl.addWidget(lbl_perfil)
+
         # Tres columnas balanceadas (~12 items c/u). Cada columna agrupa
         # secciones relacionadas verticalmente.
         columnas = [
@@ -7128,21 +7231,8 @@ class ProyectoView(QWidget):
             ],
             # Columna 2 — la más larga
             [
-                (tr('Árbol de partidas'), [
-                    ('Insert',             tr('Insertar partida hermana')),
-                    ('Ctrl+Insert',        tr('Insertar título / rama')),
-                    ('F2',                 tr('Editar partida seleccionada')),
-                    ('Ctrl+D',             tr('Duplicar partida')),
-                    (tr('Supr / Delete'),      tr('Eliminar partida(s)')),
-                    ('Ctrl+C / Ctrl+V',    tr('Copiar / Pegar + subárbol')),
-                    ('Ctrl+X',             tr('Cortar (copia y elimina)')),
-                    ('Alt+↑ / Alt+↓',      tr('Mover arriba / abajo')),
-                    ('Alt+← / Alt+→',      tr('Subir / bajar nivel')),
-                    (tr('Ctrl+Inicio'),        tr('Ir a la primera partida')),
-                    (tr('Ctrl+Fin'),           tr('Ir a la última partida')),
-                    (tr('Doble clic'),         tr('Editar metrado inline')),
-                    (tr('Clic derecho'),       tr('Menú de partida')),
-                ]),
+                (tr('Árbol de partidas — perfil {perfil}').format(
+                    perfil=self._nombre_perfil_atajos()), self._atajos_arbol_filas()),
             ],
             # Columna 3
             [
@@ -7754,6 +7844,32 @@ class ProyectoView(QWidget):
             return
         from views.agregar_titulo_dialog import AgregarTituloDialog
         ctx_item, ctx_es_titulo = self._contexto_seleccion()
+        dlg = AgregarTituloDialog(
+            self.pid, self.usuario,
+            contexto_item=ctx_item,
+            contexto_es_titulo=ctx_es_titulo,
+            sub_presupuesto_id=self._sub_ppto_id,
+            parent=self
+        )
+        dlg.partidas_agregadas.connect(self._on_partidas_agregadas)
+        dlg.exec()
+
+    def _contexto_titulo_mismo_nivel(self) -> tuple[str | None, bool]:
+        """Contexto para un título HERMANO de lo seleccionado (Ctrl+Ins,
+        issue #67): con un título elegido, el nuevo cuelga de su padre (o va
+        a la raíz); con una partida, a su lado, como siempre. El subtítulo
+        (Shift+Ins) es «Agregar título» de toda la vida: dentro del título."""
+        ctx_item, ctx_es_titulo = self._contexto_seleccion()
+        if ctx_item and ctx_es_titulo:
+            padre = ctx_item.rpartition('.')[0]
+            return (padre, True) if padre else (None, False)
+        return ctx_item, ctx_es_titulo
+
+    def _nuevo_titulo_mismo_nivel(self):
+        if not self._require_editable(N_("agregar títulos")):
+            return
+        from views.agregar_titulo_dialog import AgregarTituloDialog
+        ctx_item, ctx_es_titulo = self._contexto_titulo_mismo_nivel()
         dlg = AgregarTituloDialog(
             self.pid, self.usuario,
             contexto_item=ctx_item,
