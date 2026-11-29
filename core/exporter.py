@@ -207,11 +207,14 @@ def _montos_herramientas(conn, partida_id) -> dict:
 
 
 def _calcular_rubros_pie(conn, proyecto_id, cd):
-    # None = el proyecto nunca ha tenido pie configurado → usar fallback de porcentajes
-    # []   = pie configurado pero sin rubros activos → mostrar solo Costo Directo
+    # El pie que se IMPRIME (`core.pie.pie_efectivo`): el configurado o, si el
+    # proyecto nunca abrió su pestaña «Pie», el simple con sus porcentajes.
+    # Antes devolvía None en ese caso y cada hoja armaba su propio respaldo
+    # —la de Insumos saltaba utilidad e impuesto y el informe PDF rotulaba
+    # «IGV» en cualquier país— (issue #56). []: pie sin rubros activos.
     # El cálculo vive en `core.pie` (issue #3: estaba copiado cinco veces).
-    from core.pie import calcular_pie
-    return calcular_pie(conn, proyecto_id, cd)
+    from core.pie import pie_efectivo
+    return pie_efectivo(conn, proyecto_id, cd)
 
 
 # ─── EXCEL: Fórmula Polinómica ────────────────────────────────────────────────
@@ -2675,8 +2678,10 @@ def exportar_reporte_completo(proyecto_id):
         for rub in rubros_pie:
             is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
             _fila_p(rub['nombre'].upper(), rub['valor'], bold=is_b)
-        if nombre_total(proyecto, ''):      # con nombre propio, también aquí
-            _fila_p(nombre_total(proyecto), total_final)
+        # El total siempre, como el PDF (`_build_pie_rows`): el pie no trae
+        # una línea de total y sin ella la hoja terminaba en el impuesto
+        # mientras el «Son:» decía el total (issue #56).
+        _fila_p(nombre_total(proyecto), total_final)
     else:
         for lb, v in [
             ('COSTO DIRECTO', totales['cd']),
@@ -2883,6 +2888,8 @@ def exportar_reporte_completo(proyecto_id):
         for rub in rubros_pie:
             is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
             _fila_i(rub['nombre'].upper(), rub['valor'], bold=is_b)
+        from core.pie import nombre_total
+        _fila_i(nombre_total(proyecto), total_final)
     else:
         for lb, v in [('COSTO DIRECTO', totales['cd']),
                       (f"GG ({proyecto['gf_pct']}%)", totales['gf']),
@@ -3133,8 +3140,7 @@ def exportar_pdf(proyecto_id):
         tot_rows = [['COSTO DIRECTO', _fmt(totales['cd'])]]
         for rub in rubros_pie:
             tot_rows.append([rub['nombre'].upper(), _fmt(rub['valor'])])
-        if nombre_total(proyecto, ''):
-            tot_rows.append([nombre_total(proyecto), _fmt(total_final)])
+        tot_rows.append([nombre_total(proyecto), _fmt(total_final)])
     else:
         tot_rows = [
             ['COSTO DIRECTO',                             _fmt(totales['cd'])],
@@ -3354,6 +3360,8 @@ def exportar_pdf(proyecto_id):
         tot_ins = [['COSTO DIRECTO', _fmt(totales['cd'])]]
         for rub in rubros_pie:
             tot_ins.append([rub['nombre'].upper(), _fmt(rub['valor'])])
+        from core.pie import nombre_total
+        tot_ins.append([nombre_total(proyecto), _fmt(total_final)])
     else:
         tot_ins = [
             ['COSTO DIRECTO', _fmt(totales['cd'])],

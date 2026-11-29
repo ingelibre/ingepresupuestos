@@ -137,3 +137,27 @@ def test_la_pantalla_muestra_el_mismo_total(pie):
     v._total_proyecto = lambda all_subs=False: 3000.0
     filas, total = ProyectoView._filas_resumen(v, all_subs=True)
     assert total == filas[-1][1] == d.calcular_totales(v.pid)[1]['total']
+
+
+@pytest.mark.parametrize('pais', ['UY', 'CO'])
+def test_excel_completo_sin_pie_lleva_el_pie_entero_en_cada_hoja(pais):
+    """Issue #56: sin pie configurado, cada hoja del Excel armaba su propio
+    respaldo; la de Insumos pasaba de gastos generales al total, sin utilidad
+    ni impuesto. Ahora todas imprimen `pie_efectivo`."""
+    import openpyxl
+    pid = _proyecto('vacio', pais=pais)
+    tot = d.calcular_totales(pid)[1]
+    wb = openpyxl.load_workbook(io.BytesIO(ex.exportar_reporte_completo(pid).getvalue()))
+    con_pie = 0
+    for ws in wb:
+        filas = [[c.value for c in r] for r in ws.iter_rows()]
+        i = next((k for k, f in enumerate(filas) if 'COSTO DIRECTO' in f), None)
+        if i is None:
+            continue
+        con_pie += 1
+        bloque = filas[i:i + 8]
+        nums = [v for f in bloque for v in f if isinstance(v, (int, float))]
+        etiquetas = ' '.join(str(v) for f in bloque for v in f if isinstance(v, str))
+        assert any(abs(v - tot['total']) < 1e-6 for v in nums), ws.title
+        assert 'UTILIDAD' in etiquetas and 'IVA' in etiquetas, (ws.title, etiquetas)
+    assert con_pie >= 2
