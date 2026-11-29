@@ -1065,7 +1065,7 @@ def especificacion_en_parrafos(spec: str) -> list[str]:
 @con_moneda_del_proyecto
 def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
                      incluir_meta=True, todo_costo=False,
-                     extracto=False) -> str:
+                     extracto=False, rotulo_subtotal: str = '') -> str:
     sym = _moneda_simbolo(proy.get('moneda') or 'Soles')
     dec = get_decimales_ppto()
     _o_hp, _od_hp, _os_hp = _brand_colors()
@@ -1314,7 +1314,7 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
         # proyecto. GG, utilidad e IGV son porcentajes sobre el costo directo
         # COMPLETO; aplicarlos a una selección parcial daría un «total» que no
         # corresponde a nada. Se cierra con el subtotal de lo seleccionado.
-        pie_rows = [("Subtotal de las partidas seleccionadas",
+        pie_rows = [(rotulo_subtotal or "Subtotal de las partidas seleccionadas",
                      totales.get('cd', 0) or 0, 'total')]
     elif pie_override is not None:
         pie_rows = pie_override
@@ -1334,6 +1334,8 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
         '<table class="totales" align="right" width="55%">'
         f'{"".join(tot_html)}</table>'
     )
+    if extracto and rotulo_subtotal:
+        return "\n".join(parts)
     if extracto:
         # Aviso explícito: que nadie confunda el extracto con el presupuesto.
         parts.append('<p style="margin-top:14pt">&nbsp;</p>')
@@ -1357,6 +1359,88 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
     firmas = _firmas_html(_formato)
     if firmas:
         parts.append(firmas)
+    return "\n".join(parts)
+
+
+@con_moneda_del_proyecto
+def _html_presupuesto_por_formula(pid: int, proy: dict, items: list) -> str:
+    """El presupuesto separado por fórmula polinómica (issue #71): cada
+    fórmula con sus partidas —las de los sub-presupuestos que cubre— y su
+    subtotal de costo directo, y al final un cuadro con lo que pesa cada una.
+    Lo piden los expedientes técnicos en Perú (PowerCost lo tiene)."""
+    from core import formula_polinomica as fp
+    sym = _moneda_simbolo(proy.get('moneda') or 'Soles')
+    dec = get_decimales_ppto()
+    col = colores_titulos()[0]
+    formulas = fp.listar_formulas(pid, crear=False) or [
+        {'numero': 1, 'nombre': 'Fórmula 01', 'subpresupuestos': []}]
+    hojas = [e for e in items if not e['partida'].get('es_titulo')]
+    # Nombre de cada sub-presupuesto como lo imprime el resto de reportes
+    # (el Principal con el campo del proyecto).
+    nom_sub = {g['id']: g['nombre'] for g in subpresupuestos_de(pid)}
+    conn = get_db()
+    try:
+        bloques = []
+        cubiertas: set = set()
+        for f in formulas:
+            subs = [s['id'] for s in f['subpresupuestos']]
+            ids = set(fp._partidas_de_formula(conn, pid, subs))
+            cubiertas |= ids
+            nombre = (f.get('nombre') or '').strip() or f"Fórmula {f['numero']:02d}"
+            alcance = (', '.join(nom_sub.get(s['id']) or s['nombre']
+                                 for s in f['subpresupuestos'])
+                       if subs else 'Toda la obra')
+            bloques.append((nombre, alcance, ids, set(subs) if subs else None))
+    finally:
+        conn.close()
+    sueltas = {e['partida']['id'] for e in hojas} - cubiertas
+    if sueltas:
+        bloques.append(('Partidas sin fórmula polinómica',
+                        'Sub-presupuestos que ninguna fórmula cubre', sueltas,
+                        None))
+
+    parts = ['<h2>Presupuesto por Fórmula Polinómica</h2>']
+    resumen = []
+    for k, (nombre, alcance, ids, subs) in enumerate(bloques):
+        # Primero las filas de sus sub-presupuestos: los códigos se repiten
+        # entre sub-presupuestos y el filtro por posición se llevaría un
+        # título homónimo de otro.
+        propias = items if subs is None else [
+            e for e in items if e['partida'].get('sub_presupuesto_id') in subs]
+        sel = filtrar_items_por_pids(propias, ids) if ids else []
+        cd = sum((e.get('total') or 0) for e in sel
+                 if not e['partida'].get('es_titulo'))
+        resumen.append((nombre, cd))
+        parts.append(
+            f'<p style="margin:{18 if k else 6}pt 0 2pt 0;font-size:11pt;'
+            f'font-weight:700;color:{col};text-decoration:underline">'
+            f'{escape(nombre)}</p>'
+            f'<p style="margin:0 0 6pt 0;font-size:8.5pt;color:{SLATE_500}">'
+            f'{escape(alcance)}</p>')
+        if not sel:
+            parts.append(f'<p style="color:{SLATE_300};font-style:italic;'
+                         'font-size:8.5pt">Sin partidas.</p>')
+            continue
+        parts.append(_html_presupuesto(
+            pid, proy, sel, {'cd': cd}, incluir_meta=False, extracto=True,
+            rotulo_subtotal=f'Costo directo — {nombre}'))
+
+    total = sum(v for _n, v in resumen)
+    filas = ''.join(
+        f'<tr><td>{escape(n)}</td><td class="r">{sym} {_fmt(v, dec)}</td>'
+        f'<td class="r">{fmt_pct(100 * v / total if total else 0, 2)}</td></tr>'
+        for n, v in resumen)
+    parts.append(
+        '<p style="margin-top:22pt">&nbsp;</p>'
+        '<table class="totales" align="right" width="70%">'
+        f'<tr class="sub"><td class="lbl">Fórmula</td>'
+        f'<td class="val">Costo directo</td><td class="val">Incidencia</td></tr>'
+        + filas.replace('<td>', '<td class="lbl">').replace(
+            '<td class="r">', '<td class="val">')
+        + f'<tr class="total"><td class="lbl">Costo directo total</td>'
+        f'<td class="val">{sym} {_fmt(total, dec)}</td>'
+        f'<td class="val">{fmt_pct(100 if total else 0, 2)}</td></tr>'
+        '</table>')
     return "\n".join(parts)
 
 
@@ -5305,6 +5389,7 @@ REPORT_TYPES = [
     ('cronograma_valorizado',   'Cronograma — Valorizado',    'Distribución del costo por semana o mes a lo largo del plazo.'),
     ('cronograma_adquisiciones','Cronograma — Adquisiciones', 'Insumos a comprar por período, agrupados por categoría.'),
     ('cronograma_curva_s',      'Cronograma — Curva S',       'Avance acumulado del proyecto en porcentaje, gráfico y tabla.'),
+    ('presupuesto_formula',     'Presupuesto por Fórmula Polinómica', 'Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.'),
     ('presupuesto_cerrado',     'Presupuesto para Cliente',   'Precios unitarios «a todo costo» (incluyen gastos generales y utilidad disueltos en el PU), SIN desglose de costos. Ideal para entregar a clientes.'),
     ('completo',                'Reporte Completo',           'Todos los reportes anteriores en un solo documento.'),
 ]
@@ -5566,6 +5651,10 @@ def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None) -> tuple[str, st
         return ('Presupuesto' if not solo_pids else 'Presupuesto — extracto',
                 _html_presupuesto(pid, proy, items, totales,
                                   extracto=bool(solo_pids)),
+                proy)
+    if tipo == 'presupuesto_formula':
+        return ('Presupuesto por Fórmula Polinómica',
+                _html_presupuesto_por_formula(pid, proy, items),
                 proy)
     if tipo == 'presupuesto_cerrado':
         # Título neutro «Presupuesto» a propósito: el documento que el usuario

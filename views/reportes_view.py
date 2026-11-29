@@ -545,6 +545,7 @@ class ReportesView(QWidget):
             'cronograma_curva_s':       'rep-curva-s',
             'cronograma_adquisiciones': 'rep-adquisiciones',
             'presupuesto_cerrado':      'rep-presupuesto',
+            'presupuesto_formula':      'rep-presupuesto',
             'completo':                 'rep-completo',
         }
         # Orden de tarjetas: el guardado por el usuario (arrastre) primero;

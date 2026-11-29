@@ -10787,6 +10787,7 @@ class ProyectoView(QWidget):
             _a(mas, c)
         a_sub = _a(mas, 'insumos_sub')
         _a(mas, 'presupuesto_cerrado')
+        _a(mas, 'presupuesto_formula')
         menu.addSeparator()
         _a(menu, 'completo')
         compl = menu.addMenu(tr("Complementos"))

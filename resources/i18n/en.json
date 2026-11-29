@@ -3050,5 +3050,7 @@
  "Abrir el catálogo": "Open the catalog",
  "Guardado en {ruta}": "Saved to {ruta}",
  "Estrecha (Roboto Condensed)": "Condensed (Roboto Condensed)",
- "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "The condensed typeface leaves more room for figures: useful with very large amounts or tight columns. Only affects the PDF."
+ "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "The condensed typeface leaves more room for figures: useful with very large amounts or tight columns. Only affects the PDF.",
+ "Presupuesto por Fórmula Polinómica": "Budget by Price Adjustment Formula",
+ "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "The items of each price adjustment formula with their direct cost subtotal, and the weight of each formula in the project."
 }

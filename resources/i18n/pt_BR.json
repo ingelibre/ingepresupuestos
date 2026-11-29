@@ -3049,5 +3049,7 @@
  "Abrir el catálogo": "Abrir o catálogo",
  "Guardado en {ruta}": "Salvo em {ruta}",
  "Estrecha (Roboto Condensed)": "Estreita (Roboto Condensed)",
- "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "A estreita deixa mais espaço para os números: útil com valores muito grandes ou colunas apertadas. Só afeta o PDF."
+ "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "A estreita deixa mais espaço para os números: útil com valores muito grandes ou colunas apertadas. Só afeta o PDF.",
+ "Presupuesto por Fórmula Polinómica": "Orçamento por Fórmula Polinômica",
+ "Las partidas de cada fórmula polinómica con su subtotal de costo directo, y la incidencia de cada fórmula en la obra.": "Os serviços de cada fórmula polinômica com o seu subtotal de custo direto, e a incidência de cada fórmula na obra."
 }
