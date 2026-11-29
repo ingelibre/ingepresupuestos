@@ -618,6 +618,25 @@ class FormatoReporteDialog(QDialog):
             "en el propio programa."
         )))
 
+        # Tipografía del cuerpo — la estrecha (Roboto Condensed) va
+        # empaquetada: los montos de miles de millones entran en su columna
+        # (issue #49).
+        fuente_row = QHBoxLayout()
+        fuente_row.setSpacing(10)
+        fuente_row.addWidget(QLabel(tr("Tipografía:")))
+        self.cmb_fuente = QComboBox()
+        self.cmb_fuente.setCursor(Qt.PointingHandCursor)
+        self.cmb_fuente.setFixedWidth(220)
+        self.cmb_fuente.addItem(tr("Normal"), '')
+        self.cmb_fuente.addItem(tr("Estrecha (Roboto Condensed)"), 'estrecha')
+        fuente_row.addWidget(self.cmb_fuente)
+        fuente_row.addStretch(1)
+        lay.addLayout(fuente_row)
+        lay.addWidget(self._hint(tr(
+            "La estrecha deja más sitio a las cifras: útil con montos muy "
+            "grandes o columnas apretadas. Solo afecta al PDF."
+        )))
+
         # Márgenes — en milímetros, dispuestos como en la hoja: arriba,
         # izquierda/derecha, abajo.
         lay.addWidget(self._section_title(tr("Márgenes del papel")))
@@ -1013,6 +1032,8 @@ class FormatoReporteDialog(QDialog):
         _pct = int(round(pdf_reports.texto_escala(f) * 100))
         self.cmb_escala_texto.setCurrentIndex(
             max(0, self.cmb_escala_texto.findData(_pct)))
+        self.cmb_fuente.setCurrentIndex(
+            1 if pdf_reports.fuente_estrecha(f) else 0)
         self._esquemas_cargar()
         mm = pdf_reports.margenes_mm(f)
         self.spn_margen_sup.setValue(int(round(mm['sup'])))
@@ -1163,6 +1184,7 @@ class FormatoReporteDialog(QDialog):
             '1' if self.chk_herr_monto.isChecked() else '0')
         self._formato['rep_logo_escala']       = str(self.sld_logo.value())
         self._formato['rep_escala_texto']      = str(self.cmb_escala_texto.currentData())
+        self._formato['rep_fuente']            = self.cmb_fuente.currentData() or ''
         self._formato.update(self._margenes_actuales())
         self._esquemas_a_formato()
         self._formato['rep_empresa_ruc']       = self.inp_ruc.text().strip()

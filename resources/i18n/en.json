@@ -2371,7 +2371,7 @@
  "Tipo de mensaje": "Message type",
  "Tipo/sector:": "Type/sector:",
  "Tipo:": "Type:",
- "Tipografía:": "Font:",
+ "Tipografía:": "Typeface:",
  "Tipos de reporte": "Report types",
  "Todas: {t} ({c})": "All: {t} ({c})",
  "Todavía no está en ningún monomio: auto-calcula la fórmula.": "It is not in any monomial yet: auto-calculate the formula.",
@@ -3048,5 +3048,7 @@
  "Abrir mi repositorio": "Open my repository",
  "4. Propón la ficha en el catálogo: queda copiada y la página se abre lista para «Propose changes». Si ya estaba publicado, sustituye la ficha por la copiada. La primera la aprueba una persona.": "4. Propose the entry in the catalog: it is copied and the page opens ready for “Propose changes”. If it was already published, replace the entry with the copied one. A person approves the first one.",
  "Abrir el catálogo": "Open the catalog",
- "Guardado en {ruta}": "Saved to {ruta}"
+ "Guardado en {ruta}": "Saved to {ruta}",
+ "Estrecha (Roboto Condensed)": "Condensed (Roboto Condensed)",
+ "La estrecha deja más sitio a las cifras: útil con montos muy grandes o columnas apretadas. Solo afecta al PDF.": "The condensed typeface leaves more room for figures: useful with very large amounts or tight columns. Only affects the PDF."
 }

@@ -104,6 +104,14 @@ otorgan al Usuario sobre estos componentes.
   Copyright (C) The Inter Project Authors
   https://github.com/rsms/inter · https://openfontlicense.org
 
+  Roboto Condensed — SIL Open Font License 1.1
+  Copyright 2011 The Roboto Project Authors
+  https://github.com/googlefonts/roboto-classic · https://openfontlicense.org
+  Tipografía estrecha opcional de los reportes PDF (resources/fonts/
+  RobotoCondensed-Regular.ttf y -Bold.ttf: instancias estáticas, pesos 400 y
+  700, de la fuente variable de Google Fonts). Licencia completa en
+  resources/fonts/OFL-RobotoCondensed.txt.
+
   Bootstrap Icons — MIT
   Copyright (C) The Bootstrap Authors
   https://github.com/twbs/icons

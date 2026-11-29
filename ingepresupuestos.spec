@@ -47,6 +47,8 @@ datas = [
     ('resources/fonts/*.ttf',                'resources/fonts'),
     ('resources/fonts/*.woff2',              'resources/fonts'),
     ('resources/fonts/*.json',               'resources/fonts'),
+    # Licencia OFL de Roboto Condensed: viaja junto a la fuente (OFL §2).
+    ('resources/fonts/*.txt',                'resources/fonts'),
     ('resources/styles/*.qss',               'resources/styles'),
     ('presupuestos_seed.db',                 '.'),
     ('ingepresupuesto-icon.svg',             '.'),

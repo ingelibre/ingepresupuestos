@@ -61,6 +61,11 @@ FORMATO_CLAVES = {
     'rep_logo_b64':         '',         # PNG en base64 (sin prefijo data:)
     'rep_logo_escala':      '100',      # % del tamaño base del logo (50–200)
     'rep_escala_texto':     '100',      # % del texto del cuerpo del PDF — pasos fijos ESCALAS_TEXTO
+    # Tipografía del cuerpo del PDF: '' = la de siempre (Inter o la del tema),
+    # 'estrecha' = Roboto Condensed, empaquetada en resources/fonts. Para
+    # montos de miles de millones (pesos colombianos, issue #49): las cifras
+    # entran en su columna sin estrecharlas una por una.
+    'rep_fuente':           '',
     'rep_pie_izquierdo':    '',         # texto opcional adicional en pie
     'rep_pie_central':      '',         # si vacío, usa fecha
     'rep_pie_derecho':      '',         # si vacío, usa "Página X de N"
@@ -249,9 +254,38 @@ def get_formato(pid: int | None = None) -> dict:
         return out
 
 
+#: Tipografía estrecha de los reportes (OFL 1.1, ver THIRD-PARTY-NOTICES).
+FUENTE_ESTRECHA = 'Roboto Condensed'
+_ARCHIVOS_ESTRECHA = ('RobotoCondensed-Regular.ttf', 'RobotoCondensed-Bold.ttf')
+
+
+def registrar_fuente_estrecha() -> bool:
+    """Carga Roboto Condensed en Qt (una vez). False si no hay
+    QGuiApplication o faltan los archivos: entonces el PDF sigue en Inter."""
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
+    if QGuiApplication.instance() is None:
+        return False
+    if FUENTE_ESTRECHA in QFontDatabase.families():
+        return True
+    from core.config import BASE_DIR
+    for nombre in _ARCHIVOS_ESTRECHA:
+        ruta = os.path.join(str(BASE_DIR), 'resources', 'fonts', nombre)
+        if os.path.exists(ruta):
+            QFontDatabase.addApplicationFont(ruta)
+    return FUENTE_ESTRECHA in QFontDatabase.families()
+
+
+def fuente_estrecha(formato: dict | None = None) -> bool:
+    fmt = formato if formato is not None else get_formato()
+    return (fmt.get('rep_fuente') or '') == 'estrecha'
+
+
 def _familia(formato: dict | None = None) -> str:
     if formato is None:
         formato = get_formato()
+    # La elección del usuario manda sobre la del tema.
+    if fuente_estrecha(formato) and registrar_fuente_estrecha():
+        return FUENTE_ESTRECHA
     return (formato.get('_tema') or {}).get('_familia') or 'Inter'
 
 
