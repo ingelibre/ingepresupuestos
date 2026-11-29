@@ -791,6 +791,11 @@ def init_db():
         # `formula_periodos` NO lleva formula_id: la fecha del presupuesto base,
         # la del reajuste y el área geográfica son de la OBRA, y todas sus
         # fórmulas comparten las mismas.
+        # Separador de PowerCost: línea debajo de la fila en el árbol y en el
+        # PDF del presupuesto. '' = ninguna; 'simple' | 'gruesa' | 'doble'.
+        # Es un atributo de la fila, NO una fila nueva: así no toca la
+        # numeración, los totales, las exportaciones ni los importadores.
+        ('part_separador', "ALTER TABLE partidas ADD COLUMN separador TEXT DEFAULT ''"),
     ]:
         try:
             conn.execute(ddl)

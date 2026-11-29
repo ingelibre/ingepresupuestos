@@ -264,6 +264,27 @@ def eliminar(conn, sub_id, forzar=False) -> list[int]:
     return [a['id'] for a in afectadas]
 
 
+def no_usadas(conn, proyecto_id) -> list[dict]:
+    """Las sub-partidas del proyecto que ningún ACU usa: lo que «Purgar
+    análisis no usados» de PowerCost quitaría. En esta app cada partida del
+    presupuesto lleva su ACU dentro, así que los únicos análisis que pueden
+    quedar sueltos son las sub-partidas."""
+    return [f for f in listar(conn, proyecto_id) if not f['n_usos']]
+
+
+def purgar(conn, proyecto_id, ids) -> list[int]:
+    """Borra las sub-partidas `ids` que SIGUEN sin uso (se vuelve a mirar
+    aquí: entre la lista y la confirmación pudo cambiar algo). Nunca toca
+    una en uso ni una de otro proyecto. Devuelve las borradas. Sin commit."""
+    libres = {f['id'] for f in no_usadas(conn, proyecto_id)}
+    borradas = []
+    for sid in ids:
+        if sid in libres:
+            eliminar(conn, sid)          # sin `forzar`: si está en uso, falla
+            borradas.append(sid)
+    return borradas
+
+
 def usadas_en(conn, part_ids) -> list:
     """Las sub-partidas (filas de `partidas`) que usan esas partidas, para
     imprimir su análisis después de los del presupuesto."""

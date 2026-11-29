@@ -11,7 +11,8 @@ Lo que se sabe de cada programa:
 - PowerCost 4.00: CONFIRMADO leyendo su ejecutable (botones de barra y
   textos de menú, 29-11-2026): `Ins` partida, `Ctrl+Ins` título,
   `Shift+Ins` subtítulo, `Ctrl+E` editar, `Supr` quitar, `Alt+↑/↓` subir /
-  bajar, `Ctrl+B` buscar, `F5` recalcular y, en el menú Imprimir, `F6`
+  bajar, «Subir todo / Bajar todo» (aquí `Alt+Inicio` / `Alt+Fin`, en
+  los tres perfiles), `Ctrl+B` buscar, `F5` recalcular y, en el menú Imprimir, `F6`
   Resumen, `F7` Presupuesto, `F8` Análisis de costos, `F9` Listado total de
   insumos, `F10` Insumos, `F11` Desagregado de gastos generales. Sus
   `Ctrl+P` (pie) y `Ctrl+S` (especificaciones) no se copian: aquí son
@@ -44,6 +45,8 @@ PERFILES: dict[str, dict] = {
         'duplicar':     ['Ctrl+D'],
         'mover_arriba': ['Alt+Up'],
         'mover_abajo':  ['Alt+Down'],
+        'mover_tope':   ['Alt+Home'],
+        'mover_fondo':  ['Alt+End'],
         'bajar_nivel':  ['Alt+Right'],
         'subir_nivel':  ['Alt+Left'],
         'tab_nivel': True,
@@ -62,6 +65,9 @@ PERFILES: dict[str, dict] = {
         'duplicar':     ['Ctrl+D'],
         'mover_arriba': ['Alt+Up'],
         'mover_abajo':  ['Alt+Down'],
+        # «Subir todo / Bajar todo» de PowerCost: al tope o al fondo del nivel.
+        'mover_tope':   ['Alt+Home'],
+        'mover_fondo':  ['Alt+End'],
         'bajar_nivel':  [],
         'subir_nivel':  [],
         'tab_nivel': True,
@@ -75,6 +81,8 @@ PERFILES: dict[str, dict] = {
         'duplicar':     ['Ctrl+D'],
         'mover_arriba': ['Ctrl+Up'],
         'mover_abajo':  ['Ctrl+Down'],
+        'mover_tope':   ['Alt+Home'],
+        'mover_fondo':  ['Alt+End'],
         'bajar_nivel':  ['Ctrl+Right'],
         'subir_nivel':  ['Ctrl+Left'],
         'tab_nivel': True,
@@ -82,8 +90,8 @@ PERFILES: dict[str, dict] = {
 }
 
 ACCIONES = ('partida', 'titulo', 'subtitulo', 'editar', 'duplicar',
-            'mover_arriba', 'mover_abajo', 'bajar_nivel', 'subir_nivel',
-            'buscar')
+            'mover_arriba', 'mover_abajo', 'mover_tope', 'mover_fondo',
+            'bajar_nivel', 'subir_nivel', 'buscar')
 
 
 def perfil_activo() -> str:
@@ -99,7 +107,8 @@ def set_perfil(clave: str) -> None:
 
 def teclas(perfil: str | None = None) -> dict:
     t = dict(PERFILES.get(perfil or perfil_activo(), PERFILES[PREDETERMINADO]))
-    t.setdefault('buscar', [])
+    for a in ACCIONES:
+        t.setdefault(a, [])
     t.setdefault('reportes', {})
     return t
 

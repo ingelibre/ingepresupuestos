@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QProgressBar, QCheckBox, QInputDialog,
     QListWidget, QListWidgetItem, QApplication
 )
-from PySide6.QtCore import Qt, Signal, QSettings, QTimer, QSize, QRect, QEvent, QObject, QThread
+from PySide6.QtCore import Qt, Signal, QSettings, QTimer, QSize, QRect, QEvent, QObject, QThread, QItemSelectionModel
 from PySide6.QtGui import (
     QFont, QColor, QBrush, QKeySequence, QShortcut, QIcon, QKeyEvent,
     QFontMetrics, QPainter, QTextCharFormat, QTextListFormat,
@@ -170,6 +170,117 @@ def profundidad_titulos(root) -> int:
 
     _rec(root, 1)
     return max_prof
+
+
+def _clave_codigo(it):
+    return [int(t) if t.isdigit() else 0 for t in (it.text(0) or '').split('.')]
+
+
+def _parcial_nodo(it) -> float:
+    if it.data(0, Qt.UserRole + 1):
+        return sum(_parcial_nodo(it.child(i)) for i in range(it.childCount()))
+    return float(it.data(5, Qt.UserRole) or 0)
+
+
+def _texto_orden(it) -> str:
+    import unicodedata
+    t = unicodedata.normalize('NFKD', it.text(1) or '')
+    return ''.join(c for c in t if not unicodedata.combining(c)).casefold().strip()
+
+
+# Orden de la VISTA del árbol (PowerCost: «Ordenar por importancia /
+# alfabético / metrado»). Solo cambia dónde se pinta cada fila dentro de su
+# título: el `item` guardado no cambia, y por eso «Orden original» es
+# ordenar por el código. Mayor primero en parcial y metrado; los títulos no
+# tienen metrado y quedan al final de su grupo en su orden.
+ORDENES_VISTA = {
+    'parcial':    lambda it: -_parcial_nodo(it),
+    'alfabetico': _texto_orden,
+    'metrado':    lambda it: (-float(it.data(3, Qt.UserRole + 1) or 0)
+                              if not it.data(0, Qt.UserRole + 1) else 0.0),
+}
+
+
+def ordenar_arbol(tree, orden):
+    """Reordena los hijos de cada nodo del árbol según `orden` (clave de
+    `ORDENES_VISTA`, o None = por código, el orden guardado). Conserva lo
+    abierto, lo oculto, la selección y la fila actual."""
+    clave = ORDENES_VISTA.get(orden) if orden else None
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+    estado = []
+    it = QTreeWidgetItemIterator(tree)
+    while it.value():
+        w = it.value()
+        estado.append((w, w.isExpanded(), w.isHidden(), w.isSelected()))
+        it += 1
+    actual = tree.currentItem()
+    bloq = tree.blockSignals(True)
+    try:
+        def _rec(nodo):
+            hijos = nodo.takeChildren()
+            # Estable: a igual clave, el orden del código.
+            hijos.sort(key=_clave_codigo)
+            if clave is not None:
+                hijos.sort(key=clave)
+            nodo.addChildren(hijos)
+            for h in hijos:
+                _rec(h)
+        _rec(tree.invisibleRootItem())
+        for w, exp, oculto, sel in estado:
+            w.setExpanded(exp)
+            w.setHidden(oculto)
+            w.setSelected(sel)
+        if actual is not None:
+            tree.setCurrentItem(actual, 0, QItemSelectionModel.NoUpdate)
+    finally:
+        tree.blockSignals(bloq)
+
+
+def pintar_separador(painter, tipo, x0, x1, y_fondo):
+    """Línea simple, gruesa o doble apoyada en `y_fondo` (el borde de abajo
+    de la fila), de x0 a x1. Mismo color que el texto de las partidas."""
+    trazos = {'simple': ((0, 1),), 'gruesa': ((0, 3),),
+              'doble': ((0, 1), (3, 1))}.get(tipo)
+    if not trazos:
+        return
+    painter.save()
+    for desde, grueso in trazos:
+        painter.fillRect(QRect(x0, y_fondo - desde - grueso + 1, x1 - x0, grueso),
+                         QColor(SLATE_700))
+    painter.restore()
+
+
+def expandir_solo_rama(root, nodo):
+    """«Expandir solo el título seleccionado» de PowerCost: deja abierto
+    el título de `nodo` con todo lo que tiene dentro (si `nodo` es una
+    partida, su título padre) y los títulos por los que se llega a él;
+    todo lo demás queda cerrado. Solo la vista: ni datos ni numeración.
+    Devuelve el título que quedó abierto (None si no había ninguno)."""
+    def _es_titulo(it):
+        marca = it.data(0, Qt.UserRole + 1)
+        return bool(marca) if marca is not None else it.childCount() > 0
+
+    titulo = nodo
+    while titulo is not None and not _es_titulo(titulo):
+        titulo = titulo.parent()
+    camino = set()
+    p = titulo
+    while p is not None:
+        camino.add(id(p))
+        p = p.parent()
+
+    def _rec(item, dentro):
+        for i in range(item.childCount()):
+            hijo = item.child(i)
+            hijo.setHidden(False)
+            if not _es_titulo(hijo):
+                continue
+            adentro = dentro or hijo is titulo
+            hijo.setExpanded(adentro or id(hijo) in camino)
+            _rec(hijo, adentro)
+
+    _rec(root, False)
+    return titulo
 
 
 # ── Colores jerárquicos del presupuesto ──────────────────────────────────────
@@ -1130,14 +1241,30 @@ class _PresupuestoTree(QTreeWidget):
                 full.setRight(self.viewport().width())
                 painter.fillRect(full, bg_color)
         super().drawRow(painter, option, index)
+        # Separador de PowerCost (`partidas.separador`): línea bajo la fila.
+        sep = item.data(0, Qt.UserRole + 2) if item else None
+        if sep:
+            pintar_separador(painter, sep, 0, self.viewport().width(),
+                             option.rect.bottom())
 
     def dropEvent(self, event):
         """Acepta el drop y programa la renumeración."""
         super().dropEvent(event)
         self._renumber_timer.start()
 
+    # Orden de la vista (`ordenar_arbol`): mientras no sea None, el orden
+    # en pantalla NO es el guardado y no se puede renumerar desde él.
+    orden_vista = None
+
     def _renumerar(self):
         """Recorre el árbol y asigna nuevos ítems secuenciales en la BD."""
+        if self.orden_vista is not None:
+            # Red de seguridad: las acciones que reordenan ya vuelven al
+            # orden original antes de mover; si alguna llega hasta aquí con
+            # la vista ordenada, no se guarda ese orden como numeración.
+            self.orden_vista = None
+            self.setDragEnabled(True)
+            ordenar_arbol(self, None)
         conn = get_db()
         offset = self._offset_raiz(conn)
         self._procesar_nivel(self.invisibleRootItem(), "", 1, conn, offset)
@@ -2206,6 +2333,8 @@ class ProyectoView(QWidget):
         _sc_tree(t['duplicar'],     self._duplicar_actual)
         _sc_tree(t['mover_arriba'], self._mover_arriba)
         _sc_tree(t['mover_abajo'],  self._mover_abajo)
+        _sc_tree(t['mover_tope'],   self._mover_al_tope)
+        _sc_tree(t['mover_fondo'],  self._mover_al_fondo)
         _sc_tree(t['bajar_nivel'],  self._bajar_nivel)
         _sc_tree(t['subir_nivel'],  self._subir_nivel)
         _sc_tree(t['buscar'],       self._focus_buscar)
@@ -2448,6 +2577,7 @@ class ProyectoView(QWidget):
         # El menú se arma al abrirse, porque cuántos niveles hay depende del
         # sub-presupuesto que esté a la vista.
         self._nivel_visible = None
+        self._rama_visible = None      # «Expandir solo el título seleccionado»
         self._btn_niveles = QPushButton("≡")
         self._btn_niveles.setFixedSize(26, 26)
         self._btn_niveles.setToolTip(_tr_b("Mostrar hasta el nivel…"))
@@ -2502,6 +2632,20 @@ class ProyectoView(QWidget):
         )
         self._lbl_sub_activo.setWordWrap(False)
         vl.addWidget(self._lbl_sub_activo)
+
+        # Aviso de «vista ordenada» (Ordenar vista, como PowerCost): el orden
+        # en pantalla no es el guardado; un clic vuelve al original.
+        self._btn_orden_vista = QPushButton("")
+        self._btn_orden_vista.setVisible(False)
+        self._btn_orden_vista.setCursor(Qt.PointingHandCursor)
+        self._btn_orden_vista.setStyleSheet(
+            f"QPushButton {{ background:#FFF4E5; color:{SLATE_700}; text-align:left;"
+            f" border:none; border-bottom:1px solid {SILVER_300};"
+            f" font-size:11px; padding:4px 10px; min-height:0; }}"
+            f"QPushButton:hover {{ background:#FFE8CC; }}"
+        )
+        self._btn_orden_vista.clicked.connect(lambda: self.ordenar_vista(None))
+        vl.addWidget(self._btn_orden_vista)
 
         # Árbol de partidas con drag & drop
         self.tree = _PresupuestoTree()
@@ -3160,6 +3304,18 @@ class ProyectoView(QWidget):
         self.tbl_ins.customContextMenuRequested.connect(self._ins_menu_contextual)
         self.tbl_ins.verticalHeader().setVisible(False)
         self.tbl_ins.setShowGrid(True)
+        # Filtro por grupo con Ctrl+número, como la lista de insumos de
+        # PowerCost («Presione Ctrl+(num) para filtrar por grupo», «Ctrl+4
+        # para limpiar filtro de grupo»). Sus tres grupos son MO, MAT y EQ;
+        # aquí hay un cuarto tipo (SC), que va en Ctrl+5 para no mover el
+        # Ctrl+4 = todos de PowerCost. Valen con el foco en esta pestaña.
+        self._ins_tipo_filtro = None
+        self._atajos_ins = []
+        for tecla, tipo in self._TECLAS_FILTRO_INS:
+            sc = QShortcut(QKeySequence(tecla), w)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(lambda t=tipo: self.filtrar_insumos_tipo(t))
+            self._atajos_ins.append(sc)
         self.tbl_ins.setStyleSheet(f"""
             QTableWidget {{ border:none; font-size:11px; gridline-color:#E8EAED; }}
             QTableWidget::item {{ padding:2px 4px; }}
@@ -5555,6 +5711,8 @@ class ProyectoView(QWidget):
             tw.setText(1, row['descripcion'] or "")
             tw.setData(0, Qt.UserRole, row['id'])
             tw.setData(0, Qt.UserRole + 1, es_tt)
+            if 'separador' in row.keys() and row['separador']:
+                tw.setData(0, Qt.UserRole + 2, row['separador'])
 
             if es_tt:
                 # Color de texto por nivel (rojo, arándano, morado, rosa) +
@@ -5609,6 +5767,7 @@ class ProyectoView(QWidget):
                 dec = get_decimales_ppto()
                 tw.setText(3, fmt_doc(met, get_decimales_metrado(), moneda=self._moneda))
                 tw.setData(3, Qt.UserRole, tiene_planilla)   # ✓ en Metrado = planilla
+                tw.setData(3, Qt.UserRole + 1, float(met))   # «Ordenar por metrado»
                 tw.setText(4, fmt_doc(pu, dec, moneda=self._moneda))
                 self._marcar_precio(tw, pu, row['id'] in con_acu)
                 parcial = parcial_wysiwyg(met, pu, dec)
@@ -5629,10 +5788,15 @@ class ProyectoView(QWidget):
 
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
+        if self.tree.orden_vista is not None:
+            ordenar_arbol(self.tree, self.tree.orden_vista)
         # El nivel elegido en «≡» sobrevive a la recarga: si no, cada edición
         # (o el botón recalcular) volvía a abrir el árbol entero.
         if getattr(self, '_nivel_visible', None) is not None:
             expandir_hasta_nivel(self.tree.invisibleRootItem(), self._nivel_visible)
+        elif getattr(self, '_rama_visible', None) in self._id_to_item:
+            expandir_solo_rama(self.tree.invisibleRootItem(),
+                               self._id_to_item[self._rama_visible])
         self.tree.resizeColumnToContents(0)   # ajustar col Ítem al contenido
         self._ajustar_anchos_numericos()
         if _id_sel in self._id_to_item:
@@ -6048,6 +6212,18 @@ class ProyectoView(QWidget):
                 ids.extend(self._partidas_bajo_titulo(child))
         return ids
 
+    _TECLAS_FILTRO_INS = (('Ctrl+1', 'MO'), ('Ctrl+2', 'MAT'), ('Ctrl+3', 'EQ'),
+                          ('Ctrl+4', None), ('Ctrl+5', 'SC'))
+    _NOMBRE_TIPO_INS = {'MO': N_("Mano de obra"), 'MAT': N_("Materiales"),
+                        'EQ': N_("Equipos"), 'SC': N_("Subcontratos")}
+
+    def filtrar_insumos_tipo(self, tipo):
+        """Muestra solo los insumos de `tipo` (MO/MAT/EQ/SC; None = todos)
+        en la pestaña Insumos. Los subtotales del pie siguen siendo los de
+        todos los tipos."""
+        self._ins_tipo_filtro = tipo if tipo in self._NOMBRE_TIPO_INS else None
+        self.cargar_insumos(self._ins_estado)
+
     def cargar_insumos(self, estado: 'int | list[int] | None' = None):
         """
         estado=None       → insumos totales del proyecto
@@ -6102,8 +6278,14 @@ class ProyectoView(QWidget):
 
         conn.close()
 
+        tipo_f = getattr(self, '_ins_tipo_filtro', None)
+        if tipo_f:
+            label = f"{label}  ·  {tr(self._NOMBRE_TIPO_INS[tipo_f]).upper()}"
         if hasattr(self, 'lbl_ins_titulo'):
             self.lbl_ins_titulo.setText(label)
+            self.lbl_ins_titulo.setToolTip(tr(
+                "Ctrl+1 mano de obra · Ctrl+2 materiales · Ctrl+3 equipos ·"
+                " Ctrl+5 subcontratos · Ctrl+4 todos"))
 
         tipo_color = {'MO': QColor("#FFF9C4"), 'MAT': QColor("#E8F5E9"),
                       'EQ': QColor("#ECEFF1"), 'SC': QColor("#F3EAFA")}
@@ -6118,6 +6300,12 @@ class ProyectoView(QWidget):
         for row in rows:
             desc = row['descripcion'] or ''
             if buscar and buscar not in norm_busqueda(desc):
+                continue
+            if tipo_f and (row['tipo'] or 'MAT') != tipo_f:
+                # Fuera del filtro de grupo, pero cuenta en los subtotales.
+                _t = row['tipo'] or 'MAT'
+                totales_tipo[_t] = totales_tipo.get(_t, 0.0) + _rn(
+                    float(row['parcial_total'] or 0), dec)
                 continue
             ri = self.tbl_ins.rowCount()
             self.tbl_ins.insertRow(ri)
@@ -7067,7 +7255,8 @@ class ProyectoView(QWidget):
         n_max = profundidad_titulos(self.tree.invisibleRootItem())
         act = m.addAction(tr("Todos"))
         act.setCheckable(True)
-        act.setChecked(self._nivel_visible is None)
+        act.setChecked(self._nivel_visible is None
+                       and getattr(self, '_rama_visible', None) is None)
         act.triggered.connect(lambda: self.mostrar_hasta_nivel(None))
         if n_max:
             m.addSeparator()
@@ -7081,14 +7270,127 @@ class ProyectoView(QWidget):
                 texto, _nivel_fg(n), self._nivel_visible == n,
                 lambda n=n: self.mostrar_hasta_nivel(n), m))
             m.addAction(a)
+        # PowerCost: «Expandir solo el título seleccionado».
+        m.addSeparator()
+        a_rama = m.addAction(tr("Expandir solo el título seleccionado"),
+                             self.expandir_solo_seleccion)
+        a_rama.setEnabled(bool(self.tree.selectedItems()))
 
     def mostrar_hasta_nivel(self, nivel):
         """Abre el árbol hasta `nivel` (None = todo) y lo recuerda para las
         recargas. Si la partida seleccionada queda oculta, se mantiene
         seleccionada: la búsqueda y la edición ya expanden sus ancestros."""
         self._nivel_visible = nivel
+        self._rama_visible = None
         expandir_hasta_nivel(self.tree.invisibleRootItem(), nivel)
         self.tree.resizeColumnToContents(0)
+
+    def expandir_solo_seleccion(self):
+        """Abre solo el título seleccionado (o el de la partida
+        seleccionada) y cierra el resto; se recuerda en las recargas como
+        el nivel de «≡»."""
+        sel = self.tree.selectedItems() or (
+            [self.tree.currentItem()] if self.tree.currentItem() else [])
+        if not sel:
+            return
+        titulo = expandir_solo_rama(self.tree.invisibleRootItem(), sel[0])
+        if titulo is None:          # partida suelta en la raíz: todo cerrado
+            return
+        self._nivel_visible = None
+        self._rama_visible = titulo.data(0, Qt.UserRole)
+        self.tree.scrollToItem(sel[0])
+        self.tree.resizeColumnToContents(0)
+
+    _NOMBRES_ORDEN = {
+        'parcial':    N_("Por parcial (mayor primero)"),
+        'alfabetico': N_("Alfabético"),
+        'metrado':    N_("Por metrado (mayor primero)"),
+    }
+
+    def ordenar_vista(self, orden):
+        """Ordena la VISTA dentro de cada título (None = orden original).
+        No guarda nada: ni el `item` ni el orden cambian en la base."""
+        orden = orden if orden in ORDENES_VISTA else None
+        self.tree.orden_vista = orden
+        # Arrastrar en una vista ordenada guardaría ese orden: se apaga.
+        self.tree.setDragEnabled(orden is None)
+        ordenar_arbol(self.tree, orden)
+        b = getattr(self, '_btn_orden_vista', None)
+        if b is not None:
+            b.setVisible(orden is not None)
+            if orden is not None:
+                b.setText(tr("Vista ordenada: {orden}. El orden guardado no cambia"
+                             " — clic aquí para volver al orden original.").format(
+                    orden=tr(self._NOMBRES_ORDEN[orden]).lower()))
+        if self.tree.currentItem() is not None:
+            self.tree.scrollToItem(self.tree.currentItem())
+
+    def _quitar_orden_vista(self):
+        """Antes de mover, insertar, pegar o borrar: vuelve al orden
+        guardado, porque esas acciones renumeran desde lo que se ve."""
+        if self.tree.orden_vista is not None:
+            self.ordenar_vista(None)
+
+    def _menu_orden_vista(self, menu):
+        sub = menu.addMenu(tr("Ordenar vista"))
+        actual = self.tree.orden_vista
+        for clave, nombre in [(None, N_("Orden original"))] + list(
+                self._NOMBRES_ORDEN.items()):
+            a = sub.addAction(tr(nombre), lambda c=clave: self.ordenar_vista(c))
+            a.setCheckable(True)
+            a.setChecked(actual == clave)
+        return sub
+
+    _NOMBRES_SEP = (('', N_("Sin separador")), ('simple', N_("Línea simple")),
+                    ('gruesa', N_("Línea gruesa")), ('doble', N_("Línea doble")))
+
+    def _menu_separador(self, menu):
+        """Separador de PowerCost: una línea debajo de la fila (o de las
+        seleccionadas), en pantalla y en el PDF del presupuesto."""
+        sub = menu.addMenu(tr("Separador debajo"))
+        sel = [it for it in self.tree.selectedItems() if it.data(0, Qt.UserRole)]
+        actual = {it.data(0, Qt.UserRole + 2) or '' for it in sel}
+        for clave, nombre in self._NOMBRES_SEP:
+            a = sub.addAction(tr(nombre), lambda c=clave: self.poner_separador(c))
+            a.setCheckable(True)
+            a.setChecked(actual == {clave})
+        return sub
+
+    def poner_separador(self, tipo: str):
+        if not self._require_editable(N_("poner separadores")):
+            return
+        from core.partidas_ops import fijar_separador
+        ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()
+               if it.data(0, Qt.UserRole)]
+        if not ids:
+            return
+        conn = get_db()
+        try:
+            fijar_separador(conn, ids, tipo)
+            conn.commit()
+        finally:
+            conn.close()
+        for i in ids:
+            nodo = self._id_to_item.get(i)
+            if nodo is not None:
+                nodo.setData(0, Qt.UserRole + 2, tipo or None)
+        self.tree.viewport().update()
+
+    def _menu_esquema(self, menu):
+        """Submenú «Esquema» del menú del árbol (como PowerCost): contraer
+        hasta el nivel 1–4, expandir todo y expandir solo lo seleccionado."""
+        sub = menu.addMenu(tr("Esquema"))
+        n_max = min(profundidad_titulos(self.tree.invisibleRootItem()), 4)
+        for n in range(1, n_max + 1):
+            sub.addAction(tr("Contraer hasta el nivel {n}").format(n=n),
+                          lambda n=n: self.mostrar_hasta_nivel(n))
+        if n_max:
+            sub.addSeparator()
+        sub.addAction(tr("Expandir todo"), lambda: self.mostrar_hasta_nivel(None))
+        a = sub.addAction(tr("Expandir solo el título seleccionado"),
+                          self.expandir_solo_seleccion)
+        a.setEnabled(bool(self.tree.selectedItems()))
+        return sub
 
     def recalcular(self):
         conn = get_db()
@@ -7133,11 +7435,15 @@ class ProyectoView(QWidget):
         from core import atajos as _at
         t = _at.teclas(self._perfil_atajos_aplicado)
         flechas = {'Up': '↑', 'Down': '↓', 'Left': '←', 'Right': '→'}
+        nombres = {'Alt+Home': tr('Alt+Inicio'), 'Alt+End': tr('Alt+Fin')}
 
         def _k(*acciones):
             out = []
             for a in acciones:
                 for k in t[a]:
+                    if k in nombres:
+                        out.append(nombres[k])
+                        continue
                     for en, fl in flechas.items():
                         k = k.replace('+' + en, '+' + fl)
                     out.append(k.replace('Ins', 'Insert'))
@@ -7153,6 +7459,8 @@ class ProyectoView(QWidget):
             ('Ctrl+C / Ctrl+V', tr('Copiar / Pegar + subárbol')),
             ('Ctrl+X',        tr('Cortar (copia y elimina)')),
             (_k('mover_arriba', 'mover_abajo'), tr('Mover arriba / abajo')),
+            (_k('mover_tope', 'mover_fondo'),
+             tr('Mover al principio / al final de su nivel')),
         ]
         if t['subir_nivel'] or t['bajar_nivel']:
             filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
@@ -7254,6 +7562,8 @@ class ProyectoView(QWidget):
                     (tr('Doble clic'),         tr('Editar valor de la celda')),
                     ('Tab / Shift+Tab',    tr('Navegar entre celdas')),
                     ('Alt+↑ / Alt+↓',      tr('Subir / bajar insumo del ACU')),
+                    ('Ctrl+1 / 2 / 3 / 5', tr('Insumos: solo MO / MAT / EQ / SC')),
+                    ('Ctrl+4',             tr('Insumos: todos los tipos')),
                 ]),
                 (tr('Predecesoras (columna "Pred.")'), [
                     ('5',                  tr('FS: inicia cuando 5 termina')),
@@ -7495,6 +7805,10 @@ class ProyectoView(QWidget):
         menu.addAction(tr("Agregar título"),   self._nuevo_titulo)
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
+        self._menu_esquema(menu)
+        self._menu_orden_vista(menu)
+        if item is not None:
+            self._menu_separador(menu)
         # Pegar siempre visible si hay clipboard
         if _pclip.hay_clipboard():
             menu.addSeparator()
@@ -7533,6 +7847,10 @@ class ProyectoView(QWidget):
         # criterio que Copiar); lo que se imprime son las partidas reales,
         # que son las que tienen ACU/metrado/spec.
         pids_impr = self._pids_imprimibles(seleccionados)
+        if pids_impr:
+            menu.addSeparator()
+            menu.addAction(tr("Multiplicar metrado por un factor…"),
+                           self._multiplicar_metrado)
         if item is not None and len(pids_impr) == 1 and n_sel == 1:
             menu.addSeparator()
             menu.addAction(tr("Modelo BIM") + "…",
@@ -7567,6 +7885,59 @@ class ProyectoView(QWidget):
         for it in seleccionados:
             _bajar(it)
         return pids
+
+    def _multiplicar_metrado(self):
+        """«Multiplicar por un factor» de PowerCost: el metrado de las
+        partidas seleccionadas (un título trae todas las suyas) × factor,
+        en una sola transacción; Ctrl+Z lo deshace de una vez. Las que
+        tienen planilla reciben una fila de ajuste (ver
+        `partidas_ops.multiplicar_metrados`)."""
+        if not self._require_editable(N_("multiplicar metrados")):
+            return
+        from core.partidas_ops import multiplicar_metrados
+        ids = self._pids_imprimibles(self.tree.selectedItems())
+        if not ids:
+            QMessageBox.information(self, tr("Multiplicar metrado"), tr(
+                "Selecciona partidas o un título en el árbol."))
+            return
+        texto = tr("Metrado × factor en {n} partida(s). Las que tienen planilla"
+                   " de metrados reciben una fila «Factor ×…» al final; las de"
+                   " planilla de acero no se tocan.").format(n=len(ids))
+        from PySide6.QtWidgets import QInputDialog
+        factor, ok = QInputDialog.getDouble(
+            self, tr("Multiplicar metrado"), texto + "\n\n" + tr("Factor:"),
+            1.10, 0.0001, 1_000_000.0, 4)
+        if not ok or factor == 1:
+            return
+        # La planilla abierta en el panel se guarda antes y se relee después:
+        # si no, su guardado silencioso borraría la fila de ajuste.
+        panel = getattr(self, '_met_panel_pid', None)
+        if panel in ids and getattr(self, '_met_modo', 'met') == 'met':
+            self._metrado_guardar_silencioso()
+        conn = get_db()
+        try:
+            res = multiplicar_metrados(conn, ids, factor)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, tr("Multiplicar metrado"),
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        self.recargar_partidas()
+        if panel in res['por_planilla']:
+            self.cargar_metrados(panel)
+        if self.tabs.currentIndex() == 1:
+            self.cargar_insumos(self._ins_estado)
+        msg = tr("Metrado × {f} en {n} partida(s) — Ctrl+Z lo deshace.").format(
+            f=f"{factor:g}", n=len(res['cambiadas']))
+        if res['omitidas']:
+            msg += " " + tr("{n} con planilla de acero, sin cambios.").format(
+                n=len(res['omitidas']))
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(msg, 6000)
 
     def _imprimir_seleccion(self, pids: list):
         """Abre el flujo de impresión de las partidas seleccionadas."""
@@ -7650,6 +8021,7 @@ class ProyectoView(QWidget):
         """
         if not self._require_editable(N_("pegar partidas")):
             return
+        self._quitar_orden_vista()
         if not _pclip.hay_clipboard():
             QMessageBox.information(self, tr("Pegar partidas"),
                                     tr("El portapapeles de partidas está vacío."))
@@ -7693,6 +8065,7 @@ class ProyectoView(QWidget):
         sub-presupuesto a la vista en el orden del árbol, cerrando huecos."""
         if not self._require_editable(N_("renumerar ítems")):
             return
+        self._quitar_orden_vista()
         self.tree._renumerar()
         win = self.window()
         if hasattr(win, 'statusBar') and win.statusBar():
@@ -7707,6 +8080,16 @@ class ProyectoView(QWidget):
         if not self._require_editable(N_("mover partidas")):
             return
         self._mover_item(1)
+
+    def _mover_al_tope(self):
+        if not self._require_editable(N_("mover partidas")):
+            return
+        self._mover_item(-1, extremo=True)
+
+    def _mover_al_fondo(self):
+        if not self._require_editable(N_("mover partidas")):
+            return
+        self._mover_item(1, extremo=True)
 
     def _seleccion_nivel(self) -> list:
         """Ítems seleccionados en ORDEN VISUAL para subir/bajar nivel.
@@ -7746,6 +8129,7 @@ class ProyectoView(QWidget):
         (un nivel arriba). Con varias partidas, todas suben manteniendo orden."""
         if not self._require_editable(N_("reorganizar partidas")):
             return
+        self._quitar_orden_vista()
         items = [it for it in self._seleccion_nivel() if it.parent() is not None]
         if not items:
             return
@@ -7766,6 +8150,7 @@ class ProyectoView(QWidget):
         hijas de ese hermano, en su orden original."""
         if not self._require_editable(N_("reorganizar partidas")):
             return
+        self._quitar_orden_vista()
         items = self._seleccion_nivel()
         if not items:
             return
@@ -7785,22 +8170,29 @@ class ProyectoView(QWidget):
         self._restaurar_seleccion_nivel(items)
         self.tree._renumerar()
 
-    def _mover_item(self, direccion: int):
-        """Mueve el ítem seleccionado hacia arriba (-1) o abajo (+1) entre sus hermanos."""
+    def _mover_item(self, direccion: int, extremo: bool = False):
+        """Mueve el ítem seleccionado hacia arriba (-1) o abajo (+1) entre sus
+        hermanos. Con `extremo` va de una vez al primero o al último de su
+        nivel («Subir todo / Bajar todo» de PowerCost, Alt+Inicio / Alt+Fin)."""
+        self._quitar_orden_vista()
         item = self.tree.currentItem()
         if not item:
             return
         parent = item.parent() or self.tree.invisibleRootItem()
         idx = parent.indexOfChild(item)
         nuevo_idx = idx + direccion
-        if nuevo_idx < 0 or nuevo_idx >= parent.childCount():
+        if extremo:
+            nuevo_idx = 0 if direccion < 0 else parent.childCount() - 1
+        if nuevo_idx < 0 or nuevo_idx >= parent.childCount() or nuevo_idx == idx:
             return
         parent.takeChild(idx)
         parent.insertChild(nuevo_idx, item)
         self.tree.setCurrentItem(item)
+        es_partida = item.data(0, Qt.UserRole) and not item.data(0, Qt.UserRole + 1)
+        # `_renumerar` recarga el árbol (`partidas_reordenadas`): `item` ya no
+        # existe después; leerlo daba «C++ object already deleted».
         self.tree._renumerar()
-        # Actualizar parcial visible del ítem movido
-        if item.data(0, Qt.UserRole) and not item.data(0, Qt.UserRole + 1):
+        if es_partida:
             self.actualizar_total()
 
     def _cambiar_caso(self, part_id: int, fn):
@@ -7957,6 +8349,7 @@ class ProyectoView(QWidget):
             conn.close()
 
     def _on_partidas_agregadas(self):
+        self._quitar_orden_vista()
         self._igualar_codigos()
         self.recargar_partidas()
         ancla = self._ancla_insercion
@@ -8011,6 +8404,7 @@ class ProyectoView(QWidget):
     def _duplicar_partida(self, part_id: int):
         if not self._require_editable(N_("duplicar partidas")):
             return
+        self._quitar_orden_vista()
         conn = get_db()
         orig = conn.execute("SELECT * FROM partidas WHERE id=?", (part_id,)).fetchone()
         if not orig:
@@ -8078,6 +8472,7 @@ class ProyectoView(QWidget):
     def _descartar_duplicado(self, new_id: int, orig_id: int):
         """Borra la copia recién insertada (sus `acu_items` caen en cascada),
         cierra el hueco en la numeración y vuelve a la partida original."""
+        self._quitar_orden_vista()
         conn = get_db()
         conn.execute("DELETE FROM partidas WHERE id=?", (new_id,))
         conn.commit()
@@ -8113,6 +8508,7 @@ class ProyectoView(QWidget):
 
     def _cortar_partidas_seleccionadas(self):
         """Ctrl+X — copia las partidas seleccionadas al portapapeles y las elimina."""
+        self._quitar_orden_vista()
         items = self.tree.selectedItems()
         if not items:
             return
@@ -8325,6 +8721,7 @@ class ProyectoView(QWidget):
         """Elimina varias partidas a la vez tras confirmar."""
         if not self._require_editable(N_("eliminar partidas")):
             return
+        self._quitar_orden_vista()
         n = len(ids)
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar partidas"))
@@ -8352,6 +8749,7 @@ class ProyectoView(QWidget):
     def _eliminar_partida(self, part_id: int, desc: str):
         if not self._require_editable(N_("eliminar partidas")):
             return
+        self._quitar_orden_vista()
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar partida"))
         msg.setText(tr("¿Eliminar «{desc}»?").format(desc=desc))
@@ -10542,6 +10940,7 @@ class ProyectoView(QWidget):
         (reutiliza el pegado del clipboard: respeta la selección/subpresupuesto)."""
         if not self._require_editable(N_("insertar plantilla")):
             return
+        self._quitar_orden_vista()
         from PySide6.QtWidgets import (QDialog, QVBoxLayout, QListWidget,
             QListWidgetItem, QHBoxLayout, QPushButton, QLabel, QLineEdit,
             QMessageBox)
@@ -12003,8 +12402,56 @@ class ProyectoView(QWidget):
         _a(tr("Duplicar"), self._duplicar_actual, "Ctrl+D")
         _a(tr("Eliminar"), self._eliminar_seleccion_arbol, tr("Supr"))
         menu.addSeparator()
+        _a(tr("Multiplicar metrado por un factor…"), self._multiplicar_metrado)
+        _a(tr("Purgar sub-partidas no usadas…"), self._purgar_subpartidas)
+        menu.addSeparator()
         _a(tr("Datos del proyecto") + "…", self._editar_proyecto)
         return menu
+
+    def _purgar_subpartidas(self):
+        """«Purgar análisis no usados» de PowerCost. Aquí cada partida lleva
+        su ACU, así que lo único que puede sobrar son sub-partidas que ningún
+        ACU usa (`subpartidas.no_usadas`). Muestra la lista y pide
+        confirmación; las que están en uso no se tocan nunca."""
+        if not self._require_editable(N_("purgar sub-partidas")):
+            return
+        from core import subpartidas as _sp
+        conn = get_db()
+        try:
+            sueltas = _sp.no_usadas(conn, self.pid)
+        finally:
+            conn.close()
+        titulo = tr("Purgar sub-partidas no usadas")
+        if not sueltas:
+            QMessageBox.information(self, titulo, tr(
+                "No hay sub-partidas sin usar: todas entran en algún análisis."))
+            return
+        lista = '\n'.join(f"• {f['item']}  {(f['descripcion'] or '')[:60]}"
+                          for f in sueltas[:15])
+        if len(sueltas) > 15:
+            lista += '\n' + tr("… y {n} más").format(n=len(sueltas) - 15)
+        texto = tr("Estas {n} sub-partidas no se usan en ningún análisis del"
+                   " proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.").format(
+            n=len(sueltas), lista=lista)
+        if QMessageBox.question(self, titulo, texto,
+                                QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        conn = get_db()
+        try:
+            borradas = _sp.purgar(conn, self.pid, [f['id'] for f in sueltas])
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, titulo,
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(tr("Sub-partidas eliminadas: {n}.").format(
+                n=len(borradas)), 5000)
 
     def _eliminar_seleccion_arbol(self):
         ids = [(it.data(0, Qt.UserRole), it.text(1))

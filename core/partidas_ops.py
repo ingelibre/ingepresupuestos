@@ -204,6 +204,86 @@ def fijar_metrado(conn, partida_id: int, metrado: float) -> None:
                  (metrado, partida_id))
 
 
+# ── Separadores (PowerCost) ──────────────────────────────────────────────────
+
+SEPARADORES = ('simple', 'gruesa', 'doble')
+
+
+def fijar_separador(conn, ids, tipo: str) -> int:
+    """Línea debajo de las filas `ids` ('' la quita). Solo es dibujo: no
+    cambia ni el ítem ni los montos. Devuelve cuántas filas cambió."""
+    tipo = tipo if tipo in SEPARADORES else ''
+    n = 0
+    for i in dict.fromkeys(ids or ()):
+        n += conn.execute(
+            "UPDATE partidas SET separador=? WHERE id=? AND COALESCE(separador,'')<>?",
+            (tipo, i, tipo)).rowcount
+    return n
+
+
+def _con_filas(conn, tabla: str, ids: list) -> set:
+    marcas = ','.join('?' * len(ids))
+    return {r[0] for r in conn.execute(
+        f"SELECT DISTINCT partida_id FROM {tabla} WHERE partida_id IN ({marcas})",
+        ids)} if ids else set()
+
+
+def multiplicar_metrados(conn, ids, factor: float) -> dict:
+    """«Multiplicar por un factor» de PowerCost: metrado × `factor` en las
+    partidas `ids`. Se saltan los títulos y las sub-partidas (no tienen
+    metrado propio).
+
+    Casi todas las partidas traen planilla de metrados, y su metrado es la
+    suma de la planilla: multiplicar solo el número lo perdería el siguiente
+    guardado de la planilla. Por eso a esas se les AGREGA una fila de ajuste
+    «Factor ×f» = (f − 1) veces × el metrado anterior, y el metrado vuelve a
+    ser la suma; las filas existentes no se tocan (los vínculos BIM cuelgan
+    de su id). La planilla de ACERO tiene otra forma y esas partidas se
+    omiten. Sin planilla, el metrado se multiplica directamente.
+
+    Devuelve {'cambiadas': [...], 'por_planilla': [...], 'omitidas': [...]}
+    (ids). No hace commit."""
+    ids = [int(i) for i in dict.fromkeys(ids or ()) if i]
+    out = {'cambiadas': [], 'por_planilla': [], 'omitidas': []}
+    if not ids or factor is None or factor <= 0 or factor == 1:
+        return out
+    marcas = ','.join('?' * len(ids))
+    con_met = _con_filas(conn, 'metrados_detalle', ids)
+    con_acero = _con_filas(conn, 'acero_detalle', ids)
+    dec = get_decimales_metrado()
+    rotulo = f"Factor ×{factor:g}"
+    # sub-partidas: excluidas a propósito (no tienen metrado propio).
+    filas = conn.execute(
+        f"SELECT id, metrado FROM partidas WHERE id IN ({marcas})"
+        f" AND es_titulo=0 AND COALESCE(es_subanalisis, 0)=0", ids).fetchall()
+    for pid_, metrado in filas:
+        metrado = metrado or 0
+        if pid_ in con_acero:
+            out['omitidas'].append(pid_)
+            continue
+        if pid_ in con_met:
+            veces = _rn(factor - 1, 6)
+            parcial = _rn(veces * metrado, dec)
+            orden = conn.execute(
+                "SELECT COALESCE(MAX(orden), 0) + 1 FROM metrados_detalle"
+                " WHERE partida_id=?", (pid_,)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO metrados_detalle (partida_id, orden, descripcion,"
+                " n_estructuras, largo, parcial) VALUES (?,?,?,?,?,?)",
+                (pid_, orden, rotulo, veces, metrado, parcial))
+            total = conn.execute(
+                "SELECT COALESCE(SUM(parcial), 0) FROM metrados_detalle"
+                " WHERE partida_id=?", (pid_,)).fetchone()[0]
+            conn.execute("UPDATE partidas SET metrado=? WHERE id=?",
+                         (_rn(total, dec), pid_))
+            out['por_planilla'].append(pid_)
+        else:
+            conn.execute("UPDATE partidas SET metrado=? WHERE id=?",
+                         (_rn(metrado * factor, dec), pid_))
+        out['cambiadas'].append(pid_)
+    return out
+
+
 # ── Cronograma ───────────────────────────────────────────────────────────────
 
 def partidas_en_orden(conn, pid: int) -> list[dict]:

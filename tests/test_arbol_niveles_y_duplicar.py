@@ -192,7 +192,8 @@ def test_el_menu_ofrece_tantos_niveles_como_hay():
     n_max = profundidad_titulos(v.tree.invisibleRootItem())
     v._armar_menu_niveles()
     textos = [a.text() for a in v._menu_niveles.actions() if not a.isSeparator()]
-    assert textos == ["Todos"] + [f"Nivel {n}" for n in range(1, n_max + 1)]
+    assert textos == (["Todos"] + [f"Nivel {n}" for n in range(1, n_max + 1)]
+                      + ["Expandir solo el título seleccionado"])   # PowerCost
     assert v._menu_niveles.actions()[0].isChecked()   # «Todos» es el activo
 
 
