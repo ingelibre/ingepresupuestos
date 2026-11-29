@@ -3047,5 +3047,10 @@
  "Abrir mi repositorio": "Abrir meu repositório",
  "4. Propón la ficha en el catálogo: queda copiada y la página se abre lista para «Propose changes». Si ya estaba publicado, sustituye la ficha por la copiada. La primera la aprueba una persona.": "4. Proponha a ficha no catálogo: ela fica copiada e a página abre pronta para «Propose changes». Se já estava publicado, substitua a ficha pela copiada. A primeira é aprovada por uma pessoa.",
  "Abrir el catálogo": "Abrir o catálogo",
- "Guardado en {ruta}": "Salvo em {ruta}"
+ "Guardado en {ruta}": "Salvo em {ruta}",
+ "{nombre} no respondió en {min} minutos. Puede estar saturado o la conexión es lenta: vuelve a intentarlo en un rato o elige otro modelo en Configuración → Inteligencia artificial.": "{nombre} não respondeu em {min} minutos. Pode estar sobrecarregado ou a conexão está lenta: tente de novo daqui a pouco ou escolha outro modelo em Configurações → Inteligência artificial.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}».": "O Google não dá cota gratuita a esta chave (cota = 0) com o modelo «{modelo}».",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}», y tampoco con «{otro}», que se probó solo.": "O Google não dá cota gratuita a esta chave (cota = 0) com o modelo «{modelo}», nem com «{otro}», que foi testado automaticamente.",
+ "• Casi siempre es la clave: créala en aistudio.google.com/app/apikey (las de Google Cloud Console vienen con cuota 0).\n• O elige «gemini-2.5-flash-lite» en Configuración → Inteligencia artificial.": "• Quase sempre é a chave: crie-a em aistudio.google.com/app/apikey (as do Google Cloud Console vêm com cota 0).\n• Ou escolha «gemini-2.5-flash-lite» em Configurações → Inteligência artificial.",
+ "Detalle: {err}": "Detalhe: {err}"
 }

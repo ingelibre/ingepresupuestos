@@ -3048,5 +3048,10 @@
  "Abrir mi repositorio": "Open my repository",
  "4. Propón la ficha en el catálogo: queda copiada y la página se abre lista para «Propose changes». Si ya estaba publicado, sustituye la ficha por la copiada. La primera la aprueba una persona.": "4. Propose the entry in the catalog: it is copied and the page opens ready for “Propose changes”. If it was already published, replace the entry with the copied one. A person approves the first one.",
  "Abrir el catálogo": "Open the catalog",
- "Guardado en {ruta}": "Saved to {ruta}"
+ "Guardado en {ruta}": "Saved to {ruta}",
+ "{nombre} no respondió en {min} minutos. Puede estar saturado o la conexión es lenta: vuelve a intentarlo en un rato o elige otro modelo en Configuración → Inteligencia artificial.": "{nombre} did not answer within {min} minutes. It may be overloaded or the connection is slow: try again in a while or choose another model in Settings → Artificial intelligence.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}».": "Google gives this key no free quota (quota = 0) with the model “{modelo}”.",
+ "Google no da cuota gratuita a esta clave (cuota = 0) con el modelo «{modelo}», y tampoco con «{otro}», que se probó solo.": "Google gives this key no free quota (quota = 0) with the model “{modelo}”, nor with “{otro}”, which was tried automatically.",
+ "• Casi siempre es la clave: créala en aistudio.google.com/app/apikey (las de Google Cloud Console vienen con cuota 0).\n• O elige «gemini-2.5-flash-lite» en Configuración → Inteligencia artificial.": "• It is almost always the key: create it at aistudio.google.com/app/apikey (keys from Google Cloud Console come with quota 0).\n• Or choose “gemini-2.5-flash-lite” in Settings → Artificial intelligence.",
+ "Detalle: {err}": "Details: {err}"
 }

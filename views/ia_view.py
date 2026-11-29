@@ -884,7 +884,7 @@ class IAView(QWidget):
         ollama_url     = get_config('ollama_url',      'http://localhost:11434')
         ollama_modelo  = get_config('ollama_modelo',   'llama3.2')
         openai_modelo      = get_config('openai_modelo',      'gpt-4o-mini')
-        gemini_modelo      = get_config('gemini_modelo',      'gemini-2.0-flash')
+        gemini_modelo      = get_config('gemini_modelo',      GEMINI_MODELO_DEFECTO)
         openrouter_modelo  = get_config('openrouter_modelo',  'openai/gpt-oss-20b:free')
         deepseek_modelo    = get_config('deepseek_modelo',    'deepseek-v4-flash')
         qwen_modelo        = get_config('qwen_modelo',        'qwen3.6-flash')
