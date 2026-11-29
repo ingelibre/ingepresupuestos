@@ -3256,7 +3256,8 @@ class GanttWidget(QWidget):
         printer.setPageMargins(QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter)
 
         painter = QPainter(printer)
-        painter.setFont(QFont('Inter', 10))   # font base — Inter consistente
+        from core.pdf_reports import sin_alternativas
+        painter.setFont(sin_alternativas(QFont('Inter', 10)))   # font base — Inter consistente
         try:
             # Pasamos pie_offset/pie_total como attrs temporales — leídos por
             # `_render_gantt_a_painter` para el footer continuo del Reporte
@@ -9790,7 +9791,8 @@ class CurvaSWidget(_PeriodosMixin, QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         # Inter como font base del PDF — consistente cross-platform.
         # La fuente se registra en main.py via QFontDatabase al arranque.
-        painter.setFont(QFont('Inter', 10))
+        from core.pdf_reports import sin_alternativas
+        painter.setFont(sin_alternativas(QFont('Inter', 10)))
         try:
             dpi = writer.logicalDpiX()
             mm = lambda v: v * dpi / 25.4

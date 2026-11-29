@@ -281,6 +281,32 @@ def fuente_estrecha(formato: dict | None = None) -> bool:
     return (fmt.get('rep_fuente') or '') == 'estrecha'
 
 
+#: Rasgos OpenType que se apagan en todo lo que se escribe en un PDF.
+#: Inter cambia por `calt`/`case` el «(», «)» y «-» junto a cifras o
+#: mayúsculas por glifos alternativos («parenleft.case»…) que su cmap asigna
+#: a uso privado (U+E081, U+E082, U+E088), y `calt` también hace «->» → «→».
+#: El escritor PDF de Qt saca el texto copiable (ToUnicode) del cmap al
+#: revés: el PDF se ve bien pero al copiar o buscar «(10 %)» o «P-014» salen
+#: caracteres privados. Pasa en Windows y en Linux por igual.
+_RASGOS_APAGADOS = ('calt', 'case')
+
+
+def sin_alternativas(f: QFont) -> QFont:
+    """`f` con los rasgos de `_RASGOS_APAGADOS` en 0 (la misma, cambiada)."""
+    for tag in _RASGOS_APAGADOS:
+        f.setFeature(QFont.Tag(tag), 0)
+    return f
+
+
+def documento_pdf() -> QTextDocument:
+    """Un QTextDocument para un PDF: su fuente por defecto sin alternativas
+    (los formatos que fijan familia o peso desde el CSS la heredan; Qt no
+    entiende `font-feature-settings`). Antes de `setHtml`."""
+    doc = QTextDocument()
+    doc.setDefaultFont(sin_alternativas(doc.defaultFont()))
+    return doc
+
+
 def _familia(formato: dict | None = None) -> str:
     if formato is None:
         formato = get_formato()
@@ -937,7 +963,7 @@ def _fm_item(pt: float, bold: bool) -> QFontMetricsF:
     fam = _familia_en_curso.get() or 'Inter'
     k = (pt, bold) if fam == 'Inter' else (pt, bold, fam)
     if k not in _FM_ITEM_CACHE:
-        f = QFont(fam); f.setPointSizeF(pt); f.setBold(bold)
+        f = sin_alternativas(QFont(fam)); f.setPointSizeF(pt); f.setBold(bold)
         _FM_ITEM_CACHE[k] = QFontMetricsF(f)
     return _FM_ITEM_CACHE[k]
 
@@ -5332,7 +5358,7 @@ class _PdfRenderer:
         return (self.proyecto.get('sub_presupuesto') or '').strip()
 
     def _qf(self, pt: int) -> QFont:
-        return QFont(self._tema.get('_familia') or 'Inter', pt)
+        return sin_alternativas(QFont(self._tema.get('_familia') or 'Inter', pt))
 
     def _texto_tema(self, seccion: str, clave: str, page_index=None,
                     page_count=None) -> str | None:
@@ -5838,6 +5864,7 @@ class _PdfRenderer:
         painter = QPainter()
         if not painter.begin(writer):
             raise RuntimeError("No se pudo iniciar QPdfWriter")
+        painter.setFont(sin_alternativas(painter.font()))
         return writer, painter
 
     def _pagina_logica(self):
@@ -5852,7 +5879,7 @@ class _PdfRenderer:
         """El cuerpo maquetado en páginas, con los montos ajustados y los
         saltos que evitan cortes. `prefijo` va delante (ver `pdf_paralelo`:
         lo que precede a un salto de página forzado)."""
-        doc = QTextDocument()
+        doc = documento_pdf()
         doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
         doc.setHtml(_marcar_cortes(self._wrap_html(prefijo + body_html)))
         lw, lh = self._pagina_logica()
@@ -5954,7 +5981,7 @@ class _PdfRenderer:
 
     def _measure_html(self, html: str, body_w: float):
         """Crea un QTextDocument para html y devuelve (doc, altura)."""
-        doc = QTextDocument()
+        doc = documento_pdf()
         doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
         doc.setHtml(self._wrap_html(html))
         # Setear ancho fijo; alto "infinito" para medir el contenido completo
@@ -6038,6 +6065,7 @@ class _PdfRenderer:
         painter = QPainter()
         if not painter.begin(writer):
             raise RuntimeError("No se pudo iniciar QPdfWriter")
+        painter.setFont(sin_alternativas(painter.font()))
 
         try:
             body_w = self.page_w - self.margin_x - self.margin_r
