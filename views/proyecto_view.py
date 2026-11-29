@@ -7789,6 +7789,10 @@ class ProyectoView(QWidget):
         # criterio que Copiar); lo que se imprime son las partidas reales,
         # que son las que tienen ACU/metrado/spec.
         pids_impr = self._pids_imprimibles(seleccionados)
+        if pids_impr:
+            menu.addSeparator()
+            menu.addAction(tr("Multiplicar metrado por un factor…"),
+                           self._multiplicar_metrado)
         if item is not None and len(pids_impr) == 1 and n_sel == 1:
             menu.addSeparator()
             menu.addAction(tr("Modelo BIM") + "…",
@@ -7823,6 +7827,59 @@ class ProyectoView(QWidget):
         for it in seleccionados:
             _bajar(it)
         return pids
+
+    def _multiplicar_metrado(self):
+        """«Multiplicar por un factor» de PowerCost: el metrado de las
+        partidas seleccionadas (un título trae todas las suyas) × factor,
+        en una sola transacción; Ctrl+Z lo deshace de una vez. Las que
+        tienen planilla reciben una fila de ajuste (ver
+        `partidas_ops.multiplicar_metrados`)."""
+        if not self._require_editable(N_("multiplicar metrados")):
+            return
+        from core.partidas_ops import multiplicar_metrados
+        ids = self._pids_imprimibles(self.tree.selectedItems())
+        if not ids:
+            QMessageBox.information(self, tr("Multiplicar metrado"), tr(
+                "Selecciona partidas o un título en el árbol."))
+            return
+        texto = tr("Metrado × factor en {n} partida(s). Las que tienen planilla"
+                   " de metrados reciben una fila «Factor ×…» al final; las de"
+                   " planilla de acero no se tocan.").format(n=len(ids))
+        from PySide6.QtWidgets import QInputDialog
+        factor, ok = QInputDialog.getDouble(
+            self, tr("Multiplicar metrado"), texto + "\n\n" + tr("Factor:"),
+            1.10, 0.0001, 1_000_000.0, 4)
+        if not ok or factor == 1:
+            return
+        # La planilla abierta en el panel se guarda antes y se relee después:
+        # si no, su guardado silencioso borraría la fila de ajuste.
+        panel = getattr(self, '_met_panel_pid', None)
+        if panel in ids and getattr(self, '_met_modo', 'met') == 'met':
+            self._metrado_guardar_silencioso()
+        conn = get_db()
+        try:
+            res = multiplicar_metrados(conn, ids, factor)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, tr("Multiplicar metrado"),
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        self.recargar_partidas()
+        if panel in res['por_planilla']:
+            self.cargar_metrados(panel)
+        if self.tabs.currentIndex() == 1:
+            self.cargar_insumos(self._ins_estado)
+        msg = tr("Metrado × {f} en {n} partida(s) — Ctrl+Z lo deshace.").format(
+            f=f"{factor:g}", n=len(res['cambiadas']))
+        if res['omitidas']:
+            msg += " " + tr("{n} con planilla de acero, sin cambios.").format(
+                n=len(res['omitidas']))
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(msg, 6000)
 
     def _imprimir_seleccion(self, pids: list):
         """Abre el flujo de impresión de las partidas seleccionadas."""

@@ -266,3 +266,108 @@ def test_ctrl_numero_filtra_los_insumos_por_grupo():
              for sc in v.findChildren(QShortcut) for k in sc.keys()]
     for k in ('Ctrl+1', 'Ctrl+2', 'Ctrl+3', 'Ctrl+4', 'Ctrl+5'):
         assert todas.count(k) == 1, (k, todas)
+
+
+# ── 2. Multiplicar el metrado por un factor ──────────────────────────────────
+
+def _metrados(*items):
+    return {i: _filas("SELECT metrado FROM partidas WHERE proyecto_id=? AND item=?"
+                      " AND sub_presupuesto_id IS NULL", PID, i)[0][0] for i in items}
+
+
+def _factor(monkeypatch, valor, ok=True):
+    from PySide6.QtWidgets import QInputDialog
+    pedidos = []
+
+    def _get(*a, **k):
+        pedidos.append(a[2] if len(a) > 2 else '')
+        return valor, ok
+    monkeypatch.setattr(QInputDialog, 'getDouble', staticmethod(_get))
+    return pedidos
+
+
+def _planilla(item):
+    return [tuple(r) for r in _filas(
+        "SELECT id, descripcion, n_estructuras, largo, parcial FROM metrados_detalle"
+        " WHERE partida_id=? ORDER BY orden", _id_de(item))]
+
+
+def test_multiplicar_el_metrado_de_un_titulo_y_deshacerlo(monkeypatch):
+    v = _vista()
+    QApplication.processEvents()                 # arranca el historial
+    items = ('03.01.01', '03.02.01', '03.04.01')
+    # 03.01.01 sin planilla (se multiplica el número); las otras con planilla.
+    id_sin = _id_de('03.01.01')
+    conn = d.get_db()
+    conn.execute("DELETE FROM metrados_detalle WHERE partida_id=?", (id_sin,))
+    conn.commit()
+    conn.close()
+    v._historial.al_dia()
+    antes = _metrados(*items, '01.01')
+    plan_antes = _planilla('03.02.01')
+    _, tot0 = d.calcular_totales(PID)
+    _factor(monkeypatch, 1.10)
+    _seleccionar(v, _id_de('03'))                # el título trae sus partidas
+    v._multiplicar_metrado()
+    ahora = _metrados(*items, '01.01')
+    dm = d.get_decimales_metrado()
+    for i in items:
+        assert abs(ahora[i] - antes[i] * 1.10) <= 10 ** -dm, (i, antes[i], ahora[i])
+    assert ahora['01.01'] == antes['01.01']             # fuera de la selección
+    # La planilla conserva sus filas (y sus ids) y gana la de ajuste.
+    plan = _planilla('03.02.01')
+    assert plan[:-1] == plan_antes
+    assert plan[-1][1] == 'Factor ×1.1' and abs(plan[-1][2] - 0.1) < 1e-9
+    assert abs(sum(f[4] for f in plan) - ahora['03.02.01']) <= 10 ** -dm
+    _, tot1 = d.calcular_totales(PID)
+    assert tot1['cd'] > tot0['cd']
+    nodo = v._id_to_item[id_sin]                 # el árbol ya lo muestra
+    assert float(nodo.data(3, Qt.UserRole + 1)) == ahora['03.01.01']
+    # Un solo Ctrl+Z lo deshace entero, planillas incluidas.
+    QApplication.processEvents()
+    v._historial.al_dia()
+    assert v._historial.nombre() == 'metrado'
+    v._historial.deshacer()
+    assert _metrados(*items, '01.01') == antes
+    assert _planilla('03.02.01') == plan_antes
+
+
+def test_multiplicar_no_toca_un_presupuesto_aprobado(monkeypatch):
+    v = _vista('aprobado')
+    avisos = []
+    monkeypatch.setattr(QMessageBox, 'exec', lambda self: avisos.append(self.text()))
+    monkeypatch.setattr(QMessageBox, 'information',
+                        lambda *a, **k: avisos.append(a[2] if len(a) > 2 else ''))
+    monkeypatch.setattr(QMessageBox, 'warning',
+                        lambda *a, **k: avisos.append(a[2] if len(a) > 2 else ''))
+    pedidos = _factor(monkeypatch, 2.0)
+    antes = _metrados('03.01.01')
+    _seleccionar(v, _id_de('03'))
+    v._multiplicar_metrado()
+    assert pedidos == [] and avisos
+    assert _metrados('03.01.01') == antes
+
+
+def test_multiplicar_metrados_salta_titulos_subpartidas_y_acero():
+    from core.partidas_ops import multiplicar_metrados
+    _bd_fresca()
+    conn = d.get_db()
+    id_t, id_p, id_ac = _id_de('03'), _id_de('03.01.01'), _id_de('10.03.03')
+    sub = conn.execute("SELECT id FROM partidas WHERE es_subanalisis=1 LIMIT 1").fetchone()
+    ids = [id_t, id_p, id_p, id_ac] + ([sub[0]] if sub else [])
+    m_ac = conn.execute("SELECT metrado FROM partidas WHERE id=?", (id_ac,)).fetchone()[0]
+    res = multiplicar_metrados(conn, ids, 2)
+    assert res == {'cambiadas': [id_p], 'por_planilla': [id_p], 'omitidas': [id_ac]}
+    assert conn.execute("SELECT metrado FROM partidas WHERE id=?",
+                        (id_ac,)).fetchone()[0] == m_ac
+    assert multiplicar_metrados(conn, [id_p], 0)['cambiadas'] == []
+    assert multiplicar_metrados(conn, [id_p], 1)['cambiadas'] == []
+    conn.rollback()
+    conn.close()
+
+
+def test_el_menu_ofrece_multiplicar(monkeypatch):
+    v = _vista()
+    _seleccionar(v, _id_de('03'))
+    rect = v.tree.visualItemRect(v._id_to_item[_id_de('03')])
+    assert 'Multiplicar metrado por un factor…' in _textos_menu(v, monkeypatch, rect.center())

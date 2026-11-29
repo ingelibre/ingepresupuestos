@@ -3267,5 +3267,13 @@
  "Orden original": "Ordem original",
  "Ctrl+1 mano de obra · Ctrl+2 materiales · Ctrl+3 equipos · Ctrl+5 subcontratos · Ctrl+4 todos": "Ctrl+1 mão de obra · Ctrl+2 materiais · Ctrl+3 equipamentos · Ctrl+5 subempreitadas · Ctrl+4 todos",
  "Insumos: solo MO / MAT / EQ / SC": "Insumos: só MO / MAT / EQ / SC",
- "Insumos: todos los tipos": "Insumos: todos os tipos"
+ "Insumos: todos los tipos": "Insumos: todos os tipos",
+ "multiplicar metrados": "multiplicar quantitativos",
+ "Multiplicar metrado por un factor…": "Multiplicar quantitativo por um fator…",
+ "Multiplicar metrado": "Multiplicar quantitativo",
+ "Selecciona partidas o un título en el árbol.": "Selecione serviços ou uma etapa na árvore.",
+ "Factor:": "Fator:",
+ "Metrado × {f} en {n} partida(s) — Ctrl+Z lo deshace.": "Quantitativo × {f} em {n} serviço(s) — Ctrl+Z desfaz.",
+ "Metrado × factor en {n} partida(s). Las que tienen planilla de metrados reciben una fila «Factor ×…» al final; las de planilla de acero no se tocan.": "Quantitativo × fator em {n} serviço(s). Os que têm planilha de quantitativos recebem uma linha «Factor ×…» no final; os de planilha de aço não são alterados.",
+ "{n} con planilla de acero, sin cambios.": "{n} com planilha de aço, sem alterações."
 }
