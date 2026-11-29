@@ -20,6 +20,11 @@ if __name__ == "__main__" and "--mcp" in sys.argv[1:]:
 if len(sys.argv) == 4 and sys.argv[1] == '--bim-geometria':
     from core.bim_geometria import proceso_hijo
     proceso_hijo(sys.argv[2:])       # termina el proceso
+# Proceso auxiliar de los PDF: maqueta y dibuja un tramo del cuerpo de un
+# reporte grande (core/pdf_paralelo.py). Antes de crear la QApplication.
+if len(sys.argv) == 2 and sys.argv[1] == '--pdf-tramo':
+    from core.pdf_paralelo import proceso_hijo as _pdf_tramo
+    _pdf_tramo()                     # termina el proceso
 
 # Herramientas para quien escribe complementos (docs/complementos.md): sin Qt y
 # sin base de datos. No instalan ni ejecutan nada.
@@ -277,13 +282,15 @@ def main():
     # idéntico en Linux/Windows/macOS sin importar qué tenga el usuario
     # instalado).
     try:
-        from PySide6.QtGui import QFontDatabase
+        # Por `registrar_fuente`: los procesos de los PDF grandes
+        # (core/pdf_paralelo) cargan las mismas.
+        from core.pdf_paralelo import registrar_fuente
         _fonts_dir = BASE_DIR / "resources" / "fonts"
         for _ttf in ("Inter.ttf", "Inter-Italic.ttf",
                      "Inter-Bold.ttf", "Inter-BoldItalic.ttf"):
             _path = _fonts_dir / _ttf
             if _path.exists():
-                QFontDatabase.addApplicationFont(str(_path))
+                registrar_fuente(_path)
     except Exception:
         pass
 

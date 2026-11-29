@@ -561,8 +561,9 @@ def _guardar_doc(doc, archivo: str) -> None:
     if QGuiApplication.instance() is not None:
         # Se mide con la fuente del documento, no con la que la sustituya.
         if 'Inter' not in QFontDatabase.families():
+            from core.pdf_paralelo import registrar_fuente
             for ruta in (_FONT_R, _FONT_B):
-                QFontDatabase.addApplicationFont(ruta)
+                registrar_fuente(ruta)
         for tabla in doc.tables:
             for fila in tabla.rows:
                 for celda in fila.cells:

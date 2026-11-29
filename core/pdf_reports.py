@@ -4343,6 +4343,12 @@ def _subs_por_pagina(doc: QTextDocument, alto_pagina: float, n_paginas: int):
     """{página: nombre del sub-presupuesto en curso} según las anclas de
     `_ancla_sub`; {} si el cuerpo no las tiene. Una hoja muestra el
     sub-presupuesto vigente al empezarla (o el que arranca en su cabeza)."""
+    return _subs_de_marcas(_marcas_sub(doc), alto_pagina, n_paginas)
+
+
+def _marcas_sub(doc: QTextDocument) -> list:
+    """[(arriba, nombre)] de las anclas de `_ancla_sub`, en el orden del
+    documento."""
     from urllib.parse import unquote
     lay = doc.documentLayout()
     marcas = []
@@ -4353,9 +4359,13 @@ def _subs_por_pagina(doc: QTextDocument, alto_pagina: float, n_paginas: int):
                 marcas.append((lay.blockBoundingRect(b).top(),
                                unquote(a[len(_PREFIJO_SUB):])))
         b = b.next()
+    return marcas
+
+
+def _subs_de_marcas(marcas: list, alto_pagina: float, n_paginas: int) -> dict:
     if not marcas:
         return {}
-    marcas.sort(key=lambda m: m[0])
+    marcas = sorted(marcas, key=lambda m: m[0])
     out = {}
     for i in range(n_paginas):
         tope = i * alto_pagina + alto_pagina * 0.15
@@ -5708,7 +5718,8 @@ class _PdfRenderer:
     def render_to_file(self, body_html: str, out_path: str):
         self._render_to_path(body_html, out_path)
 
-    def _render_to_path(self, body_html: str, out_path: str):
+    def _nuevo_writer(self, out_path: str):
+        """(writer, painter) del PDF en `out_path`, con el papel del reporte."""
         writer = QPdfWriter(out_path)
         _qps_map = {
             'A4': QPageSize.A4, 'A3': QPageSize.A3, 'A2': QPageSize.A2,
@@ -5729,56 +5740,92 @@ class _PdfRenderer:
         painter = QPainter()
         if not painter.begin(writer):
             raise RuntimeError("No se pudo iniciar QPdfWriter")
+        return writer, painter
 
+    def _pagina_logica(self):
+        """(ancho, alto) de la página LÓGICA del cuerpo (ver escala_texto):
+        a k<1 es más grande y al dibujar se reduce con painter.scale."""
+        body_w = self.page_w - self.margin_x - self.margin_r
+        body_h = self.page_h - self.margin_top_body - self.margin_bot_body
+        k = self.escala_texto
+        return body_w / k, body_h / k
+
+    def _maquetar(self, body_html: str, prefijo: str = '') -> QTextDocument:
+        """El cuerpo maquetado en páginas, con los montos ajustados y los
+        saltos que evitan cortes. `prefijo` va delante (ver `pdf_paralelo`:
+        lo que precede a un salto de página forzado)."""
+        doc = QTextDocument()
+        doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
+        doc.setHtml(_marcar_cortes(self._wrap_html(prefijo + body_html)))
+        lw, lh = self._pagina_logica()
+        doc.setPageSize(QSizeF(lw, lh))
+        doc.setDocumentMargin(0)
+        _ajustar_montos(doc)
+        _evitar_cortes(doc, lh)
+        return doc
+
+    def _dibujar_hojas(self, writer, painter, doc, hojas, total_pages: int,
+                       subs_pag: dict, portada: bool):
+        """Dibuja las hojas del cuerpo `hojas` = [(j, g)]: la hoja j de `doc`
+        es la hoja g del cuerpo del reporte entero (la misma si `doc` es el
+        cuerpo entero). `portada`: este PDF empieza con la portada."""
+        body_w = self.page_w - self.margin_x - self.margin_r
+        body_h = self.page_h - self.margin_top_body - self.margin_bot_body
+        lw, lh = self._pagina_logica()
+        # Alto de hoja con que maqueta Qt (QFixed: 1/64 de px, truncado). Si
+        # `doc` empieza más adelante que el cuerpo entero (j < g), su hoja j
+        # está en j·ph y no en g·ph: se corre lo que falta para que cada
+        # cosa caiga en el mismo punto que en el cuerpo entero.
+        ph = int(lh * 64) / 64
+        nueva = False
+        if portada:
+            self._draw_cover(painter)
+            nueva = True
+        cover = 1 if self.with_cover else 0
+        for j, g in hojas:
+            if nueva:
+                writer.newPage()
+            nueva = True
+            page_idx = g + cover
+            self._sub_pagina = subs_pag.get(g)
+            self._draw_header(painter, page_idx)
+
+            # Dibujar fragmento de página g del documento de cuerpo
+            painter.save()
+            painter.translate(self.margin_x, self.margin_top_body)
+            clip = QRectF(0, 0, body_w, body_h)
+            painter.setClipRect(clip)
+            self._aplicar_escala(painter)
+            # Mover el cuerpo para que muestre la página g
+            if j == g:
+                painter.translate(0, -g * lh)
+                doc.drawContents(painter, QRectF(0, g * lh, lw, lh))
+            else:
+                corr = (g - j) * ph
+                painter.translate(0, corr - g * lh)
+                doc.drawContents(painter, QRectF(0, g * lh - corr, lw, lh))
+            painter.restore()
+
+            self._draw_footer(painter, page_idx, total_pages)
+
+    def _render_to_path(self, body_html: str, out_path: str):
+        # Un cuerpo con saltos de página forzados (el Reporte Completo, el
+        # Cronograma Valorizado) se reparte en procesos (core/pdf_paralelo).
+        from core import pdf_paralelo
+        if pdf_paralelo.renderizar(self, body_html, out_path):
+            return
+        writer, painter = self._nuevo_writer(out_path)
         try:
             # ── Pre-render: paginar el cuerpo para saber total de páginas
-            doc = QTextDocument()
-            doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
-            doc.setHtml(_marcar_cortes(self._wrap_html(body_html)))
-
-            body_w = self.page_w - self.margin_x - self.margin_r
-            body_h = self.page_h - self.margin_top_body - self.margin_bot_body
-            # Tamaño LÓGICO del cuerpo (ver escala_texto): a k<1 la página
-            # lógica es más grande y al dibujar se reduce con painter.scale.
-            k = self.escala_texto
-            lw, lh = body_w / k, body_h / k
-            doc.setPageSize(QSizeF(lw, lh))
-            doc.setDocumentMargin(0)
-            _ajustar_montos(doc)
-            _evitar_cortes(doc, lh)
+            doc = self._maquetar(body_html)
+            lw, lh = self._pagina_logica()
 
             n_body_pages = max(1, doc.pageCount())
             subs_pag = _subs_por_pagina(doc, lh, n_body_pages)
             total_pages = n_body_pages + (1 if self.with_cover else 0)
-
-            page_idx = 0
-
-            # ── Página 1: portada (si aplica)
-            if self.with_cover:
-                self._draw_cover(painter)
-                page_idx += 1
-
-            # ── Páginas del cuerpo
-            for i in range(n_body_pages):
-                if page_idx > 0:
-                    writer.newPage()
-
-                self._sub_pagina = subs_pag.get(i)
-                self._draw_header(painter, page_idx)
-
-                # Dibujar fragmento de página i del documento de cuerpo
-                painter.save()
-                painter.translate(self.margin_x, self.margin_top_body)
-                clip = QRectF(0, 0, body_w, body_h)
-                painter.setClipRect(clip)
-                self._aplicar_escala(painter)
-                # Mover el cuerpo para que muestre la página i
-                painter.translate(0, -i * lh)
-                doc.drawContents(painter, QRectF(0, i * lh, lw, lh))
-                painter.restore()
-
-                self._draw_footer(painter, page_idx, total_pages)
-                page_idx += 1
+            self._dibujar_hojas(writer, painter, doc,
+                                [(i, i) for i in range(n_body_pages)],
+                                total_pages, subs_pag, self.with_cover)
         finally:
             painter.end()
 
@@ -6445,6 +6492,11 @@ def _especificaciones_chunked(pid: int, with_cover: bool,
     return renderer, title_html, chunks
 
 
+#: Los que suelen salir largos y con saltos forzados: se reparten en procesos
+#: (core/pdf_paralelo), que se arrancan antes de armar el HTML.
+_TIPOS_GRANDES = {'completo', 'cronograma_valorizado', 'cronograma_adquisiciones'}
+
+
 @con_moneda_del_proyecto
 def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
                   paper: str = 'A4', orient: str = 'portrait',
@@ -6463,6 +6515,9 @@ def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
         if prep is not None:
             renderer, title_html, chunks = prep
             return renderer.render_chunks_to_buffer(title_html, chunks)
+    if tipo in _TIPOS_GRANDES:
+        from core import pdf_paralelo   # que arranquen mientras se arma el HTML
+        pdf_paralelo.precalentar()
     titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient)
@@ -6498,6 +6553,9 @@ def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
             _anexar_fichas_especificaciones(pid, out_path, pie_offset, pie_total,
                                             solo_pids=_pids_fichas)
             return
+    if tipo in _TIPOS_GRANDES:
+        from core import pdf_paralelo   # que arranquen mientras se arma el HTML
+        pdf_paralelo.precalentar()
     titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient,
