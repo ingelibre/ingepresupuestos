@@ -73,7 +73,13 @@ def test_sin_ingetrazo_o_muerto(reg):
     with pytest.raises(ip.SinIngeTrazo):
         ip.traer_takeoff()
     f = Falso(reg, "muerto")
-    f.s.shutdown(socket.SHUT_RDWR)      # despierta al accept() y deja de escuchar
+    try:
+        # En Linux despierta al accept() y deja de escuchar. En Windows un
+        # socket que escucha no está «conectado» y da WinError 10057; ahí
+        # basta el close() para que el accept() falle.
+        f.s.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
     f.s.close()
     with pytest.raises(ip.SinIngeTrazo):
         ip.traer_takeoff()
@@ -231,3 +237,99 @@ def test_los_errores_de_espera_salen_en_castellano(reg, error, texto):
     Guion(reg, "uno", [error])
     with pytest.raises(ip.IngeTrazoOcupado, match=texto):
         ip.traer_takeoff()
+
+
+# ── Windows, simulado (ronda de pruebas en Windows 11, 29-11) ───────────────
+
+def _oserror_win(clase, codigo):
+    e = clase(codigo, f"[WinError {codigo}]")
+    e.winerror = codigo             # en Linux OSError no lo rellena
+    return e
+
+
+class ConFalsa:
+    """Un socket ya conectado que falla en `donde` con `error`."""
+
+    def __init__(self, donde, error):
+        self.donde, self.error = donde, error
+
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def close(self): pass
+    def settimeout(self, t): pass
+
+    def sendall(self, b):
+        if self.donde == "enviar":
+            raise self.error
+
+    def makefile(self, m):
+        error = self.error
+
+        class Fh:
+            def __enter__(s): return s
+            def __exit__(s, *a): pass
+            def readline(s, n): raise error
+        return Fh()
+
+
+REG = {"instance_id": "i", "host": "127.0.0.1", "port": 1}
+
+
+@pytest.mark.parametrize("error", [
+    _oserror_win(OSError, 10057),               # lo que salió en Windows
+    _oserror_win(OSError, 10061),
+    _oserror_win(ConnectionRefusedError, 10061),
+    _oserror_win(OSError, 10060),
+    TimeoutError("timed out"),                  # SYN reintentado > 0,3 s
+], ids=["10057", "10061", "refused", "10060", "timeout"])
+def test_en_windows_no_poder_conectar_es_que_no_esta(monkeypatch, error):
+    def conectar(*a, **k):
+        raise error
+    monkeypatch.setattr(ip.socket, "create_connection", conectar)
+    with pytest.raises(ip.SinIngeTrazo):
+        ip._pedir(REG, "list_documents", {}, None, 1)
+
+
+@pytest.mark.parametrize("donde", ["enviar", "leer"])
+@pytest.mark.parametrize("error, esperado", [
+    (_oserror_win(OSError, 10057), ip.SinIngeTrazo),
+    (_oserror_win(OSError, 10053), ip.SinIngeTrazo),
+    (_oserror_win(OSError, 10054), ip.SinIngeTrazo),
+    (_oserror_win(ConnectionResetError, 10054), ip.SinIngeTrazo),
+    (_oserror_win(ConnectionAbortedError, 10053), ip.SinIngeTrazo),
+    (BrokenPipeError(32, "broken pipe"), ip.SinIngeTrazo),
+    (TimeoutError("timed out"), ip.IngeTrazoOcupado),
+    (_oserror_win(OSError, 10060), ip.IngeTrazoOcupado),
+], ids=["10057", "10053", "10054", "reset", "aborted", "pipe", "timeout",
+        "10060"])
+def test_en_windows_un_corte_ya_conectado(monkeypatch, donde, error, esperado):
+    """Conectado: si corta, se cerró; si calla, está ocupado (4c2556f)."""
+    monkeypatch.setattr(ip.socket, "create_connection",
+                        lambda *a, **k: ConFalsa(donde, error))
+    with pytest.raises(esperado) as e:
+        ip._pedir(REG, "get_takeoff", {}, "i:d1", 1)
+    assert type(e.value) is esperado
+
+
+def test_en_windows_los_registros_viejos_no_estorban(reg, monkeypatch):
+    """Windows tarda ~2 s en rechazar un puerto cerrado de 127.0.0.1 (reintenta
+    el SYN); con 9 registros viejos fueron 13,6 s."""
+    import time
+    for n in range(9):
+        _registro_viejo(reg, f"viejo{n}")
+    Falso(reg, "vivo")
+    vivo = json.loads((reg / "vivo.json").read_text())["port"]
+    real = socket.create_connection
+
+    def como_windows(direccion, timeout=None, *a, **k):
+        if direccion[1] == vivo:
+            return real(direccion, timeout, *a, **k)
+        espera = 2.0 if timeout is None else min(timeout, 2.0)
+        time.sleep(espera)
+        if espera < 2.0:
+            raise TimeoutError("timed out")
+        raise _oserror_win(ConnectionRefusedError, 10061)
+    monkeypatch.setattr(ip.socket, "create_connection", como_windows)
+    t = time.monotonic()
+    assert ip.traer_takeoff() == TAKE
+    assert time.monotonic() - t < 2
