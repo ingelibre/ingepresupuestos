@@ -302,6 +302,9 @@ class Operaciones:
                          unit_price=p['precio_unitario'] or 0,
                          has_acu=p['id'] in con_acu,
                          has_metrados=p['id'] in con_plan)
+            if p.get('separador'):
+                d["separator"] = {v: k for k, v in self._SEPARADOR.items()}.get(
+                    p['separador'], p['separador'])
             sel.append(d)
         return {"total": len(sel), "offset": offset,
                 "items": sel[offset:offset + limit]}
@@ -761,6 +764,11 @@ class Operaciones:
             if rend is not None:
                 ops.aplicar_rendimiento(conn, item_id, rend)
             for n, r in enumerate(resources or []):
+                if ('resource_id' in r) == ('subitem_id' in r):
+                    raise ErrorMCP(f"resources[{n}]: da resource_id o subitem_id")
+                if 'subitem_id' in r:
+                    self._enlazar_sub(conn, item_id, r, f"resources[{n}]")
+                    continue
                 rec = conn.execute("SELECT tipo, unidad, codigo FROM recursos WHERE id=?",
                                    (r['resource_id'],)).fetchone()
                 if rec is None or rec['codigo'] == 'SUBPARTIDA':
@@ -788,6 +796,20 @@ class Operaciones:
             pu = _recalcular_pu(conn, item_id)
             return {"item_id": item_id, "unit_price": pu}
         return self._escribir('set_acu', pid, 'presupuesto', cambio)
+
+    @staticmethod
+    def _enlazar_sub(conn, item_id, r, donde):
+        """Una sub-partida como línea del ACU (su precio es su PU)."""
+        from core import subpartidas as sp
+        if 'crew' in r or 'quantity' not in r:
+            raise ErrorMCP(f"{donde}: una sub-partida lleva quantity (sin crew)")
+        if conn.execute("SELECT 1 FROM acu_items WHERE partida_id=? AND "
+                        "sub_partida_id=?", (item_id, r['subitem_id'])).fetchone():
+            raise ErrorMCP(f"{donde}: esa sub-partida ya está en el ACU")
+        try:
+            sp.enlazar(conn, item_id, r['subitem_id'], float(r['quantity']))
+        except ValueError as e:
+            raise ErrorMCP(f"{donde}: {e} (usa list_subitems)") from None
 
     # ── Editar lo existente ──────────────────────────────────────────────
     def edit_items(self, project_id: int, changes: list):
@@ -1612,9 +1634,11 @@ class Operaciones:
         mons = []
         for n, m in enumerate(monomials):
             comps = []
-            for cod in m['index_codes']:
+            from core.indices_inei import codigo_iu
+            for escrito in m['index_codes']:
+                cod = codigo_iu(escrito)            # «7» → 07, «47 - 1» → 47-1
                 if cod not in libres:
-                    raise ErrorMCP(f"monomials[{n}]: el índice {cod} no está en "
+                    raise ErrorMCP(f"monomials[{n}]: el índice {escrito} no está en "
                                    "la obra o ya se usó (get_formula da las "
                                    "incidencias; GU va solo)")
                 comps.append(dict(libres.pop(cod)))
@@ -1930,13 +1954,21 @@ class Operaciones:
 
     # ── Reportes ─────────────────────────────────────────────────────────
     def export_report(self, project_id: int, report: str, path: str,
-                      overwrite: bool = False, cover: bool = True):
+                      overwrite: bool = False, cover: bool = True,
+                      sub_budget_id: int | None = None):
+        from core import reporte_sub
         from core.database import get_db
         conn = get_db()
         try:
             self._proyecto(conn, project_id)
+            if sub_budget_id and not conn.execute(
+                    "SELECT 1 FROM sub_presupuestos WHERE id=? AND proyecto_id=?",
+                    (sub_budget_id, project_id)).fetchone():
+                raise ErrorMCP(f"el proyecto no tiene el sub-presupuesto "
+                               f"{sub_budget_id} (usa project_info)")
         finally:
             conn.close()
+        sub = sub_budget_id
         if '\0' in path:
             raise ErrorMCP("ruta no válida")
         ruta = Path(path).expanduser()
@@ -1949,6 +1981,13 @@ class Operaciones:
             raise ErrorMCP("en Word hay: " + ", ".join(REPORTES_DOCX))
         if ext == '.xlsx' and report not in REPORTES_XLSX:
             raise ErrorMCP("en Excel hay: " + ", ".join(REPORTES_XLSX))
+        if sub is not None:
+            admite = {'.pdf': reporte_sub.TIPOS_PDF,
+                      '.xlsx': reporte_sub.TIPOS_EXCEL,
+                      '.docx': reporte_sub.TIPOS_WORD}[ext]
+            if report not in admite:
+                raise ErrorMCP("de un solo sub-presupuesto en "
+                               f"{ext[1:].upper()} hay: " + ", ".join(sorted(admite)))
         if not ruta.parent.is_dir():
             raise ErrorMCP(f"no existe la carpeta {ruta.parent}")
         if ruta.is_dir():
@@ -1973,18 +2012,21 @@ class Operaciones:
             if ext == '.pdf':
                 from core import pdf_reports
                 pdf_reports.generar_pdf_archivo(report, project_id, tmp,
-                                                with_cover=cover)
+                                                with_cover=cover, sub=sub)
             elif ext == '.docx':
                 from core import word_reports
-                word_reports.generar_word(report, project_id, tmp)
+                word_reports.generar_word(report, project_id, tmp, sub=sub)
             else:
                 from core import exporter
-                fn = {'presupuesto': exporter.exportar_presupuesto,
-                      'insumos': exporter.exportar_insumos,
+                con_sub = {} if sub is None else {'sub': sub}
+                fn = {'presupuesto': lambda i: exporter.exportar_presupuesto(
+                          i, **con_sub),
+                      'insumos': lambda i: exporter.exportar_insumos(i, **con_sub),
                       'insumos_sub': lambda i: exporter.exportar_insumos(
-                          i, por_sub=True),
-                      'acus': exporter.exportar_acus,
-                      'metrados': exporter.exportar_metrados,
+                          i, por_sub=True, **con_sub),
+                      'acus': lambda i: exporter.exportar_acus(i, **con_sub),
+                      'metrados': lambda i: exporter.exportar_metrados(
+                          i, **con_sub),
                       'gastos_generales': exporter.exportar_gastos_generales,
                       'formula_polinomica':
                           exporter.exportar_formula_polinomica,
@@ -2005,7 +2047,309 @@ class Operaciones:
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-        return {"path": str(ruta), "bytes": tam, "report": report}
+        res = {"path": str(ruta), "bytes": tam, "report": report}
+        if sub is not None:
+            res["sub_budget_id"] = sub
+        return res
+
+    # ── Catálogos, sub-partidas, cuadrillas y metrados (3.2.6) ───────────
+    def _ids_visibles(self, conn) -> set:
+        cond, par = self._visible_sql()
+        return {r[0] for r in conn.execute(
+            f"SELECT id FROM proyectos WHERE {cond}", par)}
+
+    _DONDE = {'proyecto': 'project', 'biblioteca': 'library',
+              'documento': 'site_document', 'insumo': 'resource',
+              'pie': 'footer_overhead'}
+
+    def where_used(self, resource_id: int | None = None, unit: str | None = None,
+                   library_id: int | None = None, limit: int = 200):
+        from core import catalogo_usos as cu
+        from core.database import get_db
+        if sum(x is not None for x in (resource_id, unit, library_id)) != 1:
+            raise ErrorMCP("da resource_id, unit o library_id (uno solo)")
+        conn = get_db()
+        try:
+            if resource_id is not None:
+                r = conn.execute("SELECT codigo FROM recursos WHERE id=?",
+                                 (resource_id,)).fetchone()
+                if r is None or r['codigo'] == 'SUBPARTIDA':
+                    raise ErrorMCP(f"no existe el insumo {resource_id} "
+                                   "(usa search_resources)")
+                filas = cu.usos_recurso(conn, resource_id)
+            elif library_id is not None:
+                if not conn.execute("SELECT 1 FROM biblioteca_cu WHERE id=?",
+                                    (library_id,)).fetchone():
+                    raise ErrorMCP(f"no existe library_id {library_id}")
+                filas = cu.usos_cu(conn, library_id)
+            else:
+                if not unit.strip():
+                    raise ErrorMCP("escribe la unidad")
+                filas = cu.usos_unidad(conn, unit)
+            visibles = self._ids_visibles(conn)
+        finally:
+            conn.close()
+        lectura = self.usuario.es_invitado
+        out = []
+        for f in filas:
+            if f['proyecto_id'] is not None and f['proyecto_id'] not in visibles:
+                continue            # proyectos de otro usuario: ni se nombran
+            d = {"where": self._DONDE.get(f['donde'], f['donde']),
+                 "lines": f.get('n', 1)}
+            if f['proyecto_id'] is not None:
+                d.update(project_id=f['proyecto_id'], project=f['proyecto'],
+                         editable=bool(f['editable']) and not lectura)
+            if f.get('partida_id'):
+                d.update(item_id=f['partida_id'], item=f['item'],
+                         subitem=bool(f.get('subpartida')))
+            elif f['donde'] == 'documento':
+                d["document"] = f['item']
+            elif f['donde'] in ('biblioteca', 'pie'):
+                d["group"] = f['item']
+            if f.get('cu_id'):
+                d["library_id"] = f['cu_id']
+            if f.get('recurso_id'):
+                d.update(resource_id=f['recurso_id'], code=f['item'])
+            d["description"] = f['descripcion']
+            out.append(d)
+        cuenta: dict = {}
+        for d in out:
+            cuenta[d['where']] = cuenta.get(d['where'], 0) + 1
+        res = {"total": len(out), "counts": cuenta, "uses": out[:limit]}
+        if library_id is not None:
+            res["note"] = ("una partida no guarda de qué CU salió: se reconoce "
+                           "por la misma descripción y unidad")
+        return res
+
+    def replace_resource(self, project_id: int, resource_id: int,
+                         new_resource_id: int, item_ids: list | None = None):
+        if resource_id == new_resource_id:
+            raise ErrorMCP("es el mismo insumo")
+
+        def cambio(conn, proy):
+            from core.catalogo_usos import _mover_lineas, cambia_reglas
+            from core.database import (_recalcular_pu, precio_recurso_en_proyecto,
+                                       unificar_precio_recurso)
+            viejo = conn.execute("SELECT * FROM recursos WHERE id=?",
+                                 (resource_id,)).fetchone()
+            nuevo = conn.execute("SELECT * FROM recursos WHERE id=?",
+                                 (new_resource_id,)).fetchone()
+            for r, n in ((viejo, resource_id), (nuevo, new_resource_id)):
+                if r is None or r['codigo'] == 'SUBPARTIDA':
+                    raise ErrorMCP(f"no existe el insumo {n} (usa search_resources)")
+            if viejo['tipo'] != nuevo['tipo']:
+                raise ErrorMCP(f"son de tipos distintos ({viejo['tipo']} y "
+                               f"{nuevo['tipo']}): quita uno con edit_acu y "
+                               "agrega el otro con set_acu")
+            if cambia_reglas(viejo['unidad'] or '', nuevo['unidad'] or ''):
+                raise ErrorMCP(f"«{viejo['unidad']}» y «{nuevo['unidad']}» no se "
+                               "calculan igual (cuadrilla, % o redondeo): quita "
+                               "uno con edit_acu y agrega el otro con set_acu")
+            filtro = f" AND p.proyecto_id={int(project_id)}"
+            if item_ids:
+                for n_, i in enumerate(item_ids):
+                    if self._partida(conn, i)[0]['proyecto_id'] != project_id:
+                        raise ErrorMCP(f"item_ids[{n_}]: la partida {i} no es "
+                                       "de este proyecto")
+                filtro += (" AND p.id IN ("
+                           + ",".join(str(int(i)) for i in item_ids) + ")")
+            precio = precio_recurso_en_proyecto(conn, project_id, new_resource_id)
+            if precio is None:
+                precio = nuevo['precio'] or 0
+            tocadas, n = _mover_lineas(conn, 'acu_items', 'partida_id',
+                                       resource_id, new_resource_id, filtro)
+            if not n:
+                raise ErrorMCP("ese insumo no está en el ACU de esas partidas"
+                               if item_ids else "ese insumo no se usa en el proyecto")
+            if not (nuevo['unidad'] or '').strip().startswith('%'):
+                tocadas |= set(unificar_precio_recurso(
+                    conn, project_id, new_resource_id, precio))
+            for i in tocadas:
+                _recalcular_pu(conn, i)
+            return {"resource_id": resource_id, "new_resource_id": new_resource_id,
+                    "new_description": nuevo['descripcion'],
+                    "lines": n, "items_updated": sorted(tocadas),
+                    "price": precio,
+                    "note": "el insumo nuevo entra con el precio que ya tenía "
+                            "en el proyecto o, si no estaba, el del catálogo; "
+                            "cámbialo con set_price. Si una partida ya lo "
+                            "tenía, las dos líneas se juntan en una"}
+        return self._escribir('replace_resource', project_id, 'presupuesto', cambio)
+
+    def _hojas_de(self, conn, project_id, item_ids, donde="item_ids"):
+        """Las partidas de `item_ids`; un título trae todas las suyas."""
+        arboles, out = {}, []
+        for n, i in enumerate(dict.fromkeys(item_ids)):
+            p = self._partida_de(conn, i, project_id, f"{donde}[{n}]")
+            if not p['es_titulo']:
+                out.append(i)
+                continue
+            sub = p['sub_presupuesto_id']
+            a = arboles.get(sub) or arboles.setdefault(
+                sub, estructura_ops.Arbol(conn, project_id, sub))
+            out += [h for h in a.descendientes(i) if not a.titulo.get(h)]
+        return list(dict.fromkeys(out))
+
+    def multiply_quantities(self, project_id: int, item_ids: list, factor: float):
+        if factor <= 0 or factor == 1:
+            raise ErrorMCP("el factor debe ser mayor que 0 y distinto de 1")
+
+        def cambio(conn, proy):
+            hojas = self._hojas_de(conn, project_id, item_ids)
+            bim = [i for i in hojas if self._filas_bim(conn, i)]
+            r = ops.multiplicar_metrados(
+                conn, [i for i in hojas if i not in bim], factor)
+            hechas = set(r['cambiadas']) | set(r['por_planilla'])
+            filas = {f['id']: f for f in conn.execute(
+                "SELECT id, item, metrado FROM partidas WHERE id IN ("
+                + ",".join("?" * len(hechas)) + ")", list(hechas))} if hechas else {}
+            return {"factor": factor,
+                    "changed": [{"item_id": i, "item": filas[i]['item'],
+                                 "quantity": filas[i]['metrado'],
+                                 "by": "planilla_row" if i in r['por_planilla']
+                                 else "quantity"}
+                                for i in hojas if i in filas],
+                    "skipped": [{"item_id": i, "reason": "planilla de acero"}
+                                for i in r['omitidas']]
+                    + [{"item_id": i, "reason": "metrado del modelo BIM"}
+                       for i in bim],
+                    "note": "a una partida con planilla se le agrega la fila "
+                            f"«Factor ×{factor:g}»; las filas que tenía no se tocan"}
+        return self._escribir('multiply_quantities', project_id, 'presupuesto',
+                              cambio)
+
+    _SEPARADOR = {'none': '', 'single': 'simple', 'thick': 'gruesa',
+                  'double': 'doble'}
+
+    def set_separator(self, project_id: int, item_ids: list, style: str):
+        def cambio(conn, proy):
+            for n, i in enumerate(item_ids):
+                self._partida_de(conn, i, project_id, f"item_ids[{n}]")
+            return {"style": style, "changed": ops.fijar_separador(
+                conn, item_ids, self._SEPARADOR[style])}
+        return self._escribir('set_separator', project_id, 'presupuesto', cambio)
+
+    # Sub-partidas (análisis auxiliares que se usan como un insumo).
+    def list_subitems(self, project_id: int, only_unused: bool = False):
+        from core import subpartidas as sp
+        from core.database import get_db
+        conn = get_db()
+        try:
+            self._proyecto(conn, project_id)
+            filas = sp.listar(conn, project_id)
+            rend = {r[0]: r[1] for r in conn.execute(   # sub-partidas: incluidas
+                "SELECT id, rendimiento FROM partidas WHERE proyecto_id=? AND "
+                "es_subanalisis=1", (project_id,))}
+            out = []
+            for f in filas:
+                if only_unused and f['n_usos']:
+                    continue
+                out.append({"subitem_id": f['id'], "item": f['item'],
+                            "description": f['descripcion'],
+                            "unit": f['unidad'] or '',
+                            "unit_price": f['precio_unitario'] or 0,
+                            "performance": rend.get(f['id']) or 0,
+                            "used_by": [{"item_id": u['id'], "item": u['item'],
+                                         "description": u['descripcion']}
+                                        for u in sp.usos(conn, f['id'])[:20]],
+                            "uses": f['n_usos']})
+        finally:
+            conn.close()
+        return {"total": len(out), "subitems": out,
+                "note": "su ACU se lee y se edita con get_acu, set_acu y "
+                        "edit_acu (item_id = subitem_id); entran en un ACU con "
+                        "set_acu resources: [{subitem_id, quantity}]"}
+
+    def create_subitem(self, project_id: int, description: str | None = None,
+                       unit: str = "", performance: float = 0,
+                       library_id: int | None = None,
+                       from_item_id: int | None = None,
+                       library_prices: str | None = None):
+        if sum(x is not None for x in (description, library_id,
+                                       from_item_id)) != 1:
+            raise ErrorMCP("da description (vacía), library_id o from_item_id "
+                           "(uno solo)")
+
+        def cambio(conn, proy):
+            from core import subpartidas as sp
+            try:
+                if library_id is not None:
+                    if not conn.execute("SELECT 1 FROM biblioteca_cu WHERE id=?",
+                                        (library_id,)).fetchone():
+                        raise ErrorMCP(f"no existe library_id {library_id}")
+                    sid = sp.crear_desde_biblioteca(
+                        conn, project_id, library_id,
+                        self._solo_estructura(proy, library_prices, True))
+                elif from_item_id is not None:
+                    self._partida(conn, from_item_id)       # visible
+                    sid = sp.crear_desde_partida(conn, project_id, from_item_id)
+                else:
+                    sid = sp.crear(conn, project_id, description, unit,
+                                   performance)
+            except ValueError as e:
+                raise ErrorMCP(str(e)) from None
+            r = conn.execute("SELECT item, descripcion, unidad, precio_unitario "
+                             "FROM partidas WHERE id=?", (sid,)).fetchone()
+            return {"subitem_id": sid, "item": r['item'],
+                    "description": r['descripcion'], "unit": r['unidad'] or '',
+                    "unit_price": r['precio_unitario'] or 0}
+        return self._escribir('create_subitem', project_id, 'presupuesto', cambio)
+
+    def purge_subitems(self, project_id: int, subitem_ids: list | None = None):
+        def cambio(conn, proy):
+            from core import subpartidas as sp
+            libres = {f['id']: f for f in sp.no_usadas(conn, project_id)}
+            pedidas = list(dict.fromkeys(subitem_ids or libres))
+            omitidas = []
+            for i in pedidas:
+                if i not in libres:
+                    es = conn.execute(
+                        "SELECT 1 FROM partidas WHERE id=? AND proyecto_id=? AND "
+                        "es_subanalisis=1", (i, project_id)).fetchone()
+                    omitidas.append({"subitem_id": i, "reason":
+                                     "la usa algún ACU" if es else
+                                     "no es una sub-partida de este proyecto"})
+            borradas = sp.purgar(conn, project_id,
+                                 [i for i in pedidas if i in libres])
+            return {"deleted": [{"subitem_id": i, "item": libres[i]['item'],
+                                 "description": libres[i]['descripcion']}
+                                for i in borradas],
+                    "skipped": omitidas}
+        return self._escribir('purge_subitems', project_id, 'presupuesto', cambio)
+
+    def get_crews(self, project_id: int):
+        from core import cuadrillas as cq
+        from core.database import get_db
+        conn = get_db()
+        try:
+            self._proyecto(conn, project_id)
+            par = cq.parametros(conn, project_id).a_dict()
+            cats = cq.listar_categorias(conn, project_id)
+            cuads = [dict(q, miembros=cq.miembros(conn, q['id']))
+                     for q in cq.listar_cuadrillas(conn, project_id)]
+        finally:
+            conn.close()
+        return {
+            "fsr_parameters": par,
+            "categories": [{"category_id": c['id'], "resource_id": c['recurso_id'],
+                            "description": c['descripcion'],
+                            "nominal_wage": c['salario_nominal'],
+                            "fsr": c['fsr'], "real_wage": c['salario_real'],
+                            "manual_fsr": c['fsr_manual'] is not None,
+                            "source": c['procedencia'] or '',
+                            "error": c['error'] or '',
+                            "in_crews": c['n_cuadrillas']} for c in cats],
+            "crews": [{"crew_id": q['id'], "resource_id": q['recurso_id'],
+                       "description": q['descripcion'], "cost_per_day": q['costo'],
+                       "used_in_items": q['n_usos'],
+                       "members": [{"category_id": m['categoria_id'],
+                                    "description": m['descripcion'],
+                                    "quantity": m['cantidad'],
+                                    "real_wage": m['salario_real']}
+                                   for m in q['miembros']]} for q in cuads],
+            "note": "cada categoría y cada cuadrilla es un insumo MO en «jor»: "
+                    "entra en un ACU con set_acu (resource_id, crew). Se crean "
+                    "y editan en la app (Agregar recursos ▸ Cuadrillas (FSR))"}
 
     # ── BIM (core.bim_modelo; import perezoso) ───────────────────────────
     @staticmethod

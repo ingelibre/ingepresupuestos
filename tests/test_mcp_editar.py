@@ -234,6 +234,10 @@ def test_dry_run_de_cada_escritura_no_deja_rastro(obra):
     pid = obra.pid
     rid = sql("SELECT id FROM recursos WHERE tipo='MAT' LIMIT 1")[0][0]
     obra.set_acu(i["x"], resources=[{"resource_id": rid, "quantity": 2}])
+    rid2 = sql("INSERT INTO recursos (descripcion, tipo, unidad, precio) SELECT"
+               " 'ZZ OTRO', tipo, unidad, 1 FROM recursos WHERE id=? RETURNING id",
+               rid)[0][0]
+    obra.create_subitem(pid, "SUELTA", "m3")
     llamadas = {
         "add_items": (pid, [{"title": True, "description": "Q"}]),
         "set_metrado": (i["x"], None, 9), "set_acu": (i["x"], 5),
@@ -247,7 +251,11 @@ def test_dry_run_de_cada_escritura_no_deja_rastro(obra):
         "set_specs": (pid, [{"item_id": i["x"], "text": "t"}]),
         "set_memoria": (pid, "t"),
         "set_overhead": (pid, [{"description": "g", "quantity": 1, "price": 2}], "GG"),
-        "set_valuation_progress": None}
+        "set_valuation_progress": None,
+        "replace_resource": (pid, rid, rid2),
+        "multiply_quantities": (pid, [i["x"]], 2),
+        "set_separator": (pid, [i["x"]], "double"),
+        "create_subitem": (pid, "NUEVA"), "purge_subitems": (pid,)}
     assert set(llamadas) == set(mcp_esquemas.SIMULABLES)
 
     def foto():

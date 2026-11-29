@@ -41,6 +41,9 @@ Al cerrar sesión se apaga.
 | `get_schedule`, `s_curve` | Cronograma con ruta crítica; curva S programada y real |
 | `list_valuations`, `get_valuation` | Valorizaciones de obra y su detalle |
 | `bim_models`, `bim_diff` | Modelos registrados; qué cambió en el modelo |
+| `where_used` | ¿Dónde se usa? un insumo, un CU de la biblioteca o una unidad (solo en los proyectos que ves) |
+| `list_subitems` | Sub-partidas del proyecto, su PU y qué partidas las usan |
+| `get_crews` | Categorías de mano de obra con su FSR y cuadrillas, con su `resource_id` |
 
 | Escribir | |
 |---|---|
@@ -54,11 +57,18 @@ Al cerrar sesión se apaga.
 | `set_formula` | Fórmula polinómica, automática o con los grupos que se le den; los coeficientes los calcula la app. `preview: true` no guarda |
 | `create_valuation`, `set_valuation_progress` | Valorizaciones: solo «En ejecución», nunca una cerrada ni lo que sale del cuaderno de obra |
 | `bim_apply`, `link_elements`, `show_in_model` | Registrar o actualizar el modelo, vincular, señalar en IngeTrazo |
-| `export_report` | PDF, o Excel y Word de los reportes que los tienen, en una ruta absoluta; no sobrescribe sin `overwrite: true` |
+| `export_report` | PDF, o Excel y Word de los reportes que los tienen, en una ruta absoluta; no sobrescribe sin `overwrite: true`. `sub_budget_id` saca un solo sub-presupuesto; `presupuesto_formula` separa por fórmula polinómica |
+| `replace_resource` | Cambia un insumo por otro en los ACU de **un** proyecto (o de algunas partidas); no toca el catálogo |
+| `multiply_quantities`, `set_separator` | Metrado × factor (con planilla, agrega la fila «Factor ×f»); línea simple, gruesa o doble bajo una fila |
+| `create_subitem`, `purge_subitems` | Sub-partida vacía, desde la biblioteca o desde una partida; borrar las que nadie usa. `set_acu` las mete en un ACU con `subitem_id` |
 | `undo_last` | Deshace el último cambio hecho por el asistente |
 
 Las partidas con elementos BIM vinculados se miden por el modelo: `set_metrado`
-se niega en ellas. El catálogo y la biblioteca son de solo lectura.
+se niega en ellas y `multiply_quantities` las salta. El catálogo y la biblioteca
+son de solo lectura: «Reemplazar por…» en todo el catálogo, unir unidades y
+«Empezar con base limpia» se hacen en la app, porque cambian datos que
+`undo_last` no puede devolver. Las cuadrillas y el FSR también se editan en la
+app (crean y re-precian insumos del catálogo).
 
 Los cronogramas que exporta `export_report` son los del reporte general, no el
 Gantt con las opciones de la pestaña Cronograma.

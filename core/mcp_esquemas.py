@@ -57,7 +57,8 @@ REPORTES = ("presupuesto", "resumen", "gastos_generales", "insumos",
             "insumos_sub", "acus", "metrados", "especificaciones",
             "memoria_descriptiva", "presupuesto_cerrado", "cronograma",
             "cronograma_valorizado", "cronograma_adquisiciones",
-            "cronograma_curva_s", "formula_polinomica", "completo")
+            "cronograma_curva_s", "formula_polinomica", "presupuesto_formula",
+            "completo")
 REPORTES_XLSX = ("presupuesto", "insumos", "insumos_sub", "acus", "metrados",
                  "gastos_generales", "formula_polinomica", "completo")
 REPORTES_DOCX = ("resumen", "especificaciones", "memoria_descriptiva")
@@ -167,8 +168,9 @@ HERRAMIENTAS: list[dict] = [
                       "width": _NUM, "height": _NUM})},
      }, ("item_id",))},
     {"name": "set_acu", "lee": False,
-     "description": "Cambia el ACU de una partida: rendimiento, insumos del "
-                    "catálogo (`resource_id`), o copia el de `library_id`. "
+     "description": "Cambia el ACU de una partida (o de una sub-partida): "
+                    "rendimiento, insumos del catálogo (`resource_id`), "
+                    "sub-partidas (`subitem_id`), o copia el de `library_id`. "
                     "Con cuadrilla la cantidad se deriva. Si ya hay insumos, "
                     "`mode` dice si se agregan o se reemplazan.",
      "inputSchema": _obj({
@@ -181,8 +183,11 @@ HERRAMIENTAS: list[dict] = [
          "mode": {"type": "string", "enum": ["append", "replace"]},
          "resources": {"type": "array", "minItems": 1, "maxItems": 200,
                        "items": _obj({
-                           "resource_id": _ID, "crew": _POS,
-                           "quantity": _POS}, ("resource_id",))},
+                           "resource_id": _ID,
+                           "subitem_id": dict(_ID, description=
+                               "Sub-partida del proyecto (list_subitems), con "
+                               "quantity; en vez de resource_id."),
+                           "crew": _POS, "quantity": _POS})},
      }, ("item_id",))},
     {"name": "edit_items", "lee": False,
      "description": "Cambia la descripción o la unidad de títulos y partidas.",
@@ -399,19 +404,98 @@ HERRAMIENTAS: list[dict] = [
     {"name": "export_report", "lee": True,
      "description": "Genera un reporte en PDF, Excel o Word en la ruta absoluta "
                     "dada. No pisa un archivo existente sin "
-                    "`overwrite: true`.",
+                    "`overwrite: true`. `presupuesto_formula` (solo PDF) "
+                    "separa las partidas por fórmula polinómica. Con "
+                    "`sub_budget_id` sale solo ese sub-presupuesto "
+                    "(presupuesto, presupuesto_cerrado, acus, insumos, "
+                    "insumos_sub, metrados, especificaciones, resumen).",
      "inputSchema": _obj({
          "project_id": _PID,
          "report": {"type": "string", "enum": list(REPORTES)},
          "path": {"type": "string", "minLength": 1, "maxLength": 4096,
                   "description": "Ruta absoluta terminada en .pdf, .xlsx o .docx."},
-         "overwrite": _BOOL, "cover": _BOOL},
+         "overwrite": _BOOL, "cover": _BOOL,
+         "sub_budget_id": dict(_DESDE, description=
+             "0 = principal (project_info); sin él, todo el proyecto.")},
          ("project_id", "report", "path"))},
     {"name": "screenshot", "lee": True,
      "description": "Imagen de lo que se ve en la app (o de la pestaña de un "
                     "proyecto abierto). Las pantallas de configuración y de "
                     "claves no se capturan.",
      "inputSchema": _obj({"project_id": _PID})},
+    # ── Catálogo, sub-partidas, cuadrillas, metrados (3.2.6) ─────────────
+    {"name": "where_used", "lee": True,
+     "description": "¿Dónde se usa? Un insumo (`resource_id`): ACU de "
+                    "proyectos, CU de la biblioteca y documentos de obra. Un "
+                    "CU de la biblioteca (`library_id`): partidas que salieron "
+                    "de él. Una unidad (`unit`, escrita exactamente): insumos, "
+                    "CU, partidas y gastos generales. Antes de replace_resource.",
+     "inputSchema": _obj({"resource_id": _ID, "library_id": _ID,
+                          "unit": {"type": "string", "minLength": 1,
+                                   "maxLength": 20},
+                          "limit": _LIMITE})},
+    {"name": "replace_resource", "lee": False,
+     "description": "Cambia un insumo por otro del catálogo en los ACU de UN "
+                    "proyecto (o solo en `item_ids`), con cuadrilla y "
+                    "cantidad. Mismo tipo y unidades que se calculan igual. "
+                    "Si la partida ya tenía el nuevo, se juntan en una línea. "
+                    "El nuevo toma su precio en el proyecto o el del catálogo. "
+                    "No cambia el catálogo ni otros proyectos.",
+     "inputSchema": _obj({"project_id": _PID,
+                          "resource_id": dict(_ID, description="El que sale."),
+                          "new_resource_id": dict(_ID, description="El que entra "
+                                                  "(search_resources)."),
+                          "item_ids": dict({"type": "array", "minItems": 1, "maxItems": 2000, "items": _ID}, description=
+                              "Solo en estas partidas o sub-partidas.")},
+                         ("project_id", "resource_id", "new_resource_id"))},
+    {"name": "multiply_quantities", "lee": False,
+     "description": "Multiplica el metrado de partidas por un factor (un título "
+                    "trae todas las suyas). Con planilla se agrega una fila "
+                    "«Factor ×f» y las filas que había no se tocan. Se saltan "
+                    "las de acero y las medidas por un modelo BIM.",
+     "inputSchema": _obj({"project_id": _PID, "item_ids": {"type": "array", "minItems": 1, "maxItems": 2000, "items": _ID},
+                          "factor": {"type": "number", "minimum": 0,
+                                     "maximum": 1000000}},
+                         ("project_id", "item_ids", "factor"))},
+    {"name": "set_separator", "lee": False,
+     "description": "Línea debajo de filas del presupuesto (árbol y PDF): "
+                    "single, thick, double; none la quita. Solo dibujo: no "
+                    "cambia ítems ni montos.",
+     "inputSchema": _obj({"project_id": _PID, "item_ids": {"type": "array", "minItems": 1, "maxItems": 2000, "items": _ID},
+                          "style": {"type": "string", "enum":
+                                    ["single", "thick", "double", "none"]}},
+                         ("project_id", "item_ids", "style"))},
+    {"name": "list_subitems", "lee": True,
+     "description": "Sub-partidas del proyecto (análisis auxiliares que entran "
+                    "en otros ACU como un insumo): PU y qué partidas las usan.",
+     "inputSchema": _obj({"project_id": _PID, "only_unused": _BOOL},
+                         ("project_id",))},
+    {"name": "create_subitem", "lee": False,
+     "description": "Crea una sub-partida: vacía (`description`, `unit`, "
+                    "`performance`), copiando un CU de la biblioteca "
+                    "(`library_id`) o el ACU de una partida (`from_item_id`). "
+                    "Luego set_acu para su ACU y set_acu resources: "
+                    "[{subitem_id, quantity}] para usarla. Una sub-partida no "
+                    "contiene otra.",
+     "inputSchema": _obj({
+         "project_id": _PID, "description": dict(_TXT, minLength=1),
+         "unit": {"type": "string", "maxLength": 20},
+         "performance": _POS, "library_id": _ID, "from_item_id": _PART,
+         "library_prices": {"type": "string",
+                            "enum": ["library", "structure_only"]}},
+         ("project_id",))},
+    {"name": "purge_subitems", "lee": False, "destruye": True,
+     "description": "Borra sub-partidas que ningún ACU usa (sin `subitem_ids`, "
+                    "todas las sueltas). Una en uso nunca se borra: sale en "
+                    "`skipped`.",
+     "inputSchema": _obj({"project_id": _PID, "subitem_ids": {
+         "type": "array", "minItems": 1, "maxItems": 500, "items": _ID}},
+         ("project_id",))},
+    {"name": "get_crews", "lee": True,
+     "description": "Categorías de mano de obra con su factor de salario real "
+                    "(FSR) y cuadrillas del proyecto, con su costo por jornada "
+                    "y su resource_id para set_acu. Solo lectura.",
+     "inputSchema": _obj({"project_id": _PID}, ("project_id",))},
     # ── Puente BIM ───────────────────────────────────────────────────────
     {"name": "bim_models", "lee": True,
      "description": "Modelos BIM registrados en el proyecto.",
@@ -455,7 +539,9 @@ HERRAMIENTAS: list[dict] = [
 SIMULABLES = ("add_items", "set_metrado", "set_acu", "set_price", "set_schedule",
               "edit_items", "move_item", "copy_item", "delete_items", "edit_acu",
               "update_project", "set_footer", "set_specs", "set_memoria",
-              "set_overhead", "set_valuation_progress")
+              "set_overhead", "set_valuation_progress", "replace_resource",
+              "multiply_quantities", "set_separator", "create_subitem",
+              "purge_subitems")
 for _h in HERRAMIENTAS:
     if _h["name"] in SIMULABLES:
         _h["inputSchema"]["properties"]["dry_run"] = {
