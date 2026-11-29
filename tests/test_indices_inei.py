@@ -768,3 +768,73 @@ if __name__ == "__main__":
     if _tmpdb and os.path.exists(_tmpdb):
         os.unlink(_tmpdb)
     sys.exit(1 if fallos else 0)
+
+
+# ── #74: el índice 47-1 (RJ 016-2026-INEI, art. 7) ───────────────────────────
+def test_codigo_47_1_es_un_codigo_y_no_el_47():
+    I = _preparar()
+    assert [I.codigo_iu(v) for v in (7, '7.0', 47.0, '47-1', '47 - 1', '01 - Aceite')] == [
+        '07', '07', '47', '47-1', '47-1', '01']
+    assert I.es_codigo_iu('47-1') and I.es_codigo_iu('07')
+    assert not I.es_codigo_iu('01 - Aceite') and not I.es_codigo_iu('47-12')
+    nombres = dict(I.catalogo(serie=I.SERIE_2025))
+    assert nombres['47-1'].startswith('Mano de obra de alta especialización')
+    assert nombres['47'].startswith('Mano de obra (incluye')
+    dic = I.diccionario_oficial()
+    assert dic['Operario topógrafo'] == '47-1' and dic['Operario'] == '47'
+
+
+def test_el_peruano_lee_el_47_1_sin_pisar_el_47(monkeypatch):
+    """La tabla de El Peruano trae «47-1» en su propia fila. Antes se saltaba."""
+    import io
+    import urllib.request
+    import core.indices_inei as ii
+    fila = lambda c, v: '<tr><td>' + c + '</td>' + f'<td>{v}</td>' * 13 + '</tr>'
+    html = ('<p>Índices Unificados de Precios de la Construcción (Base: '
+            'diciembre 2025 = 100) para las trece (13) Áreas Geográficas '
+            'correspondientes al mes de junio de 2026</p><table>'
+            '<tr><td>Cód.</td>' + ''.join(f'<td>{i}</td>' for i in range(1, 14)) + '</tr>'
+            + fila('46', '102,10') + fila('47', '101,35') + fila('47-1', '101,75')
+            + fila('48', '100,90') + '</table>')
+
+    class _R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(urllib.request, 'urlopen',
+                        lambda *a, **k: _R(html.encode('utf-8')))
+    r = ii.importar_html_elperuano('https://busquedas.elperuano.pe/dispositivo/NL/1-1')
+    assert r['ok'], r
+    val = {(x['codigo'], x['area']): x['valor'] for x in r['rows']}
+    assert val[('47', '01')] == 101.35 and val[('47-1', '13')] == 101.75
+    assert len(r['rows']) == 4 * 13
+
+
+def test_guardar_y_leer_el_47_1_por_separado():
+    I = _preparar()
+    I.guardar_valores([
+        {'codigo': '47', 'serie': '2025', 'anio': 2030, 'mes': 1, 'area': '01', 'valor': 101.0},
+        {'codigo': '47-1', 'serie': '2025', 'anio': 2030, 'mes': 1, 'area': '01', 'valor': 102.0}])
+    assert I.obtener_valor('47', 2030, 1, '01') == 101.0
+    assert I.obtener_valor('47-1', 2030, 1, '01') == 102.0
+
+
+def test_el_historico_empaquetado_trae_el_47_1():
+    """Valores de las resoluciones mensuales (El Peruano, R.J. 125, 149, 171,
+    187, 200 y 216-2026-INEI; gob.pe, R.J. 244-2026-INEI): 101,75 en las 13
+    áreas de enero a octubre de 2026."""
+    I = _preparar()
+    for mes in range(1, 11):
+        assert I.obtener_valor('47-1', 2026, mes, '04') == 101.75, mes
+        assert I.obtener_valor('47', 2026, mes, '04') == 101.35, mes
+
+
+def test_un_monomio_con_47_1_usa_el_47_1():
+    """La fórmula recortaba el código a dos caracteres: '47-1' → '47'."""
+    I = _preparar()
+    from core.formula_polinomica import _indice_ponderado
+    vo, vr, sin, _ = _indice_ponderado([{'codigo': '47-1', 'monto': 10.0}],
+                                       I.obtener_valor, 2026, 1, 2026, 6, '04')
+    assert (vo, vr, sin) == (101.75, 101.75, 0)

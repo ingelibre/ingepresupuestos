@@ -83,6 +83,7 @@
     "46": "Malla de acero",
     "94": "Encofrado y andamio prefabricado",
     "47": "Mano de obra (incluye leyes sociales)",
+    "47-1": "Mano de obra de alta especialización (incluye leyes sociales)",
     "95": "Equipamiento permanente de obra"
    },
    "areas": [
@@ -2172,6 +2173,12 @@
   "Zócalo vinílico": "16",
   "Vidrio simple": "79",
   "Zumbador": "12",
-  "Vidrio templado": "79"
+  "Vidrio templado": "79",
+  "Operador de equipo mediano": "47-1",
+  "Operador de equipo pesado": "47-1",
+  "Operador electromecánico": "47-1",
+  "Operario de alta especialización": "47-1",
+  "Operario soldador homologado": "47-1",
+  "Operario topógrafo": "47-1"
  }
 }

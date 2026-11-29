@@ -117,7 +117,8 @@ def importar_recursos_json(filepath: str,
                 tipo = 'MAT'
             unidad = str(r.get('unidad') or '')
             precio = float(r.get('precio') or 0)
-            inei = str(r.get('indice_inei') or '').zfill(2)[:2] if r.get('indice_inei') else ''
+            from core.indices_inei import codigo_iu
+            inei = codigo_iu(r.get('indice_inei')) if r.get('indice_inei') else ''
 
             existente = None
             if codigo:
