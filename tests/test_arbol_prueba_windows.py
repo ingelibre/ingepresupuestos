@@ -341,3 +341,25 @@ def test_el_subtitulo_de_nivel_3_lo_dice():
                               contexto_item='02.01', contexto_es_titulo=True)
     assert dlg.windowTitle() == 'Agregar subtítulo (nivel 3)'
     dlg.deleteLater()
+
+
+# ── 4. Alt+Fin deja la partida como hermana, después del subtítulo ──────────
+
+def test_alt_fin_deja_la_partida_como_hermana_del_subtitulo():
+    """Ya estaba bien: `_mover_item(1, extremo=True)` la mueve dentro de su
+    mismo padre; queda al final de «01», detrás del subtítulo y de sus
+    partidas, al MISMO nivel que el subtítulo (no dentro de él)."""
+    v = _vista_con_acarreo()
+    acarreo, hija = _id_de('01.08'), _id_de('01.08.01')
+    v.tree.setCurrentItem(v._id_to_item[KIT])
+    v._mover_al_fondo()
+    conn = d.get_db()
+    fila = conn.execute("SELECT item, nivel FROM partidas WHERE id=?", (KIT,)).fetchone()
+    conn.close()
+    assert (fila[0], fila[1]) == ('01.08', 2)
+    assert _item_de(acarreo) == '01.07' and _item_de(hija) == '01.07.01'
+    nodo = v._id_to_item[KIT]
+    assert nodo.parent() is v._id_to_item[TITULO_01]
+    assert nodo.parent().indexOfChild(nodo) == nodo.parent().childCount() - 1
+    assert v._id_to_item[acarreo].childCount() == 1
+    v.deleteLater()
