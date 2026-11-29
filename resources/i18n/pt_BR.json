@@ -3249,5 +3249,7 @@
  "Porcentajes sobre subcontratos: quedan como monto fijo (el programa no calcula % de subcontratos; si cambias el subcontrato, actualiza este monto)": "Percentuais sobre subempreitadas: ficam como valor fixo (o programa não calcula % de subempreitadas; se mudar a subempreitada, atualize este valor)",
  "{item}: {desc} = {pct} % de {base}": "{item}: {desc} = {pct} % de {base}",
  "El Índice INEI es obligatorio: dos dígitos, o con su guion como el 47-1.": "O índice INEI é obrigatório: dois dígitos, ou com hífen como o 47-1.",
- "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "O código deve ser numérico (01 a 99), ou com hífen como o 47-1."
+ "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "O código deve ser numérico (01 a 99), ou com hífen como o 47-1.",
+ "Buscar en el presupuesto": "Buscar no orçamento",
+ "Reporte: {r}": "Relatório: {r}"
 }

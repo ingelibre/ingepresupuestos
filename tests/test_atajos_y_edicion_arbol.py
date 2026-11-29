@@ -351,3 +351,20 @@ def teardown_module(_m):
         v.hide()
         v.deleteLater()
     QApplication.processEvents()
+
+
+def test_perfil_powercost_con_las_teclas_reales_de_su_ejecutable():
+    """Teclas leídas del EXE de PowerCost 4.00 (29-11-2026): Ctrl+E editar,
+    Ctrl+B buscar y F6–F11 del menú Imprimir, cada una a un reporte real."""
+    from core import atajos
+    from core.pdf_reports import REPORT_TYPES
+    t = atajos.teclas('powercost')
+    assert 'Ctrl+E' in t['editar'] and t['buscar'] == ['Ctrl+B']
+    codigos = {c for c, _n, _d in REPORT_TYPES}
+    assert set(t['reportes']) == {'F6', 'F7', 'F8', 'F9', 'F10', 'F11'}
+    assert set(t['reportes'].values()) <= codigos
+    # Ni Imprimir (Ctrl+P) ni Guardar (Ctrl+S) se pisan, ni F1/F5 globales.
+    usadas = atajos.teclas_usadas('powercost')
+    assert not usadas & {'Ctrl+P', 'Ctrl+S', 'F1', 'F5'}
+    # Los otros perfiles no ganan reportes por la puerta de atrás.
+    assert atajos.teclas('ingepresupuestos')['reportes'] == {}

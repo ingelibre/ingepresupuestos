@@ -8,10 +8,15 @@ Quien llega de PowerCost o de S10 trae las manos hechas a sus teclas. El
 perfil se elige en Configuración ▸ Apariencia y F1 muestra el activo.
 
 Lo que se sabe de cada programa:
-- PowerCost: `Ins` agrega partida y `Ctrl+Ins` agrega título (lo contó un
-  usuario que se pasó a IngePresupuestos). El resto —`Shift+Ins`
-  subtítulo, `Alt+↑/↓` mover, `Tab/Shift+Tab` nivel, `F2` editar— es lo
-  propuesto en la issue: SUPUESTO, sin manual a la vista.
+- PowerCost 4.00: CONFIRMADO leyendo su ejecutable (botones de barra y
+  textos de menú, 29-11-2026): `Ins` partida, `Ctrl+Ins` título,
+  `Shift+Ins` subtítulo, `Ctrl+E` editar, `Supr` quitar, `Alt+↑/↓` subir /
+  bajar, `Ctrl+B` buscar, `F5` recalcular y, en el menú Imprimir, `F6`
+  Resumen, `F7` Presupuesto, `F8` Análisis de costos, `F9` Listado total de
+  insumos, `F10` Insumos, `F11` Desagregado de gastos generales. Sus
+  `Ctrl+P` (pie) y `Ctrl+S` (especificaciones) no se copian: aquí son
+  Imprimir y Guardar. `Ctrl+D` duplicar se mantiene (en PowerCost
+  «Duplicar» tiene la misma tecla que «Editar», un error de su EXE).
 - S10: no se encontró una lista pública de sus teclas. El perfil es un
   SUPUESTO razonable (`Ins` partida, `Ctrl+T` título, `Ctrl+Shift+T`
   subtítulo, `Ctrl+↑/↓` mover, `Ctrl+←/→` nivel) a confirmar con un
@@ -48,7 +53,12 @@ PERFILES: dict[str, dict] = {
         'partida':      ['Ins'],
         'titulo':       ['Ctrl+Ins'],
         'subtitulo':    ['Shift+Ins'],
-        'editar':       ['F2'],
+        'editar':       ['Ctrl+E', 'F2'],
+        'buscar':       ['Ctrl+B'],
+        # Menú Imprimir de PowerCost → códigos de REPORT_TYPES.
+        'reportes': {'F6': 'resumen', 'F7': 'presupuesto', 'F8': 'acus',
+                     'F9': 'insumos', 'F10': 'insumos_sub',
+                     'F11': 'gastos_generales'},
         'duplicar':     ['Ctrl+D'],
         'mover_arriba': ['Alt+Up'],
         'mover_abajo':  ['Alt+Down'],
@@ -72,7 +82,8 @@ PERFILES: dict[str, dict] = {
 }
 
 ACCIONES = ('partida', 'titulo', 'subtitulo', 'editar', 'duplicar',
-            'mover_arriba', 'mover_abajo', 'bajar_nivel', 'subir_nivel')
+            'mover_arriba', 'mover_abajo', 'bajar_nivel', 'subir_nivel',
+            'buscar')
 
 
 def perfil_activo() -> str:
@@ -87,12 +98,17 @@ def set_perfil(clave: str) -> None:
 
 
 def teclas(perfil: str | None = None) -> dict:
-    return PERFILES.get(perfil or perfil_activo(), PERFILES[PREDETERMINADO])
+    t = dict(PERFILES.get(perfil or perfil_activo(), PERFILES[PREDETERMINADO]))
+    t.setdefault('buscar', [])
+    t.setdefault('reportes', {})
+    return t
 
 
 def teclas_usadas(perfil: str | None = None) -> set[str]:
     """Todas las teclas que el perfil ocupa en el árbol, normalizadas."""
     from PySide6.QtGui import QKeySequence
     t = teclas(perfil)
-    return {QKeySequence(k).toString(QKeySequence.PortableText)
-            for a in ACCIONES for k in t[a]}
+    return ({QKeySequence(k).toString(QKeySequence.PortableText)
+             for a in ACCIONES for k in t[a]}
+            | {QKeySequence(k).toString(QKeySequence.PortableText)
+               for k in t['reportes']})

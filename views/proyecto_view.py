@@ -2208,6 +2208,9 @@ class ProyectoView(QWidget):
         _sc_tree(t['mover_abajo'],  self._mover_abajo)
         _sc_tree(t['bajar_nivel'],  self._bajar_nivel)
         _sc_tree(t['subir_nivel'],  self._subir_nivel)
+        _sc_tree(t['buscar'],       self._focus_buscar)
+        for _tecla, _codigo in t['reportes'].items():
+            _sc_tree([_tecla], lambda c=_codigo: self._abrir_reporte(c))
         self.tree.tab_cambia_nivel = bool(t['tab_nivel'])
         self._perfil_atajos_aplicado = perfil
 
@@ -7155,6 +7158,14 @@ class ProyectoView(QWidget):
             filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
         if t['tab_nivel']:
             filas.append(('Shift+Tab / Tab', tr('Subir / bajar nivel')))
+        if t['buscar']:
+            filas.append((_k('buscar'), tr('Buscar en el presupuesto')))
+        if t['reportes']:
+            from core.pdf_reports import REPORT_TYPES
+            _nom = {c: n for c, n, _d in REPORT_TYPES}
+            for _tecla, _codigo in t['reportes'].items():
+                filas.append((_tecla, tr('Reporte: {r}').format(
+                    r=tr(_nom.get(_codigo, _codigo)).replace('&', ''))))
         filas += [
             (tr('Ctrl+Inicio'),  tr('Ir a la primera partida')),
             (tr('Ctrl+Fin'),     tr('Ir a la última partida')),
