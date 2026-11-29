@@ -21,7 +21,7 @@ import os
 import sqlite3
 from typing import Optional
 
-from core.database import get_db
+from core.database import _siguiente_codigo_inei, get_db
 
 
 def listar_proyectos_db(filepath: str) -> list[dict]:
@@ -278,9 +278,20 @@ def _do_import(conn: sqlite3.Connection, pid_origen: int) -> int:
         "SELECT * FROM src.recursos WHERE 1=0"
     ).description]
     cols_rec_comunes = _cols_comunes(conn, 'src', 'recursos', excluir={'id'})
+    # Categorías y cuadrillas con FSR (#76): su recurso es de la copia, no se
+    # mezcla con el catálogo (recalcular uno movería al otro).
+    from core import cuadrillas as _cuadrillas
+    derivados = _cuadrillas.recursos_derivados(conn, pid_origen, 'src')
     for r in recursos_referenciados:
         d = dict(zip(src_cols_rec, r))
         rec_orig_id = d['id']
+        if rec_orig_id in derivados:
+            d['codigo'] = _siguiente_codigo_inei(conn, d.get('indice_inei') or '47')
+            vals = [d.get(c) for c in cols_rec_comunes]
+            map_recurso[rec_orig_id] = conn.execute(
+                f"INSERT INTO recursos ({','.join(cols_rec_comunes)}) "
+                f"VALUES ({','.join('?' * len(cols_rec_comunes))})", vals).lastrowid
+            continue
         cod = (d.get('codigo') or '').strip()
         desc_n = (d.get('descripcion') or '').strip().upper()
         und_n = (d.get('unidad') or '').strip()
@@ -343,6 +354,9 @@ def _do_import(conn: sqlite3.Connection, pid_origen: int) -> int:
             f"INSERT INTO acu_items ({','.join(cols_insert)}) VALUES ({ph})",
             vals
         )
+
+    _cuadrillas.copiar(conn, pid_origen, pid_dst, esquema='src',
+                       map_recurso=map_recurso, adoptar=True)
 
     # ── 6. TABLAS DEPENDIENTES DE PARTIDA ─────────────────────────────
     map_metrado: dict[int, int] = {}     # para rehacer los vínculos BIM

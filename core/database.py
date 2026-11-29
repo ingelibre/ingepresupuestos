@@ -708,6 +708,10 @@ def init_db():
     conn.executescript(_bim_sql)
     from core.titulos import TABLA_SQL as _titulos_sql
     conn.executescript(_titulos_sql)
+    # Categorías con FSR y cuadrillas de México (issue #76): tablas nuevas,
+    # CREATE IF NOT EXISTS, así que la migración es idempotente.
+    from core.cuadrillas import TABLAS_SQL as _cuadrillas_sql
+    conn.executescript(_cuadrillas_sql)
     conn.commit()
     # Migración: agregar columnas nuevas si no existen (SQLite no soporta IF NOT EXISTS en ALTER)
     for col, ddl in [
