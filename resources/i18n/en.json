@@ -3276,5 +3276,11 @@
  "Factor:": "Factor:",
  "Metrado × {f} en {n} partida(s) — Ctrl+Z lo deshace.": "Quantity × {f} in {n} item(s) — Ctrl+Z undoes it.",
  "Metrado × factor en {n} partida(s). Las que tienen planilla de metrados reciben una fila «Factor ×…» al final; las de planilla de acero no se tocan.": "Quantity × factor in {n} item(s). Items with a quantity take-off sheet get a «Factor ×…» row at the end; those with a rebar sheet are left as they are.",
- "{n} con planilla de acero, sin cambios.": "{n} with a rebar sheet, unchanged."
+ "{n} con planilla de acero, sin cambios.": "{n} with a rebar sheet, unchanged.",
+ "Purgar sub-partidas no usadas…": "Purge unused sub-items…",
+ "purgar sub-partidas": "purge sub-items",
+ "Purgar sub-partidas no usadas": "Purge unused sub-items",
+ "No hay sub-partidas sin usar: todas entran en algún análisis.": "There are no unused sub-items: all of them are part of some analysis.",
+ "Sub-partidas eliminadas: {n}.": "Sub-items deleted: {n}.",
+ "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "These {n} sub-items are not used in any analysis of the project:\n\n{lista}\n\nDelete them? Ctrl+Z undoes it."
 }

@@ -3275,5 +3275,11 @@
  "Factor:": "Fator:",
  "Metrado × {f} en {n} partida(s) — Ctrl+Z lo deshace.": "Quantitativo × {f} em {n} serviço(s) — Ctrl+Z desfaz.",
  "Metrado × factor en {n} partida(s). Las que tienen planilla de metrados reciben una fila «Factor ×…» al final; las de planilla de acero no se tocan.": "Quantitativo × fator em {n} serviço(s). Os que têm planilha de quantitativos recebem uma linha «Factor ×…» no final; os de planilha de aço não são alterados.",
- "{n} con planilla de acero, sin cambios.": "{n} com planilha de aço, sem alterações."
+ "{n} con planilla de acero, sin cambios.": "{n} com planilha de aço, sem alterações.",
+ "Purgar sub-partidas no usadas…": "Limpar subcomposições não usadas…",
+ "purgar sub-partidas": "limpar subcomposições",
+ "Purgar sub-partidas no usadas": "Limpar subcomposições não usadas",
+ "No hay sub-partidas sin usar: todas entran en algún análisis.": "Não há subcomposições sem uso: todas entram em alguma composição.",
+ "Sub-partidas eliminadas: {n}.": "Subcomposições excluídas: {n}.",
+ "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "Estas {n} subcomposições não são usadas em nenhuma composição do projeto:\n\n{lista}\n\nExcluí-las? Ctrl+Z desfaz."
 }

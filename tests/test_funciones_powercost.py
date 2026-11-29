@@ -371,3 +371,83 @@ def test_el_menu_ofrece_multiplicar(monkeypatch):
     _seleccionar(v, _id_de('03'))
     rect = v.tree.visualItemRect(v._id_to_item[_id_de('03')])
     assert 'Multiplicar metrado por un factor…' in _textos_menu(v, monkeypatch, rect.center())
+
+
+# ── 4. Purgar sub-partidas que nadie usa ─────────────────────────────────────
+
+def _subs():
+    return {r[1]: r[0] for r in _filas(
+        "SELECT id, descripcion FROM partidas WHERE proyecto_id=? AND es_subanalisis=1",
+        PID)}
+
+
+def test_purgar_borra_solo_las_sub_partidas_sin_uso(monkeypatch):
+    from core import subpartidas as SP
+    v = _vista()
+    QApplication.processEvents()                 # arranca el historial
+    conn = d.get_db()
+    usada = SP.crear(conn, PID, 'MORTERO 1:4', 'm3')
+    suelta = SP.crear(conn, PID, 'CONCRETO SOBRANTE', 'm3')
+    otra = SP.crear(conn, PID, 'CUADRILLA SOBRANTE', 'hh')
+    SP.enlazar(conn, _id_de('04.01.01'), usada, 0.5)
+    conn.commit()
+    conn.close()
+    v._historial.al_dia()                        # crearlas es otro paso
+    preguntas = []
+
+    def _q(parent, titulo, texto, *a, **k):
+        preguntas.append(texto)
+        return QMessageBox.No
+    monkeypatch.setattr(QMessageBox, 'question', _q)
+    v._purgar_subpartidas()                      # «No»: no se borra nada
+    assert 'CONCRETO SOBRANTE' in preguntas[0] and 'CUADRILLA SOBRANTE' in preguntas[0]
+    assert 'MORTERO' not in preguntas[0]
+    assert set(_subs()) == {'MORTERO 1:4', 'CONCRETO SOBRANTE', 'CUADRILLA SOBRANTE'}
+
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
+    v._purgar_subpartidas()
+    assert _subs() == {'MORTERO 1:4': usada}
+    assert _filas("SELECT COUNT(*) FROM acu_items WHERE sub_partida_id=?", usada)[0][0] == 1
+    # Ya no queda nada que purgar: lo dice y no pregunta.
+    avisos = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: avisos.append(a[2]))
+    v._purgar_subpartidas()
+    assert avisos and 'No hay sub-partidas sin usar' in avisos[0]
+    # Ctrl+Z las devuelve, con sus mismos ids.
+    QApplication.processEvents()
+    v._historial.al_dia()
+    v._historial.deshacer()
+    assert _subs() == {'MORTERO 1:4': usada, 'CONCRETO SOBRANTE': suelta,
+                       'CUADRILLA SOBRANTE': otra}
+
+
+def test_purgar_vuelve_a_mirar_el_uso_y_respeta_otros_proyectos():
+    from core import subpartidas as SP
+    _bd_fresca()
+    conn = d.get_db()
+    a = SP.crear(conn, PID, 'A', 'm3')
+    b = SP.crear(conn, PID, 'B', 'm3')
+    ajena = SP.crear(conn, 396, 'AJENA', 'm3')
+    assert {f['id'] for f in SP.no_usadas(conn, PID)} == {a, b}
+    SP.enlazar(conn, _id_de('04.01.01'), a)       # entró en uso después de listar
+    assert SP.purgar(conn, PID, [a, b, ajena]) == [b]
+    vivas = {r[0] for r in conn.execute(
+        "SELECT id FROM partidas WHERE es_subanalisis=1")}
+    assert {a, ajena} <= vivas and b not in vivas
+    conn.rollback()
+    conn.close()
+
+
+def test_purgar_no_toca_un_presupuesto_aprobado(monkeypatch):
+    from core import subpartidas as SP
+    v = _vista('aprobado')
+    conn = d.get_db()
+    SP.crear(conn, PID, 'SUELTA', 'm3')
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(QMessageBox, 'exec', lambda self: None)
+    avisos = []
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: avisos.append(a[2]))
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
+    v._purgar_subpartidas()
+    assert 'SUELTA' in _subs() and 'Aprobado' in avisos[0]

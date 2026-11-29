@@ -12344,8 +12344,56 @@ class ProyectoView(QWidget):
         _a(tr("Duplicar"), self._duplicar_actual, "Ctrl+D")
         _a(tr("Eliminar"), self._eliminar_seleccion_arbol, tr("Supr"))
         menu.addSeparator()
+        _a(tr("Multiplicar metrado por un factor…"), self._multiplicar_metrado)
+        _a(tr("Purgar sub-partidas no usadas…"), self._purgar_subpartidas)
+        menu.addSeparator()
         _a(tr("Datos del proyecto") + "…", self._editar_proyecto)
         return menu
+
+    def _purgar_subpartidas(self):
+        """«Purgar análisis no usados» de PowerCost. Aquí cada partida lleva
+        su ACU, así que lo único que puede sobrar son sub-partidas que ningún
+        ACU usa (`subpartidas.no_usadas`). Muestra la lista y pide
+        confirmación; las que están en uso no se tocan nunca."""
+        if not self._require_editable(N_("purgar sub-partidas")):
+            return
+        from core import subpartidas as _sp
+        conn = get_db()
+        try:
+            sueltas = _sp.no_usadas(conn, self.pid)
+        finally:
+            conn.close()
+        titulo = tr("Purgar sub-partidas no usadas")
+        if not sueltas:
+            QMessageBox.information(self, titulo, tr(
+                "No hay sub-partidas sin usar: todas entran en algún análisis."))
+            return
+        lista = '\n'.join(f"• {f['item']}  {(f['descripcion'] or '')[:60]}"
+                          for f in sueltas[:15])
+        if len(sueltas) > 15:
+            lista += '\n' + tr("… y {n} más").format(n=len(sueltas) - 15)
+        texto = tr("Estas {n} sub-partidas no se usan en ningún análisis del"
+                   " proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.").format(
+            n=len(sueltas), lista=lista)
+        if QMessageBox.question(self, titulo, texto,
+                                QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        conn = get_db()
+        try:
+            borradas = _sp.purgar(conn, self.pid, [f['id'] for f in sueltas])
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, titulo,
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(tr("Sub-partidas eliminadas: {n}.").format(
+                n=len(borradas)), 5000)
 
     def _eliminar_seleccion_arbol(self):
         ids = [(it.data(0, Qt.UserRole), it.text(1))
