@@ -1189,8 +1189,8 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
                 f'<td colspan="{_antes}" style="background:white;color:%s;'
                 'font-size:10pt;font-weight:bold;padding:14pt 6pt 5pt;'
                 'text-transform:uppercase;letter-spacing:0.5pt;'
-                'text-decoration:underline;border:none;">%s</td>'
-                % (_col_sub, escape(_nom_sub)),
+                'text-decoration:underline;border:none;">%s%s</td>'
+                % (_col_sub, _ancla_sub(_nom_sub), escape(_nom_sub)),
                 '<td align="right" style="background:white;color:%s;'
                 'font-size:10pt;font-weight:bold;padding:14pt 6pt 5pt;'
                 'text-decoration:underline;border:none;">%s %s</td>'
@@ -1381,12 +1381,22 @@ def _html_acus(pid: int, proy: dict, items: list) -> str:
     subs = [{'partida': dict(f)} for f in usadas_en(
         conn, [e['partida']['id'] for e in items])]
 
+    # Sub-presupuesto de cada partida, para el encabezado de la hoja (#73).
+    _sub_de = {id(e): nom for nom, its in agrupar_items_por_sub(pid, items)
+               for e in its}
+    _sub_marcado = None
+
     cnt = 0
     en_subs = False
     for entry in [*items, *subs]:
         p = entry['partida']
         if p.get('es_titulo'):
             continue
+        _ancla = ''
+        _nom_sub = _sub_de.get(id(entry))
+        if _nom_sub and _nom_sub != _sub_marcado:
+            _sub_marcado = _nom_sub
+            _ancla = _ancla_sub(_nom_sub)
         if p.get('es_subanalisis') and not en_subs:
             en_subs = True
             parts.append('<h2>Análisis de sub-partidas</h2>')
@@ -1405,7 +1415,7 @@ def _html_acus(pid: int, proy: dict, items: list) -> str:
                      if rend_txt else '')
         head_html = (
             f'<p style="margin:0 0 4pt 0;font-size:10pt;font-weight:700;color:{SLATE_900}">'
-            f'{escape(p.get("item") or "")} &nbsp; {escape(p.get("descripcion") or "")}</p>'
+            f'{_ancla}{escape(p.get("item") or "")} &nbsp; {escape(p.get("descripcion") or "")}</p>'
             f'<p style="margin:0;font-size:8.5pt;color:{SLATE_500}">'
             f'Unidad: <b>{escape(p.get("unidad") or "—")}</b> &nbsp;·&nbsp; '
             f'{meta_rend}'
@@ -1565,7 +1575,7 @@ def _html_metrados(pid: int, proy: dict, items: list) -> str:
             parts.append(
                 f'<p style="margin:14pt 0 6pt 0;font-size:10.5pt;'
                 f' font-weight:700;color:{colores_titulos()[0]};text-decoration:underline">'
-                f'{escape(_nom_sub_cab)}</p>'
+                f'{_ancla_sub(_nom_sub_cab)}{escape(_nom_sub_cab)}</p>'
             )
 
         # Usar <p> con márgenes explícitos en lugar de <div>s — QTextDocument
@@ -2341,7 +2351,7 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
                 )
                 rows.append(
                     f'<tr><td colspan="5" style="{_s_css}">'
-                    f'{escape(rp["sub"])}</td>{SEP_MED}{_celdas_s}'
+                    f'{_ancla_sub(rp["sub"])}{escape(rp["sub"])}</td>{SEP_MED}{_celdas_s}'
                     f'<td style="{_s_css}"></td></tr>'
                 )
                 continue
@@ -3407,7 +3417,7 @@ def _html_insumos(pid: int, proy: dict, por_sub: bool = False) -> str:
                 _out.append(
                     f'<p style="margin:0 0 10pt 0;font-size:11pt;font-weight:700;'
                     f' color:{colores_titulos()[0]};text-decoration:underline">'
-                    f'{escape(_nom)}</p>'
+                    f'{_ancla_sub(_nom)}{escape(_nom)}</p>'
                 )
                 _out.append(_html_insumos_bloque(pid, proy, _ins))
             return "\n".join(_out)
@@ -4203,6 +4213,44 @@ _RE_TABLA_JUNTA = re.compile(
 _RE_FILA_TITULO = re.compile(r'(<tr class="titulo\d+"[^>]*>\s*<td[^>]*>)')
 
 
+#: Ancla con el nombre del sub-presupuesto que empieza ahí (issue #73): el
+#: encabezado de cada hoja muestra el sub-presupuesto en curso.
+_PREFIJO_SUB = 'ip-sub:'
+
+
+def _ancla_sub(nombre: str) -> str:
+    from urllib.parse import quote
+    return f'<a name="{_PREFIJO_SUB}{quote(nombre or "", safe="")}"></a>'
+
+
+def _subs_por_pagina(doc: QTextDocument, alto_pagina: float, n_paginas: int):
+    """{página: nombre del sub-presupuesto en curso} según las anclas de
+    `_ancla_sub`; {} si el cuerpo no las tiene. Una hoja muestra el
+    sub-presupuesto vigente al empezarla (o el que arranca en su cabeza)."""
+    from urllib.parse import unquote
+    lay = doc.documentLayout()
+    marcas = []
+    b = doc.begin()
+    while b.isValid():
+        for a in _anclas_del_bloque(b):
+            if a.startswith(_PREFIJO_SUB):
+                marcas.append((lay.blockBoundingRect(b).top(),
+                               unquote(a[len(_PREFIJO_SUB):])))
+        b = b.next()
+    if not marcas:
+        return {}
+    marcas.sort(key=lambda m: m[0])
+    out = {}
+    for i in range(n_paginas):
+        tope = i * alto_pagina + alto_pagina * 0.15
+        vigentes = [n for y, n in marcas if y <= tope]
+        if vigentes:
+            out[i] = vigentes[-1]
+        elif marcas[0][0] < (i + 1) * alto_pagina:
+            out[i] = marcas[0][1]
+    return out
+
+
 def _marcar_cortes(html: str) -> str:
     html = _RE_TABLA_JUNTA.sub(rf'\1<a name="{_MARCA_JUNTO}"></a>', html)
     return _RE_FILA_TITULO.sub(rf'\1<a name="{_MARCA_TITULO}"></a>', html)
@@ -4398,6 +4446,8 @@ class _PdfRenderer:
         # Reporte Completo muestre el nombre de la sección en el encabezado
         # de cada página y otro título general en la carátula.
         self.titulo_cover: str | None = None
+        self._sub_pagina: str | None = None
+        self._varios_subs: bool | None = None
 
         # Geometría — escalada al papel y orientación elegidos.
         w_in, h_in = self.PAPER_SIZES_IN[self.paper]
@@ -4465,6 +4515,20 @@ class _PdfRenderer:
             painter.scale(k, k)
 
     # --- HTML helpers --------------------------------------------------------
+
+    def _sub_de_la_hoja(self) -> str:
+        """Sub-presupuesto que se imprime en el encabezado: el de la hoja si
+        el cuerpo lo marca (`_ancla_sub`); si el proyecto tiene uno solo, su
+        nombre (el campo «Sub-presupuesto» del proyecto) en todas."""
+        sub = getattr(self, '_sub_pagina', None)
+        if sub:
+            return sub
+        if self._varios_subs is None:
+            pid = self.proyecto.get('id')
+            self._varios_subs = bool(pid and subpresupuestos_de(pid))
+        if self._varios_subs:
+            return ''
+        return (self.proyecto.get('sub_presupuesto') or '').strip()
 
     def _qf(self, pt: int) -> QFont:
         return QFont(self._tema.get('_familia') or 'Inter', pt)
@@ -4759,16 +4823,24 @@ class _PdfRenderer:
         painter.drawText(rect_titulo, Qt.AlignCenter | Qt.AlignVCenter,
                          self.titulo if _tt is None else _tt)
 
-        # Centro: nombre proyecto (hasta 3 líneas con elide en la última si no cabe)
-        MAX_LINES = 3
-        f4 = self._qf(7)
-        f4.setItalic(True)
-        painter.setFont(f4)
-        painter.setPen(QColor(SLATE_500))
-        fm = QFontMetrics(f4)
+        # Centro: la obra y, debajo, el sub-presupuesto en negrita y más
+        # grande (issue #73: identificar cada hoja de un vistazo). Antes la
+        # obra iba en cursiva gris de 7 pt y el sub-presupuesto no salía.
         _tl = self._texto_tema('encabezado', 'linea')
         nombre = (self.proyecto.get('nombre') or '').strip() if _tl is None else _tl
-        line_h = fm.lineSpacing()
+        sub = self._sub_de_la_hoja() if _tl is None else ''
+        f4 = self._qf(7)
+        f4.setBold(True)
+        fm = QFontMetrics(f4)
+        line_h = fm.height()
+        f_sub = self._qf(9)
+        f_sub.setBold(True)
+        fm_sub = QFontMetrics(f_sub)
+        # Hasta la línea separadora (header_h - 8).
+        alto_libre = self.header_h - 9 - (y + 18)
+        if sub:
+            alto_libre -= fm_sub.height()
+        MAX_LINES = max(1, min(3, int(alto_libre // line_h)))
         # Wrap greedy a MAX_LINES líneas; la última se elide si no entra todo
         words = nombre.split()
         lines: list[list[str]] = [[]]
@@ -4785,10 +4857,21 @@ class _PdfRenderer:
                     lines[-1] = [fm.elidedText(last, Qt.ElideRight, int(center_w))]
                     break
         texto_lineas = '\n'.join(' '.join(ws) for ws in lines if ws)
-        rect_proy = QRectF(center_x, y + 18, center_w, line_h * MAX_LINES)
+        n_lineas = max(1, len([ws for ws in lines if ws]))
+        painter.setFont(f4)
+        painter.setPen(QColor(SLATE_700))
+        rect_proy = QRectF(center_x, y + 18, center_w, line_h * n_lineas)
         painter.drawText(rect_proy,
                          Qt.AlignHCenter | Qt.AlignTop,
                          texto_lineas)
+        if sub:
+            painter.setFont(f_sub)
+            painter.setPen(color_marca_dk)
+            painter.drawText(
+                QRectF(center_x, rect_proy.bottom(), center_w,
+                       fm_sub.height()),
+                Qt.AlignHCenter | Qt.AlignTop,
+                fm_sub.elidedText(sub, Qt.ElideRight, int(center_w)))
 
         # Derecha: solo costo al (cliente lo movemos al pie)
         _td = self._texto_tema('encabezado', 'derecha')
@@ -4970,6 +5053,7 @@ class _PdfRenderer:
             _evitar_cortes(doc, lh)
 
             n_body_pages = max(1, doc.pageCount())
+            subs_pag = _subs_por_pagina(doc, lh, n_body_pages)
             total_pages = n_body_pages + (1 if self.with_cover else 0)
 
             page_idx = 0
@@ -4984,6 +5068,7 @@ class _PdfRenderer:
                 if page_idx > 0:
                     writer.newPage()
 
+                self._sub_pagina = subs_pag.get(i)
                 self._draw_header(painter, page_idx)
 
                 # Dibujar fragmento de página i del documento de cuerpo
