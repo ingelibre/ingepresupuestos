@@ -223,6 +223,7 @@ def test_el_menu_dice_que_se_deshace(vista):
     textos = [a.text().split('\t')[0] for a in m.actions()]
     assert [x for x in textos if x] == [
         'Deshacer', 'Rehacer', 'Cortar', 'Copiar', 'Pegar', 'Duplicar', 'Eliminar',
+        'Multiplicar metrado por un factor…', 'Purgar sub-partidas no usadas…',
         'Datos del proyecto…']
     m.aboutToShow.emit()
     assert not m.actions()[0].isEnabled()
