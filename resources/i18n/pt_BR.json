@@ -3251,5 +3251,10 @@
  "El Índice INEI es obligatorio: dos dígitos, o con su guion como el 47-1.": "O índice INEI é obrigatório: dois dígitos, ou com hífen como o 47-1.",
  "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "O código deve ser numérico (01 a 99), ou com hífen como o 47-1.",
  "Buscar en el presupuesto": "Buscar no orçamento",
- "Reporte: {r}": "Relatório: {r}"
+ "Reporte: {r}": "Relatório: {r}",
+ "Saca el reporte con las partidas de un solo sub-presupuesto: su nombre en el encabezado y su costo directo con el pie del proyecto.": "Gera o relatório com os serviços de um único suborçamento: o nome dele no cabeçalho e o custo direto dele com o fechamento do orçamento do projeto.",
+ "(todo el proyecto)": "(projeto inteiro)",
+ "El Reporte Completo es siempre del proyecto entero: para un solo sub-presupuesto, saca cada reporte por separado.": "O Relatório Completo é sempre do projeto inteiro: para um único suborçamento, gere cada relatório separadamente.",
+ "Este reporte es siempre del proyecto entero.": "Este relatório é sempre do projeto inteiro.",
+ "Esta salida no sale por sub-presupuesto. Usa PDF, o elige «Todos» en Sub-presupuesto.": "Este formato não sai por suborçamento. Use PDF, ou escolha «Todos» em Suborçamento."
 }

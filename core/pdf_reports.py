@@ -42,6 +42,7 @@ from core.database import (
     get_insumos_para_partidas, set_config, _orden_mo, _rn,
 )
 from core.paises import etiqueta_tributaria
+from core import reporte_sub as _RS
 from utils.formatting import (con_moneda_del_proyecto, con_separadores,
                              fecha_dmy as _dmy, fmt as _fmt_money, fmt_doc,
                              fmt_pct, ITEM_TRAMOS_POR_LINEA,
@@ -3469,7 +3470,8 @@ def _html_cronograma(pid: int, proy: dict, items: list) -> str:
 
 
 @con_moneda_del_proyecto
-def _html_insumos(pid: int, proy: dict, por_sub: bool = False) -> str:
+def _html_insumos(pid: int, proy: dict, por_sub: bool = False,
+                  solo_ids=None) -> str:
     """Relación de insumos del proyecto.
 
     ``por_sub=True`` y proyecto con varios sub-presupuestos → una sección
@@ -3507,7 +3509,10 @@ def _html_insumos(pid: int, proy: dict, por_sub: bool = False) -> str:
             return "\n".join(_out)
 
     conn = get_db()
-    insumos = get_insumos_proyecto(conn, pid)
+    if solo_ids is not None:        # un solo sub-presupuesto (#77)
+        insumos = get_insumos_para_partidas(conn, solo_ids) if solo_ids else []
+    else:
+        insumos = get_insumos_proyecto(conn, pid)
     conn.close()
     return ('<h2>Relación de Insumos</h2>\n'
             + _html_insumos_bloque(pid, proy, insumos))
@@ -3979,7 +3984,11 @@ def _html_resumen_ejecutivo(pid: int, proy: dict, items: list, totales: dict) ->
     sym = _moneda_simbolo(proy.get('moneda') or 'Soles')
     dec = get_decimales_ppto()
     conn = get_db()
-    insumos = get_insumos_proyecto(conn, pid)
+    if proy.get('_sub_filtro'):     # un solo sub-presupuesto (#77)
+        _ids = [e['partida']['id'] for e in items if not e['partida'].get('es_titulo')]
+        insumos = get_insumos_para_partidas(conn, _ids) if _ids else []
+    else:
+        insumos = get_insumos_proyecto(conn, pid)
     conn.close()
 
     # Totales por tipo
@@ -4607,6 +4616,8 @@ class _PdfRenderer:
         sub = getattr(self, '_sub_pagina', None)
         if sub:
             return sub
+        if self.proyecto.get('_sub_filtro'):      # reporte de un solo sub (#77)
+            return self.proyecto['_sub_filtro']
         if self._varios_subs is None:
             pid = self.proyecto.get('id')
             self._varios_subs = bool(pid and subpresupuestos_de(pid))
@@ -4720,7 +4731,9 @@ class _PdfRenderer:
         try:
             from core.database import calcular_totales
             pid = proy.get('id')
-            if pid is not None:
+            if proy.get('_total_filtro') is not None:     # un solo sub (#77)
+                monto_total_txt = f"{sym} {_fmt(proy['_total_filtro'], dec)}"
+            elif pid is not None:
                 _, tot = calcular_totales(int(pid))
                 monto_total_txt = f"{sym} {_fmt(tot.get('total', 0), dec)}"
         except Exception:
@@ -5613,13 +5626,13 @@ def filtrar_items_por_pids(items: list, solo_pids) -> list:
 
 
 @con_moneda_del_proyecto
-def _build_html_for(tipo: str, pid: int, solo_pids=None) -> tuple[str, str, dict]:
-    titulo, body, proy = _build_html_de_fabrica(tipo, pid, solo_pids)
+def _build_html_for(tipo: str, pid: int, solo_pids=None, sub=None) -> tuple[str, str, dict]:
+    titulo, body, proy = _build_html_de_fabrica(tipo, pid, solo_pids, sub=sub)
     nombre = ((get_formato(pid).get('_tema') or {}).get('nombres') or {}).get(tipo)
     return (nombre if nombre and not solo_pids else titulo), body, proy
 
 
-def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None) -> tuple[str, str, dict]:
+def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None, sub=None) -> tuple[str, str, dict]:
     """Devuelve (titulo, body_html, proy) para el tipo de reporte solicitado.
 
     `solo_pids` restringe el reporte a un subconjunto de partidas (impresión
@@ -5638,6 +5651,15 @@ def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None) -> tuple[str, st
                      if not e['partida'].get('es_titulo'))
         totales = {'cd': cd_sel, 'gf': 0, 'utilidad': 0,
                    'subtotal': cd_sel, 'igv': 0, 'total': cd_sel}
+
+    # Un solo sub-presupuesto (issue #77): sus partidas, su CD con el pie del
+    # proyecto y su nombre en el encabezado. Ver `core.reporte_sub`.
+    if sub is not None and tipo in _RS.TIPOS_PDF:
+        items, totales, proy = _RS.aplicar(pid, proy, items, sub)
+        if tipo in ('insumos', 'insumos_sub'):
+            return ('Relación de Insumos',
+                    _html_insumos(pid, proy, solo_ids=_RS.ids_hoja(items)),
+                    proy)
 
     if tipo == 'memoria_descriptiva':
         return ('Memoria Descriptiva',
@@ -5802,10 +5824,12 @@ def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None) -> tuple[str, st
 @con_moneda_del_proyecto
 def _especificaciones_chunked(pid: int, with_cover: bool,
                                   paper: str = 'A4', orient: str = 'portrait',
-                                  solo_pids=None):
+                                  solo_pids=None, sub=None):
     """Helper común para especificaciones: prepara proy + chunks + renderer."""
     proy = _proyecto_info(pid)
     items, _ = calcular_totales(pid)
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        items, _, proy = _RS.aplicar(pid, proy, items, sub)
     if solo_pids:
         # Impresión de la selección del árbol: sin este filtro, el camino
         # chunked imprimía las especificaciones del proyecto ENTERO aunque
@@ -5826,20 +5850,22 @@ def _especificaciones_chunked(pid: int, with_cover: bool,
 @con_moneda_del_proyecto
 def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
                   paper: str = 'A4', orient: str = 'portrait',
-                  solo_pids=None) -> io.BytesIO:
+                  solo_pids=None, sub=None) -> io.BytesIO:
     """Genera un PDF en memoria para el tipo y proyecto dado.
 
     `solo_pids` restringe el reporte a esas partidas (ver `_build_html_for`).
+    `sub` lo restringe a un sub-presupuesto (`core.reporte_sub`, issue #77).
     """
     _BUILD_HTML_PAPER['paper'] = paper
     _BUILD_HTML_PAPER['orient'] = orient
     if tipo == 'especificaciones':
         prep = _especificaciones_chunked(pid, with_cover, paper=paper,
-                                         orient=orient, solo_pids=solo_pids)
+                                         orient=orient, solo_pids=solo_pids,
+                                         sub=sub)
         if prep is not None:
             renderer, title_html, chunks = prep
             return renderer.render_chunks_to_buffer(title_html, chunks)
-    titulo, body, proy = _build_html_for(tipo, pid, solo_pids)
+    titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient)
     return renderer.render_to_buffer(body)
@@ -5850,7 +5876,7 @@ def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
                           with_cover: bool = True,
                           paper: str = 'A4', orient: str = 'portrait',
                           pie_offset: int = 0, pie_total: int | None = None,
-                          solo_pids=None):
+                          solo_pids=None, sub=None):
     """Genera un PDF y lo guarda en disco.
 
     `pie_offset` / `pie_total` permiten numeración continua cuando este PDF
@@ -5859,25 +5885,29 @@ def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
     """
     _BUILD_HTML_PAPER['paper'] = paper
     _BUILD_HTML_PAPER['orient'] = orient
+    _pids_fichas = solo_pids        # fichas adjuntas: solo las del sub (#77)
+    if tipo == 'especificaciones' and sub is not None and not solo_pids:
+        _pids_fichas = _RS.ids_partidas(pid, sub) or [0]   # [] = «todas»
     if tipo == 'especificaciones':
         prep = _especificaciones_chunked(pid, with_cover, paper=paper,
-                                         orient=orient, solo_pids=solo_pids)
+                                         orient=orient, solo_pids=solo_pids,
+                                         sub=sub)
         if prep is not None:
             renderer, title_html, chunks = prep
             renderer.pie_offset = int(pie_offset or 0)
             renderer.pie_total  = int(pie_total) if pie_total else None
             renderer.render_chunks_to_file(title_html, chunks, out_path)
             _anexar_fichas_especificaciones(pid, out_path, pie_offset, pie_total,
-                                            solo_pids=solo_pids)
+                                            solo_pids=_pids_fichas)
             return
-    titulo, body, proy = _build_html_for(tipo, pid, solo_pids)
+    titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient,
                               pie_offset=pie_offset, pie_total=pie_total)
     renderer.render_to_file(body, out_path)
     if tipo == 'especificaciones':
         _anexar_fichas_especificaciones(pid, out_path, pie_offset, pie_total,
-                                        solo_pids=solo_pids)
+                                        solo_pids=_pids_fichas)
 
 
 def _anexar_fichas_especificaciones(pid: int, out_path: str,

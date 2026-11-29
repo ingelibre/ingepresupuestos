@@ -67,7 +67,7 @@ def _p(text: str, style: str = 'Default', bold: bool = False,
     return p
 
 
-def generar_odt_resumen_ejecutivo(pid: int, archivo: str) -> str:
+def generar_odt_resumen_ejecutivo(pid: int, archivo: str, sub=None) -> str:
     """Genera el Resumen Ejecutivo en ODT.
 
     Versión simplificada: usa el módulo `word_reports` y luego convierte
@@ -91,7 +91,7 @@ def generar_odt_resumen_ejecutivo(pid: int, archivo: str) -> str:
         raise RuntimeError(mensaje_instalacion())
     with tempfile.TemporaryDirectory() as tmp:
         docx_path = str(Path(tmp) / 'resumen.docx')
-        generar_word_resumen_ejecutivo(pid, docx_path)
+        generar_word_resumen_ejecutivo(pid, docx_path, sub=sub)
         # Convertir a ODT
         out_dir = str(Path(archivo).parent)
         result = subprocess.run(
@@ -112,7 +112,7 @@ def generar_odt_resumen_ejecutivo(pid: int, archivo: str) -> str:
         )
 
 
-def generar_odt_especificaciones(pid: int, archivo: str) -> str:
+def generar_odt_especificaciones(pid: int, archivo: str, sub=None) -> str:
     """Genera Especificaciones Técnicas en ODT (vía .docx → .odt)."""
     import shutil, subprocess, tempfile
     from pathlib import Path
@@ -124,7 +124,7 @@ def generar_odt_especificaciones(pid: int, archivo: str) -> str:
         raise RuntimeError(mensaje_instalacion())
     with tempfile.TemporaryDirectory() as tmp:
         docx_path = str(Path(tmp) / 'especificaciones.docx')
-        generar_word_especificaciones(pid, docx_path)
+        generar_word_especificaciones(pid, docx_path, sub=sub)
         out_dir = str(Path(archivo).parent)
         result = subprocess.run(
             [binario, '--headless', '--convert-to', 'odt',
@@ -237,11 +237,17 @@ def tipos_soportados() -> set[str]:
     return set(_GENERADORES.keys())
 
 
-def generar_odt(tipo: str, pid: int, archivo: str) -> str:
+def generar_odt(tipo: str, pid: int, archivo: str, sub=None) -> str:
     fn = _GENERADORES.get(tipo)
     if fn is None:
         raise NotImplementedError(
             f"ODT export para tipo «{tipo}» aún no implementado. "
             "Usa Word (.docx) que también abre en LibreOffice."
         )
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        if tipo not in _RS.TIPOS_WORD:
+            raise NotImplementedError(
+                f"ODT de un solo sub-presupuesto no disponible para «{tipo}».")
+        return fn(pid, archivo, sub=sub)
     return fn(pid, archivo)

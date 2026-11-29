@@ -1286,7 +1286,20 @@ def calcular_totales(proyecto_id, conn=None):
         items_con_total.append({'partida': dict(p), 'total': total})
 
     cd = sum(parciales.values())
+    totales = totales_de_cd(conn, proyecto_id, cd, proyecto)
+    if propia:
+        conn.close()
+    return items_con_total, totales
 
+
+def totales_de_cd(conn, proyecto_id, cd, proyecto=None) -> dict:
+    """`{cd, gf, utilidad, subtotal, igv, total}` aplicando el pie del
+    proyecto a un costo directo `cd`. Es la regla de `calcular_totales`; los
+    reportes de un solo sub-presupuesto (issue #77) la aplican al CD de ese
+    sub, igual que la tarjeta «Resumen de costos» de la pestaña Resumen."""
+    if proyecto is None:
+        proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?",
+                                (proyecto_id,)).fetchone()
     # El pie sale de `core.pie.calcular_pie`, su único cálculo (issue #3).
     # None = el proyecto nunca configuró su pie → fórmula simple con los
     # campos del proyecto. Si existe CUALQUIER línea (aunque todas estén
@@ -1309,9 +1322,7 @@ def calcular_totales(proyecto_id, conn=None):
         gf, utilidad = val.get('GG', 0.0), val.get('UTIL', 0.0)
         subtotal, igv = val['SUB'], val.get('IGV', 0.0)
 
-    if propia:
-        conn.close()
-    return items_con_total, {
+    return {
         'cd': cd, 'gf': gf, 'utilidad': utilidad,
         'subtotal': subtotal, 'igv': igv, 'total': total_obra
     }

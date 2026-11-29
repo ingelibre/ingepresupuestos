@@ -388,6 +388,8 @@ def _add_header_marca(doc: Document, proy: dict, titulo: str):
     r_tit.bold = True
 
     nombre = (proy.get('nombre') or '').strip()
+    if proy.get('_sub_filtro'):         # un solo sub-presupuesto (#77)
+        nombre = f"{nombre} — {proy['_sub_filtro']}"
     p_proy = cell_c.add_paragraph()
     p_proy.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_proy.paragraph_format.space_before = Pt(0)
@@ -603,7 +605,7 @@ def _guardar_doc(doc, archivo: str) -> None:
 
 
 @con_moneda_del_proyecto
-def generar_word_resumen_ejecutivo(pid: int, archivo: str) -> str:
+def generar_word_resumen_ejecutivo(pid: int, archivo: str, sub=None) -> str:
     """Genera el Resumen Ejecutivo en formato Word (.docx).
 
     Estructura espejo del PDF:
@@ -625,6 +627,9 @@ def generar_word_resumen_ejecutivo(pid: int, archivo: str) -> str:
     if not proy:
         raise ValueError(f"Proyecto {pid} no encontrado")
     items, totales = calcular_totales(pid)
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        items, totales, proy = _RS.aplicar(pid, proy, items, sub)
     sym = _moneda_simbolo(proy.get('moneda') or 'Soles')
     dec = get_decimales_ppto()
 
@@ -823,7 +828,12 @@ def generar_word_resumen_ejecutivo(pid: int, archivo: str) -> str:
     from core.database import get_insumos_proyecto
     from io import BytesIO
     conn = get_db()
-    insumos = get_insumos_proyecto(conn, pid)
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core.database import get_insumos_para_partidas
+        _ids = [e['partida']['id'] for e in items if not e['partida'].get('es_titulo')]
+        insumos = get_insumos_para_partidas(conn, _ids) if _ids else []
+    else:
+        insumos = get_insumos_proyecto(conn, pid)
     conn.close()
     tipo_total = {'MO': 0.0, 'MAT': 0.0, 'EQ': 0.0, 'SC': 0.0}
     for r_ins in insumos:
@@ -1086,7 +1096,7 @@ def _limpiar_html_spec(html: str) -> str:
 
 
 @con_moneda_del_proyecto
-def generar_word_especificaciones(pid: int, archivo: str) -> str:
+def generar_word_especificaciones(pid: int, archivo: str, sub=None) -> str:
     """Genera el reporte de Especificaciones Técnicas en .docx editable."""
     from core.database import get_db, calcular_totales
     conn = get_db()
@@ -1097,6 +1107,9 @@ def generar_word_especificaciones(pid: int, archivo: str) -> str:
     if not proy:
         raise ValueError(f"Proyecto {pid} no encontrado")
     items, _ = calcular_totales(pid)
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        items, _, proy = _RS.aplicar(pid, proy, items, sub)
 
     doc = Document()
     _aplicar_fuente_global(doc)
@@ -1767,7 +1780,7 @@ def generar_word_tdr(req_id: int, archivo: str) -> str:
     return archivo
 
 
-def generar_word(tipo: str, pid: int, archivo: str) -> str:
+def generar_word(tipo: str, pid: int, archivo: str, sub=None) -> str:
     """Genera un reporte Word. `tipo` es el código del reporte
     (resumen, presupuesto, acus, …). Por ahora solo `resumen` está
     soportado; los demás se irán agregando."""
@@ -1777,4 +1790,10 @@ def generar_word(tipo: str, pid: int, archivo: str) -> str:
             f"Word export para tipo «{tipo}» aún no implementado. "
             "Usa PDF para este reporte mientras tanto."
         )
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        if tipo not in _RS.TIPOS_WORD:
+            raise NotImplementedError(
+                f"Word de un solo sub-presupuesto no disponible para «{tipo}».")
+        return fn(pid, archivo, sub=sub)
     return fn(pid, archivo)

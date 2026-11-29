@@ -615,6 +615,8 @@ def _xlsx_header_pdf_style(ws, proyecto, titulo, n_cols, *, cols_partition=None)
     # LibreOffice se encargan del wrap natural. Calculamos n_lineas SOLO
     # para fijar la altura de la fila (sin esto, el viewer recorta).
     nombre = (proyecto['nombre'] or '').strip()
+    if isinstance(proyecto, dict) and proyecto.get('_sub_filtro'):   # #77
+        nombre = f"{nombre} — {proyecto['_sub_filtro']}"
     centro_w = sum(
         (ws.column_dimensions[get_column_letter(c)].width or 8)
         for c in range(C_START, C_END + 1)
@@ -757,7 +759,7 @@ def _xlsx_encabezado(ws, proyecto, titulo, n_cols):
 # ─── EXCEL: Presupuesto ───────────────────────────────────────────────────────
 
 @con_moneda_del_proyecto
-def exportar_presupuesto(proyecto_id):
+def exportar_presupuesto(proyecto_id, sub=None):
     """Export Excel del reporte de Presupuesto — espejo visual del PDF.
 
     Reglas de paridad con el PDF (`core/pdf_reports._html_presupuesto`):
@@ -780,6 +782,9 @@ def exportar_presupuesto(proyecto_id):
     pie      = _get_pie(conn, proyecto_id)
     items, totales = calcular_totales(proyecto_id)
     conn.close()
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        items, totales, proyecto = _RS.aplicar(proyecto_id, proyecto, items, sub)
 
     # ── Paleta (mirror PDF) ─────────────────────────────────────────────────
     C_ORANGE      = 'F37329'
@@ -1176,7 +1181,7 @@ def exportar_presupuesto(proyecto_id):
 # ─── EXCEL: ACUs ──────────────────────────────────────────────────────────────
 
 @con_moneda_del_proyecto
-def exportar_acus(proyecto_id):
+def exportar_acus(proyecto_id, sub=None):
     """Export Excel del reporte ACU — espejo visual del PDF.
 
     Espejo de `core/pdf_reports._html_acus`:
@@ -1199,6 +1204,10 @@ def exportar_acus(proyecto_id):
         "SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 ORDER BY item",
         (proyecto_id,)
     ).fetchall()
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        partidas = [p for p in partidas if _RS.es_del_sub(p, sub)]
+        proyecto = _RS.proy_del_sub(proyecto, proyecto_id, sub)
 
     # ── Paleta (mirror PDF) ─────────────────────────────────────────────────
     C_SLATE_900 = '1F2A38'
@@ -1496,7 +1505,7 @@ def exportar_acus(proyecto_id):
 # ─── EXCEL: Listado de insumos ────────────────────────────────────────────────
 
 @con_moneda_del_proyecto
-def exportar_insumos(proyecto_id, por_sub: bool = False):
+def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
     """Export Excel del reporte Insumos — espejo visual del PDF `_html_insumos`.
 
     - Header 3 zonas + nombre proyecto full-width.
@@ -1516,7 +1525,15 @@ def exportar_insumos(proyecto_id, por_sub: bool = False):
     # incluye overhead `%MO`/`%MAT` y aplica distribución proporcional al
     # parcial de cada partida → sum(insumos) ≈ CD exactamente.
     solo_monto = _herramientas_solo_monto()
-    insumos = _get_ins(conn, proyecto_id)
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        from core.database import get_insumos_para_partidas as _get_ins_p
+        _ids_sub = _RS.ids_partidas(proyecto_id, sub)
+        insumos = _get_ins_p(conn, _ids_sub) if _ids_sub else []
+        proyecto = _RS.proy_del_sub(proyecto, proyecto_id, sub)
+        por_sub = False
+    else:
+        insumos = _get_ins(conn, proyecto_id)
     conn.close()
     _orden_tipo = {'MO': 0, 'MAT': 1, 'EQ': 2, 'SC': 3}
     insumos = sorted(insumos, key=lambda r: (_orden_tipo.get(r['tipo'], 99),
@@ -1798,7 +1815,7 @@ def exportar_insumos(proyecto_id, por_sub: bool = False):
 
 # ─── EXCEL: Metrados ──────────────────────────────────────────────────────────
 
-def _hoja_metrados(wb, proyecto_id):
+def _hoja_metrados(wb, proyecto_id, sub=None):
     """Hoja "Metrados" del Excel — espejo visual del PDF `_html_metrados`.
 
     - Header 3 zonas + nombre proyecto full-width.
@@ -1812,6 +1829,10 @@ def _hoja_metrados(wb, proyecto_id):
     todas    = conn.execute(
         "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
     ).fetchall()
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        todas = [p for p in todas if _RS.es_del_sub(p, sub)]
+        proyecto = _RS.proy_del_sub(proyecto, proyecto_id, sub)
     # Excluir partidas con acero (exclusivas de la hoja de acero)
     acero_ids = {r['partida_id'] for r in conn.execute(
         "SELECT DISTINCT partida_id FROM acero_detalle WHERE partida_id IN "
@@ -2044,7 +2065,7 @@ def _hoja_metrados(wb, proyecto_id):
 
 # ─── EXCEL: Metrados de Acero ────────────────────────────────────────────────
 
-def _hoja_acero_metrados(wb, proyecto_id):
+def _hoja_acero_metrados(wb, proyecto_id, sub=None):
     """Hoja "Acero" del Excel — espejo visual del PDF (rama de aceros en `_html_metrados`).
 
     - Header 3 zonas + nombre proyecto full-width.
@@ -2058,6 +2079,10 @@ def _hoja_acero_metrados(wb, proyecto_id):
     todas    = conn.execute(
         "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
     ).fetchall()
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        from core import reporte_sub as _RS
+        todas = [p for p in todas if _RS.es_del_sub(p, sub)]
+        proyecto = _RS.proy_del_sub(proyecto, proyecto_id, sub)
     acero_ids = {r['partida_id'] for r in conn.execute(
         "SELECT DISTINCT partida_id FROM acero_detalle WHERE partida_id IN "
         "(SELECT id FROM partidas_ppto WHERE proyecto_id=?)", (proyecto_id,)
@@ -2591,11 +2616,11 @@ def exportar_valorizacion(val_id):
 
 
 @con_moneda_del_proyecto
-def exportar_metrados(proyecto_id):
+def exportar_metrados(proyecto_id, sub=None):
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
-    _hoja_metrados(wb, proyecto_id)
-    _hoja_acero_metrados(wb, proyecto_id)  # solo crea hoja si hay datos de acero
+    _hoja_metrados(wb, proyecto_id, sub=sub)
+    _hoja_acero_metrados(wb, proyecto_id, sub=sub)  # solo si hay datos de acero
     buf = io.BytesIO()
     _guardar_libro(wb, buf)
     buf.seek(0)

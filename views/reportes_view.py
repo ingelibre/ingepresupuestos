@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import pdf_reports, word_reports, odt_reports, ods_reports
+from core import reporte_sub
 from utils.icons import icon
 from utils.i18n import tr, N_
 
@@ -361,10 +362,11 @@ class _PdfWorker(QThread):
     finished_ok = Signal(str)        # path al PDF temporal
     failed      = Signal(str)        # mensaje de error
 
-    def __init__(self, tipo: str, pid: int, parent=None):
+    def __init__(self, tipo: str, pid: int, parent=None, sub=None):
         super().__init__(parent)
         self.tipo = tipo
         self.pid  = pid
+        self.sub  = sub          # un solo sub-presupuesto (#77) o None
 
     def run(self):
         try:
@@ -377,7 +379,7 @@ class _PdfWorker(QThread):
             # se insertan mini-portadas para separar las secciones.
             with_cover = (self.tipo == 'completo')
             pdf_reports.generar_pdf_archivo(self.tipo, self.pid, tmp.name,
-                                              with_cover=with_cover)
+                                              with_cover=with_cover, sub=self.sub)
             self.finished_ok.emit(tmp.name)
         except Exception as e:
             import traceback
@@ -598,6 +600,7 @@ class ReportesView(QWidget):
         self._lbl_titulo = QLabel(tr("Vista previa"))
         self._lbl_titulo.setStyleSheet(f"color:{SLATE_900}; font-size:13px; font-weight:600;")
         sl.addWidget(self._lbl_titulo)
+        self._build_selector_sub(sl)
 
         # Opciones específicas por tipo de reporte (visibles según contexto)
         from PySide6.QtWidgets import QComboBox, QCheckBox
@@ -826,6 +829,93 @@ class ReportesView(QWidget):
         cont.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         return cont
 
+    # ─── Reporte de un solo sub-presupuesto (issue #77) ──────────────────────
+
+    def _build_selector_sub(self, layout):
+        """«Sub-presupuesto: Todos / <cada uno>». Solo con más de uno."""
+        self._lbl_sub = QLabel(tr("Sub-presupuesto") + ":")
+        self._lbl_sub.setStyleSheet(
+            f"color:{SLATE_500}; font-size:11px; padding-left:14px;")
+        self._cmb_sub = QComboBox()
+        self._cmb_sub.setStyleSheet(
+            "QComboBox { min-height:0; padding:2px 8px; font-size:11px;"
+            f" border:1px solid {SLATE_100}; border-radius:4px;"
+            f" background:white; color:{SLATE_700}; }}"
+            f"QComboBox::drop-down {{ border:none; width:18px; }}")
+        self._cmb_sub.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self._cmb_sub.setMaximumWidth(260)
+        self._cmb_sub.addItem(tr("Todos"), None)
+        try:
+            subs = pdf_reports.subpresupuestos_de(self.pid)
+        except Exception:
+            subs = []
+        for s in subs:
+            self._cmb_sub.addItem(s['nombre'], reporte_sub.clave(s['id']))
+            self._cmb_sub.setItemData(self._cmb_sub.count() - 1, s['nombre'],
+                                      Qt.ToolTipRole)
+        self._tip_sub = tr(
+            "Saca el reporte con las partidas de un solo sub-presupuesto: "
+            "su nombre en el encabezado y su costo directo con el pie del "
+            "proyecto.")
+        self._cmb_sub.setToolTip(self._tip_sub)
+        # Nota cuando el reporte a la vista no se puede filtrar.
+        self._lbl_sub_nota = QLabel(tr("(todo el proyecto)"))
+        self._lbl_sub_nota.setStyleSheet(
+            f"color:{ORANGE_DARK}; font-size:11px; font-style:italic;")
+        self._lbl_sub_nota.setVisible(False)
+        self._cmb_sub.currentIndexChanged.connect(self._on_sub_cambiado)
+        for w in (self._lbl_sub, self._cmb_sub):
+            w.setVisible(bool(subs))
+            layout.addWidget(w)
+        layout.addWidget(self._lbl_sub_nota)
+
+    def _sub_seleccionado(self):
+        """Lo elegido en el selector (None = Todos), aplique o no al reporte."""
+        cmb = getattr(self, '_cmb_sub', None)
+        if cmb is None or cmb.isHidden():
+            return None
+        return cmb.currentData()
+
+    def _sub_elegido(self):
+        """El sub-presupuesto con el que sale el reporte a la vista: None si
+        se eligió «Todos» o si este reporte es siempre del proyecto entero."""
+        if self._tipo_actual not in reporte_sub.TIPOS_PDF:
+            return None
+        return self._sub_seleccionado()
+
+    def _on_sub_cambiado(self, _i: int):
+        if self._tipo_actual:
+            self._actualizar_visibilidad_export(self._tipo_actual)
+            if self._tipo_actual in reporte_sub.TIPOS_PDF:
+                self._regenerar_preview()
+
+    def _aplicar_sub_a_botones(self, codigo: str):
+        """Con un sub elegido: el selector se apaga en los reportes que son
+        del proyecto entero (el Completo incluido), y Excel/ODS/Word/ODT se
+        apagan donde esa salida no sabe filtrar, con un tooltip que lo dice."""
+        sub = self._sub_seleccionado()
+        filtra = codigo in reporte_sub.TIPOS_PDF
+        if codigo == 'completo':
+            nota = tr("El Reporte Completo es siempre del proyecto entero: "
+                      "para un solo sub-presupuesto, saca cada reporte por separado.")
+        else:
+            nota = tr("Este reporte es siempre del proyecto entero.")
+        self._cmb_sub.setEnabled(filtra)
+        self._cmb_sub.setToolTip(self._tip_sub if filtra else nota)
+        self._lbl_sub_nota.setVisible(sub is not None and not filtra)
+        self._lbl_sub_nota.setToolTip(nota)
+        aviso = tr("Esta salida no sale por sub-presupuesto. Usa PDF, o elige "
+                   "«Todos» en Sub-presupuesto.")
+        for btn, tipos in ((self._btn_xlsx, reporte_sub.TIPOS_EXCEL),
+                           (self._btn_ods, reporte_sub.TIPOS_EXCEL),
+                           (self._btn_word, reporte_sub.TIPOS_WORD),
+                           (self._btn_odt, reporte_sub.TIPOS_WORD)):
+            if not hasattr(btn, '_tip_base'):
+                btn._tip_base = btn.toolTip()
+            ok = sub is None or not filtra or codigo in tipos
+            btn.setEnabled(ok)
+            btn.setToolTip(btn._tip_base if ok else aviso)
+
     def _mk_subtbtn(self, text: str, tooltip: str = '') -> QToolButton:
         b = QToolButton()
         b.setText(text)
@@ -1042,6 +1132,8 @@ class ReportesView(QWidget):
                 self._chk_unahoja.setVisible(en_cron_tabular)
             except Exception:
                 pass
+        if hasattr(self, '_cmb_sub'):
+            self._aplicar_sub_a_botones(codigo)
 
     def _orden_secciones(self) -> list[str]:
         """Códigos de sección del Completo en el ORDEN DE LAS TARJETAS del
@@ -1200,7 +1292,8 @@ class ReportesView(QWidget):
                 self._on_pdf_falla(f"{type(e).__name__}: {e}")
             return
 
-        self._worker = _PdfWorker(self._tipo_actual, self.pid, parent=self)
+        self._worker = _PdfWorker(self._tipo_actual, self.pid, parent=self,
+                                  sub=self._sub_elegido())
         self._worker.finished_ok.connect(self._on_pdf_listo)
         self._worker.failed.connect(self._on_pdf_falla)
         self._worker.start()
@@ -1584,6 +1677,8 @@ class ReportesView(QWidget):
         """Nombre sugerido: `<tipo>_<obra resumida>.<ext>`."""
         tipo = self._tipo_actual or 'reporte'
         obra = self._resumen_nombre_obra()
+        if self._sub_elegido() is not None:      # un solo sub-presupuesto (#77)
+            obra = f"{self._safe_name(self._cmb_sub.currentText(), 3)}_{obra}"
         return f"{tipo}_{obra}.{ext}"
 
     def _dir_descargas(self) -> str:
@@ -1725,7 +1820,7 @@ class ReportesView(QWidget):
                 'presupuesto':      exportar_presupuesto,
                 'acus':             exportar_acus,
                 'insumos':          exportar_insumos,
-                'insumos_sub':      lambda pid: exportar_insumos(pid, por_sub=True),
+                'insumos_sub':      lambda pid, **k: exportar_insumos(pid, por_sub=True, **k),
                 'metrados':         exportar_metrados,
                 'gastos_generales': exportar_gastos_generales,
                 'completo':         exportar_reporte_completo,
@@ -1734,7 +1829,8 @@ class ReportesView(QWidget):
                 QMessageBox.warning(self, tr("Reportes"),
                                     tr("Excel no disponible para este tipo de reporte."))
                 return
-            buf = fn(self.pid)
+            sub = self._sub_elegido()
+            buf = fn(self.pid) if sub is None else fn(self.pid, sub=sub)
             with open(path, 'wb') as f:
                 f.write(buf.getvalue())
             QMessageBox.information(self, tr("Reportes"), tr("Guardado en:\n{path}").format(path=path))
@@ -1766,7 +1862,8 @@ class ReportesView(QWidget):
                                             tr("Guardado en:\n{path}").format(path=path))
                 return
             from core import word_reports
-            word_reports.generar_word(self._tipo_actual, self.pid, path)
+            word_reports.generar_word(self._tipo_actual, self.pid, path,
+                                      sub=self._sub_elegido())
             QMessageBox.information(self, tr("Reportes"), tr("Guardado en:\n{path}").format(path=path))
         except NotImplementedError as e:
             QMessageBox.warning(self, tr("Reportes"),
@@ -1829,7 +1926,8 @@ class ReportesView(QWidget):
                                             tr("Guardado en:\n{path}").format(path=path))
                 return
             from core import odt_reports
-            odt_reports.generar_odt(self._tipo_actual, self.pid, path)
+            odt_reports.generar_odt(self._tipo_actual, self.pid, path,
+                                    sub=self._sub_elegido())
             QMessageBox.information(self, tr("Reportes"), tr("Guardado en:\n{path}").format(path=path))
         except NotImplementedError as e:
             QMessageBox.warning(self, tr("Reportes"),
@@ -1894,7 +1992,8 @@ class ReportesView(QWidget):
                                             tr("Guardado en:\n{path}").format(path=path))
                 return
             from core import ods_reports
-            ods_reports.generar_ods(self._tipo_actual, self.pid, path)
+            ods_reports.generar_ods(self._tipo_actual, self.pid, path,
+                                    sub=self._sub_elegido())
             QMessageBox.information(self, tr("Reportes"), tr("Guardado en:\n{path}").format(path=path))
         except NotImplementedError as e:
             QMessageBox.warning(self, tr("Reportes"),

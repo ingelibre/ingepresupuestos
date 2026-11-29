@@ -112,7 +112,19 @@ def tipos_soportados() -> set[str]:
     return set(_GENERADORES.keys())
 
 
-def generar_ods(tipo: str, pid: int, archivo: str) -> str:
+def generar_ods(tipo: str, pid: int, archivo: str, sub=None) -> str:
+    if sub is not None:             # un solo sub-presupuesto (#77)
+        fn_x = {
+            'presupuesto': exporter.exportar_presupuesto,
+            'acus':        exporter.exportar_acus,
+            'insumos':     exporter.exportar_insumos,
+            'insumos_sub': exporter.exportar_insumos,
+            'metrados':    exporter.exportar_metrados,
+        }.get(tipo)
+        if fn_x is None:
+            raise NotImplementedError(
+                f"ODS de un solo sub-presupuesto no disponible para «{tipo}».")
+        return _generar_via_xlsx(lambda p: fn_x(p, sub=sub), pid, archivo, tipo)
     fn = _GENERADORES.get(tipo)
     if fn is None:
         raise NotImplementedError(
