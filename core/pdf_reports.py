@@ -4417,19 +4417,38 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         return int(y // lh)
 
     def alto_fila(tabla, r):
-        top = lay.blockBoundingRect(
-            tabla.cellAt(r, 0).firstCursorPosition().block()).top()
-        bot = top
+        # El arriba de la fila es el de su celda más alta, no solo el de la
+        # primera: si una celda ya pasó a la hoja siguiente, la fila sigue
+        # empezando en la anterior.
+        top = bot = None
         for c in range(tabla.columns()):
             cel = tabla.cellAt(r, c)
-            bot = max(bot, lay.blockBoundingRect(
-                cel.lastCursorPosition().block()).bottom())
+            a = lay.blockBoundingRect(cel.firstCursorPosition().block()).top()
+            z = lay.blockBoundingRect(cel.lastCursorPosition().block()).bottom()
+            top = a if top is None else min(top, a)
+            bot = z if bot is None else max(bot, z)
         return top, bot
 
     def saltar_bloque(cursor):
         bf = cursor.blockFormat()
         bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
         cursor.setBlockFormat(bf)
+
+    def saltar_fila(tabla, r):
+        # El salto va en la primera celda (Ítem+Descripción). Qt mueve SOLO
+        # esa celda a la hoja siguiente; las demás (el monto del título) se
+        # quedaban arriba, al pie de la hoja anterior. Alineadas abajo, bajan
+        # con ella: la fila se ve entera en la hoja nueva. (Poner el salto en
+        # todas las celdas tampoco sirve: Qt baja la fila entera y luego
+        # vuelve a saltar, dejando una hoja casi en blanco.)
+        saltar_bloque(tabla.cellAt(r, 0).firstCursorPosition())
+        for c in range(1, tabla.columns()):
+            cel = tabla.cellAt(r, c)
+            if cel.column() != c:           # parte de una celda combinada
+                continue
+            cf = cel.format().toTableCellFormat()
+            cf.setVerticalAlignment(QTextCharFormat.AlignBottom)
+            cel.setFormat(cf)
 
     def saltar_tabla(tabla):
         f = tabla.format()
@@ -4513,7 +4532,7 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             reglas.append((
                 t.cellAt(r0, 0).firstPosition(),
                 lambda t=t, a=r0, z=r + 1: (alto_fila(t, a)[0], alto_fila(t, z)[1]),
-                lambda t=t, a=r0: saltar_bloque(t.cellAt(a, 0).firstCursorPosition())))
+                lambda t=t, a=r0: saltar_fila(t, a)))
 
     reglas.sort(key=lambda x: x[0])
     saltos = 0
