@@ -142,7 +142,7 @@ def usos_unidad(conn, unidad: str) -> list[dict]:
                     'recurso_id': None, 'subpartida': False, 'n': 1})
     for r in conn.execute(
             """SELECT p.id, p.proyecto_id, pr.nombre, pr.estado, p.item, p.descripcion,
-                      COALESCE(p.es_subanalisis, 0) AS sub
+                      COALESCE(p.es_subanalisis, 0) AS sub  -- sub-partidas: incluidas
                FROM partidas p JOIN proyectos pr ON pr.id = p.proyecto_id
                WHERE p.unidad = ? ORDER BY pr.nombre, p.proyecto_id, p.item""",
             (unidad,)):
@@ -183,7 +183,7 @@ def usos_cu(conn, cu_id: int) -> list[dict]:
     out = []
     for r in conn.execute(
             """SELECT p.id, p.proyecto_id, pr.nombre, pr.estado, p.item, p.descripcion,
-                      p.unidad, COALESCE(p.es_subanalisis, 0) AS sub
+                      p.unidad, COALESCE(p.es_subanalisis, 0) AS sub  -- sub-partidas: incluidas
                FROM partidas p JOIN proyectos pr ON pr.id = p.proyecto_id
                WHERE p.es_titulo = 0 AND TRIM(_norm(p.descripcion)) = ?
                ORDER BY pr.nombre, p.proyecto_id, p.item""", (desc,)):
