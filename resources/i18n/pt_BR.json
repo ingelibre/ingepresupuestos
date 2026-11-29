@@ -3296,5 +3296,6 @@
  "poner separadores": "inserir separadores",
  "No hay clave API configurada.": "Nenhuma chave de API configurada.",
  "Imprimir 1 partida…": "Imprimir 1 serviço…",
- "Imprimir {n} partidas…": "Imprimir {n} serviços…"
+ "Imprimir {n} partidas…": "Imprimir {n} serviços…",
+ "Solo un título puede tener partidas dentro.": "Somente uma etapa pode conter serviços."
 }

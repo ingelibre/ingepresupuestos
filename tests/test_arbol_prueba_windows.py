@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Marco Sumari
+# This file is part of IngePresupuestos — https://ingepresupuestos.com
+# Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
+"""Fallos del árbol del presupuesto vistos en la prueba en Windows con
+teclado y ratón de verdad (29 nov 2026, 3.2.6).
+
+Corre con:  QT_QPA_PLATFORM=offscreen venv/bin/python3 -m pytest -q tests/test_arbol_prueba_windows.py
+
+1. Soltar una partida SOBRE otra partida la anidaba como hija (KIT pasó a
+   01.03.01 bajo MOVILIZACIÓN) y el título 01 dejaba de cuadrar con el total
+   de arriba. Una partida no tiene hijos: solo los títulos.
+
+Usa una COPIA temporal del seed y una ProyectoView real en `offscreen`.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import Qt, QPoint                       # noqa: E402
+from PySide6.QtGui import QDragMoveEvent                    # noqa: E402
+from PySide6.QtWidgets import QAbstractItemView, QApplication  # noqa: E402
+
+import core.database as d                                   # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+PID = 397  # PLAZA PRINCIPAL DE YANQUE (01 → 01.01…01.07 partidas)
+MOVILIZACION = 24272   # 01.03
+KIT = 24276            # 01.07, 4 500.00
+TITULO_01 = 24269
+
+SEED = os.path.join(os.path.dirname(__file__), '..', 'presupuestos_seed.db')
+_fd, _tmpdb = tempfile.mkstemp(suffix='_arbol_windows_test.db')
+os.close(_fd)
+
+
+def _bd_fresca():
+    shutil.copy(SEED, _tmpdb)
+    d.DB_PATH = _tmpdb
+    d.init_db()
+    conn = d.get_db()
+    conn.execute("UPDATE proyectos SET estado='elaboracion' WHERE id=?", (PID,))
+    conn.commit()
+    conn.close()
+
+
+_bd_fresca()
+
+from views.proyecto_view import ProyectoView, sacar_de_partida   # noqa: E402
+from models.usuario import Usuario                         # noqa: E402
+
+
+def _vista(mostrar=False) -> ProyectoView:
+    _bd_fresca()
+    v = ProyectoView(PID, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    if mostrar:
+        v.resize(1500, 1000)
+        v.show()
+        _app.processEvents()
+    return v
+
+
+def _item_de(pid_part: int) -> str:
+    conn = d.get_db()
+    row = conn.execute("SELECT item FROM partidas WHERE id=?", (pid_part,)).fetchone()
+    conn.close()
+    return row[0]
+
+
+def _indicador_al_arrastrar(v, arrastrado, destino, dy) -> object:
+    """Dónde mostraría Qt el indicador al arrastrar `arrastrado` a `dy` px
+    del borde superior de la fila `destino`. Un QDragMoveEvent sintético no
+    trae `source()`, y en InternalMove Qt lo rechaza: para medir la posición
+    se pasa a DragDrop solo durante la prueba (el cálculo es el mismo)."""
+    t = v.tree
+    t.setDragDropMode(QAbstractItemView.DragDrop)
+    try:
+        mime = t.model().mimeData([t.indexFromItem(arrastrado)])
+        r = t.visualItemRect(destino)
+        ev = QDragMoveEvent(QPoint(r.center().x(), r.top() + dy), Qt.MoveAction,
+                            mime, Qt.LeftButton, Qt.NoModifier)
+        t.dragMoveEvent(ev)
+        assert ev.isAccepted()
+        return t.dropIndicatorPosition()
+    finally:
+        t.setDragDropMode(QAbstractItemView.InternalMove)
+
+
+# ── 1. Una partida no tiene hijos ────────────────────────────────────────────
+
+def test_soltar_sobre_una_partida_la_deja_encima_o_debajo_no_dentro():
+    v = _vista(mostrar=True)
+    kit, mov = v._id_to_item[KIT], v._id_to_item[MOVILIZACION]
+    alto = v.tree.visualItemRect(mov).height()
+    P = QAbstractItemView.DropIndicatorPosition
+    assert _indicador_al_arrastrar(v, kit, mov, alto // 2 - 2) == P.AboveItem
+    assert _indicador_al_arrastrar(v, kit, mov, alto // 2 + 2) == P.BelowItem
+    assert not (mov.flags() & Qt.ItemIsDropEnabled)
+    v.deleteLater()
+
+
+def test_soltar_sobre_un_titulo_si_anida():
+    v = _vista(mostrar=True)
+    kit, tit = v._id_to_item[KIT], v._id_to_item[24277]   # 02 TRABAJOS PRELIMINARES
+    alto = v.tree.visualItemRect(tit).height()
+    P = QAbstractItemView.DropIndicatorPosition
+    assert _indicador_al_arrastrar(v, kit, tit, alto // 2) == P.OnItem
+    assert tit.flags() & Qt.ItemIsDropEnabled
+    v.deleteLater()
+
+
+def test_si_algo_queda_dentro_de_una_partida_sale_como_hermana_debajo():
+    """Red del `dropEvent`: lo arrastrado que acabe dentro de una partida
+    pasa a hermana justo debajo de ella y se renumera."""
+    v = _vista()
+    kit, mov = v._id_to_item[KIT], v._id_to_item[MOVILIZACION]
+    padre = kit.parent()
+    padre.takeChild(padre.indexOfChild(kit))
+    mov.addChild(kit)                 # lo que hacía Qt al soltar «sobre»
+    assert sacar_de_partida(kit)
+    assert kit.parent() is v._id_to_item[TITULO_01]
+    assert padre.indexOfChild(kit) == padre.indexOfChild(mov) + 1
+    v.tree._renumerar()
+    assert _item_de(KIT) == '01.04'
+    assert _item_de(MOVILIZACION) == '01.03'
+    v.deleteLater()
+
+
+def test_bajar_de_nivel_bajo_una_partida_no_la_anida():
+    v = _vista()
+    kit = v._id_to_item[KIT]          # su hermano anterior, 01.06, es partida
+    v.tree.setCurrentItem(kit)
+    kit.setSelected(True)
+    v._bajar_nivel()
+    assert _item_de(KIT) == '01.07'
+    v.deleteLater()
+
+
+def test_una_partida_con_hijas_de_una_bd_antigua_suma_en_su_titulo():
+    """BD de antes con KIT como 01.03.01 bajo la partida 01.03: el total de
+    arriba y los reportes (por prefijo) cuentan a KIT, el título también."""
+    _bd_fresca()
+    conn = d.get_db()
+    conn.execute("UPDATE partidas SET item='01.03.01', nivel=3 WHERE id=?", (KIT,))
+    conn.commit()
+    conn.close()
+    v = ProyectoView(PID, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    kit, mov = v._id_to_item[KIT], v._id_to_item[MOVILIZACION]
+    assert kit.parent() is mov        # no se migra nada: se ve como está
+    esperado = sum(d.parcial_wysiwyg(r['metrado'], r['precio_unitario'])
+                   for r in _filas_01())
+    assert abs(esperado - 38375.63) < 0.01
+    from views.proyecto_view import _parcial_nodo
+    titulo = v._id_to_item[TITULO_01]
+    assert abs(_parcial_nodo(titulo) - esperado) < 0.01
+    assert abs(v._calcular_totales_titulos(titulo) - esperado) < 0.01
+    # Lo mismo que el subtotal por prefijo de `calcular_totales` (reportes).
+    items, _tot = d.calcular_totales(PID)
+    fila = next(x for x in items if x['partida']['id'] == TITULO_01)
+    assert abs(float(fila['total']) - esperado) < 0.01, fila['total']
+    v.deleteLater()
+
+
+def _filas_01():
+    conn = d.get_db()
+    rows = conn.execute("SELECT metrado, precio_unitario FROM partidas"
+                        " WHERE proyecto_id=? AND item LIKE '01.%' AND es_titulo=0",
+                        (PID,)).fetchall()
+    conn.close()
+    return rows
+
+
+if __name__ == "__main__":
+    fallos = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            try:
+                fn()
+                print(f"  OK  {name}")
+            except AssertionError as e:
+                fallos += 1
+                print(f"  FAIL {name}: {e}")
+    if os.path.exists(_tmpdb):
+        os.unlink(_tmpdb)
+    sys.exit(1 if fallos else 0)

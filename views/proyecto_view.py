@@ -156,6 +156,22 @@ class _FilaNivelMenu(QLabel):
         super().mouseReleaseEvent(ev)
 
 
+def sacar_de_partida(it) -> bool:
+    """Si `it` cuelga de una PARTIDA (no de un título), lo pasa a hermano
+    justo debajo de ella, subiendo tantos niveles como haga falta. Solo los
+    títulos tienen hijos. Devuelve True si lo movió."""
+    movido = False
+    padre = it.parent()
+    while padre is not None and not padre.data(0, Qt.UserRole + 1):
+        abuelo = padre.parent()
+        contenedor = abuelo if abuelo is not None else it.treeWidget().invisibleRootItem()
+        padre.takeChild(padre.indexOfChild(it))
+        contenedor.insertChild(contenedor.indexOfChild(padre) + 1, it)
+        movido = True
+        padre = abuelo
+    return movido
+
+
 def profundidad_titulos(root) -> int:
     """Cuántos niveles de título anida el árbol (0 si no hay ninguno)."""
     max_prof = 0
@@ -177,9 +193,10 @@ def _clave_codigo(it):
 
 
 def _parcial_nodo(it) -> float:
+    hijos = sum(_parcial_nodo(it.child(i)) for i in range(it.childCount()))
     if it.data(0, Qt.UserRole + 1):
-        return sum(_parcial_nodo(it.child(i)) for i in range(it.childCount()))
-    return float(it.data(5, Qt.UserRole) or 0)
+        return hijos
+    return float(it.data(5, Qt.UserRole) or 0) + hijos
 
 
 def _texto_orden(it) -> str:
@@ -1248,8 +1265,23 @@ class _PresupuestoTree(QTreeWidget):
                              option.rect.bottom())
 
     def dropEvent(self, event):
-        """Acepta el drop y programa la renumeración."""
+        """Acepta el drop y programa la renumeración.
+
+        Una partida no tiene hijos: solo los títulos anidan. Las partidas
+        llegan sin `ItemIsDropEnabled` (`recargar_partidas`), así que Qt ya
+        no ofrece «sobre la fila» y decide por la mitad de la fila: encima o
+        debajo, como hermana. Antes soltar KIT sobre MOVILIZACIÓN la dejaba
+        en 01.03.01, el título 01 perdía sus 4 500 y no cuadraba con el total
+        de arriba (prueba en Windows, 29 nov 2026). Si aun así algo de lo
+        arrastrado termina dentro de una partida, se saca a hermana justo
+        debajo de ella (`sacar_de_partida`)."""
+        movidos = list(self.selectedItems())
         super().dropEvent(event)
+        for it in movidos:
+            try:
+                sacar_de_partida(it)
+            except RuntimeError:   # el ítem ya no existe
+                pass
         self._renumber_timer.start()
 
     # Orden de la vista (`ordenar_arbol`): mientras no sea None, el orden
@@ -5782,6 +5814,8 @@ class ProyectoView(QWidget):
                     tw.setFlags(tw.flags() | Qt.ItemIsEditable)
                 else:
                     tw.setFlags(tw.flags() & ~Qt.ItemIsEditable)
+                # Una partida no recibe hijos al soltar (ver `dropEvent`).
+                tw.setFlags(tw.flags() & ~Qt.ItemIsDropEnabled)
 
             self.tree.expandItem(tw)
             self._id_to_item[row['id']] = tw
@@ -5830,6 +5864,13 @@ class ProyectoView(QWidget):
                 val = child.data(5, Qt.UserRole)
                 if val is not None:
                     subtotal += float(val)
+                # Una partida no debería tener hijos, pero una BD de antes
+                # puede traer «01.03.01» bajo la partida 01.03. El total de
+                # arriba (`calcular_totales`) y los reportes (por prefijo del
+                # ítem) SÍ cuentan esas hijas, así que el título también:
+                # si no, dos totales se contradicen.
+                if child.childCount():
+                    subtotal += self._calcular_totales_titulos(child)
         return subtotal
 
     def actualizar_total(self):
@@ -8187,6 +8228,13 @@ class ProyectoView(QWidget):
         destino = padre.child(idx - 1)
         if destino in items:
             return  # defensa: no anidar dentro de la propia selección
+        if not destino.data(0, Qt.UserRole + 1):
+            # Una partida no tiene hijos: solo se baja de nivel bajo un título.
+            win = self.window()
+            if hasattr(win, 'statusBar') and win.statusBar():
+                win.statusBar().showMessage(
+                    tr("Solo un título puede tener partidas dentro."), 4000)
+            return
         for it in items:
             p = it.parent() or self.tree.invisibleRootItem()
             p.takeChild(p.indexOfChild(it))
