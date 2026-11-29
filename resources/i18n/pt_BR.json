@@ -3298,5 +3298,20 @@
  "Imprimir 1 partida…": "Imprimir 1 serviço…",
  "Imprimir {n} partidas…": "Imprimir {n} serviços…",
  "Solo un título puede tener partidas dentro.": "Somente uma etapa pode conter serviços.",
- "Agregar subtítulo (nivel {n})": "Adicionar subetapa (nível {n})"
+ "Agregar subtítulo (nivel {n})": "Adicionar subetapa (nível {n})",
+ "{lineas} en {partidas} de {proyectos}": "{lineas} em {partidas} de {proyectos}",
+ "{partidas} de {proyectos}": "{partidas} em {proyectos}",
+ "{n} línea de ACU": "{n} linha de CPU",
+ "{n} líneas de ACU": "{n} linhas de CPU",
+ "{n} gasto general": "{n} despesa indireta",
+ "{n} gastos generales": "{n} despesas indiretas",
+ "{n} análisis de la biblioteca": "{n} composições da biblioteca",
+ "{lineas} en {analisis}": "{lineas} em {analisis}",
+ "{n} línea": "{n} linha",
+ "{n} líneas": "{n} linhas",
+ "{n} insumo": "{n} insumo",
+ "{n} línea en documentos de obra": "{n} linha em documentos de obra",
+ "{n} líneas en documentos de obra": "{n} linhas em documentos de obra",
+ "{n} líneas de ACU en proyectos (sin la biblioteca)": "{n} linhas de CPU em projetos (sem a biblioteca)",
+ "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Usos: linhas de CPU dos projetos que levam este insumo (a biblioteca não conta). Clique direito ▸ Onde é usado? para vê-las junto com a biblioteca."
 }

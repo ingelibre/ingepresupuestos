@@ -26,6 +26,7 @@ import re
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -151,18 +152,66 @@ def test_la_cuadrilla_en_pantalla_va_vacia_donde_no_se_edita():
 
 # ── 3. Iconos de QSS con ruta absoluta ───────────────────────────────────────
 
+#: Una url() relativa COMPLETA dentro de un literal: «url(resources/x.svg)».
+_RE_URL_RELATIVA = re.compile(r'url\(\s*["\']?resources/[^)"\']+["\']?\s*\)')
+_NO_ES_DE_LA_APP = {'venv', '.venv', 'tests', 'backups', 'build', 'dist'}
+
+
+def _urls_relativas(fuente: str) -> list[int]:
+    """Líneas con una url() relativa en un literal de código. No cuentan los
+    comentarios ni los docstrings (utils/icons.py la nombra para explicar
+    el problema) ni un trozo suelto como el `"url(resources/"` que main.py
+    reemplaza justamente por la ruta absoluta."""
+    import ast
+    arbol = ast.parse(fuente)
+    docs = set()
+    for n in ast.walk(arbol):
+        if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                          ast.AsyncFunctionDef)) and n.body:
+            p = n.body[0]
+            if isinstance(p, ast.Expr) and isinstance(p.value, ast.Constant):
+                docs.add(id(p.value))
+
+    def texto(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            return None if id(n) in docs else n.value
+        if isinstance(n, ast.JoinedStr):        # f-string: {x} cuenta como «X»
+            return ''.join(v.value if isinstance(v, ast.Constant) else 'X'
+                           for v in n.values)
+        return None
+    return sorted({n.lineno for n in ast.walk(arbol)
+                   if (t := texto(n)) and _RE_URL_RELATIVA.search(t)})
+
+
+def test_el_detector_de_urls_relativas():
+    assert _urls_relativas('q = "QCheckBox::indicator { image: '
+                           'url(resources/icons/check.svg); }"\n') == [1]
+    assert _urls_relativas("q = 'image: url( \"resources/a b.png\" )'\n") == [1]
+    assert _urls_relativas("q = f'image: url(\"resources/{n}.svg\")'\n") == [1]
+    assert _urls_relativas('def f():\n    """Un `url(resources/x.svg)`."""\n'
+                           '# url(resources/y.svg)\n'
+                           's = s.replace("url(resources/", "url(/abs/")\n'
+                           ) == []
+
+
 def test_ningun_qss_usa_una_ruta_relativa_de_iconos():
     from utils.icons import qss_icon_url
     ruta = qss_icon_url('radio_orange_on.svg')
     assert os.path.isabs(ruta) and os.path.exists(ruta), ruta
     assert '\\' not in ruta
-    culpables = []
-    for f in glob.glob(os.path.join(APP, '*', '*.py')) + glob.glob(os.path.join(APP, '*.py')):
-        if '/venv/' in f or '/tests/' in f:
+    # Con pathlib y por partes de la ruta: el filtro de texto «/tests/» no
+    # reconocía «tests\\» en Windows (y en Linux, con APP = «tests/..», se
+    # saltaba TODOS los archivos y no probaba nada).
+    raiz = Path(APP).resolve()
+    archivos = [*raiz.glob('*.py'), *raiz.glob('*/*.py')]
+    revisados, culpables = 0, []
+    for f in archivos:
+        if _NO_ES_DE_LA_APP & set(f.relative_to(raiz).parts[:-1]):
             continue
-        with open(f, encoding='utf-8') as fh:
-            if re.search(r'url\(\s*resources/', fh.read()):
-                culpables.append(os.path.relpath(f, APP))
+        revisados += 1
+        for linea in _urls_relativas(f.read_text(encoding='utf-8')):
+            culpables.append(f"{f.relative_to(raiz).as_posix()}:{linea}")
+    assert revisados > 50 and (raiz / 'main.py') in archivos
     assert not culpables, culpables
 
 

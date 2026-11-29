@@ -125,11 +125,65 @@ def ir_a_partida(widget, proyecto_id: int, partida_id: int | None = None,
 
 
 # ── ¿Dónde se usa? ───────────────────────────────────────────────────────────
+def _cuenta(n: int, uno: str, varios: str) -> str:
+    return (tr(uno) if n == 1 else tr(varios)).format(n=n)
+
+
+def resumen_usos(filas: list[dict], lineas_de_acu: bool = False) -> str:
+    """Qué se contó, por clase: no es lo mismo una línea de ACU que una
+    partida ni que un análisis de la biblioteca.
+
+    Antes se decía «{n} referencias en {p} proyectos» con n = filas de la
+    tabla: ARENA FINA M3 daba «620 referencias en 2 proyectos» (75 partidas
+    + 545 análisis de la biblioteca, que no son de ningún proyecto) mientras
+    la columna «Usos» del catálogo decía 75 (líneas de ACU de proyectos).
+    Con `lineas_de_acu` (un insumo) `n` de cada fila son líneas y se dicen."""
+    if not filas:
+        return tr("No se usa en ningún sitio.")
+    de = {}
+    for f in filas:
+        de.setdefault(f['donde'], []).append(f)
+    trozos = []
+    partidas = de.get('proyecto', [])
+    if partidas:
+        txt_part = _cuenta(len(partidas), "{n} partida", "{n} partidas")
+        txt_proy = _cuenta(len({f['proyecto_id'] for f in partidas}),
+                           "{n} proyecto", "{n} proyectos")
+        if lineas_de_acu:
+            trozos.append(tr("{lineas} en {partidas} de {proyectos}").format(
+                lineas=_cuenta(sum(f['n'] for f in partidas),
+                               "{n} línea de ACU", "{n} líneas de ACU"),
+                partidas=txt_part, proyectos=txt_proy))
+        else:
+            trozos.append(tr("{partidas} de {proyectos}").format(
+                partidas=txt_part, proyectos=txt_proy))
+    if de.get('pie'):
+        trozos.append(_cuenta(len(de['pie']), "{n} gasto general",
+                              "{n} gastos generales"))
+    if de.get('biblioteca'):
+        bib = de['biblioteca']
+        txt_bib = _cuenta(len(bib), "{n} análisis de la biblioteca",
+                          "{n} análisis de la biblioteca")
+        if lineas_de_acu and sum(f['n'] for f in bib) != len(bib):
+            txt_bib = tr("{lineas} en {analisis}").format(
+                lineas=_cuenta(sum(f['n'] for f in bib), "{n} línea",
+                               "{n} líneas"), analisis=txt_bib)
+        trozos.append(txt_bib)
+    if de.get('insumo'):
+        trozos.append(_cuenta(len(de['insumo']), "{n} insumo", "{n} insumos"))
+    if de.get('documento'):
+        trozos.append(_cuenta(sum(f['n'] for f in de['documento']),
+                              "{n} línea en documentos de obra",
+                              "{n} líneas en documentos de obra"))
+    return " · ".join(trozos) + "."
+
+
 class DondeSeUsaDialog(QDialog):
     """Lista proyecto → partida (o CU, insumo…) de una cosa del catálogo.
     Doble clic en una partida la abre en su proyecto."""
 
-    def __init__(self, parent, titulo: str, filas: list[dict], nota: str = ''):
+    def __init__(self, parent, titulo: str, filas: list[dict], nota: str = '',
+                 lineas_de_acu: bool = False):
         super().__init__(parent)
         self.setWindowTitle(tr("¿Dónde se usa?"))
         self.setWindowModality(Qt.WindowModal)
@@ -142,9 +196,7 @@ class DondeSeUsaDialog(QDialog):
         lbl.setWordWrap(True)
         lbl.setStyleSheet(f"color:{C.text}; font-size:13px; font-weight:700;")
         vl.addWidget(lbl)
-        n_proy = len({f['proyecto_id'] for f in filas if f['proyecto_id']})
-        resumen = (tr("No se usa en ningún sitio.") if not filas else
-                   tr("{n} referencias en {p} proyectos.").format(n=len(filas), p=n_proy))
+        resumen = resumen_usos(filas, lineas_de_acu)
         info = QLabel(resumen + (f"  {nota}" if nota else ''))
         info.setWordWrap(True)
         info.setStyleSheet(_NOTA_SS)
@@ -215,7 +267,7 @@ def donde_se_usa_recurso(parent, recurso_id: int) -> DondeSeUsaDialog:
     filas = CU.usos_recurso(conn, recurso_id)
     conn.close()
     titulo = f"{r['codigo'] or ''}  {r['descripcion']}  ({r['unidad'] or ''})" if r else ''
-    return DondeSeUsaDialog(parent, titulo, filas)
+    return DondeSeUsaDialog(parent, titulo, filas, lineas_de_acu=True)
 
 
 def donde_se_usa_unidad(parent, unidad: str) -> DondeSeUsaDialog:

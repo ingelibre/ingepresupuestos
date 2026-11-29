@@ -44,6 +44,18 @@ WHITE       = "#FFFFFF"
 ANCHO_MENU = 176
 
 
+def _al_contenido(cmb: QComboBox, minimo: int = 220) -> None:
+    """Ancho para que se lea la opción más larga, nunca menos de `minimo`.
+
+    Con un ancho fijo de 220 px, en Windows al 125 % (otra métrica de letra)
+    la opción salía cortada: «Estrecha (Ro…o Condensed)». Se llama después
+    de añadir las opciones."""
+    cmb.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+    cmb.setMinimumContentsLength(max((len(cmb.itemText(i))
+                                      for i in range(cmb.count())), default=0))
+    cmb.setMinimumWidth(max(minimo, cmb.sizeHint().width()))
+
+
 class FormatoReporteDialog(QDialog):
     """Diálogo para editar la configuración de formato de reportes."""
 
@@ -602,7 +614,7 @@ class FormatoReporteDialog(QDialog):
         txt_row.addWidget(QLabel(tr("Tamaño del texto:")))
         self.cmb_escala_texto = QComboBox()
         self.cmb_escala_texto.setCursor(Qt.PointingHandCursor)
-        self.cmb_escala_texto.setFixedWidth(220)
+        _al_contenido(self.cmb_escala_texto)
         _rotulos = {100: tr("Normal"), 90: tr("Compacto"), 80: tr("Muy compacto"),
                     75: tr("Compacto máximo")}
         for pct in pdf_reports.ESCALAS_TEXTO:
@@ -626,9 +638,9 @@ class FormatoReporteDialog(QDialog):
         fuente_row.addWidget(QLabel(tr("Tipografía:")))
         self.cmb_fuente = QComboBox()
         self.cmb_fuente.setCursor(Qt.PointingHandCursor)
-        self.cmb_fuente.setFixedWidth(220)
         self.cmb_fuente.addItem(tr("Normal"), '')
         self.cmb_fuente.addItem(tr("Estrecha (Roboto Condensed)"), 'estrecha')
+        _al_contenido(self.cmb_fuente)
         fuente_row.addWidget(self.cmb_fuente)
         fuente_row.addStretch(1)
         lay.addLayout(fuente_row)

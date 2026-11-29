@@ -492,6 +492,13 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         self.tbl.cellDoubleClicked.connect(self._on_double_click)
         self.tbl.itemChanged.connect(self._on_item_changed)
         self.tbl.setItemDelegateForColumn(1, _TipoBadgeDelegate(self.tbl))
+        # «Usos» cuenta líneas de ACU de proyectos, no la biblioteca: no es el
+        # mismo número que el resumen de «¿Dónde se usa?», que también lista
+        # los análisis de la biblioteca.
+        self.tbl.horizontalHeaderItem(6).setToolTip(tr(
+            "Usos: líneas de ACU de los proyectos que llevan este insumo (la "
+            "biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas "
+            "junto con la biblioteca."))
         # Hint visual: doble clic edita, clic derecho menú
         self.tbl.setToolTip(tr("Doble clic: editar  ·  Clic derecho: menú  ·  Del: eliminar"))
 
@@ -576,6 +583,7 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         flag_no_edit = Qt.ItemIsSelectable | Qt.ItemIsEnabled
         flag_edit = flag_no_edit | Qt.ItemIsEditable
         align_center = Qt.AlignCenter
+        tip_usos = tr("{n} líneas de ACU en proyectos (sin la biblioteca)")
         align_right = Qt.AlignRight | Qt.AlignVCenter
 
         self.tbl.setUpdatesEnabled(False)
@@ -631,6 +639,7 @@ class RecursosView(CatalogoTablaMixin, QWidget):
                 it_usos = NumItem(str(usos) if usos else '—', usos)
                 it_usos.setTextAlignment(align_center)
                 it_usos.setFlags(flag_no_edit)
+                it_usos.setToolTip(tip_usos.format(n=usos))
                 if usos == 0:
                     it_usos.setForeground(col_muted)
                 self.tbl.setItem(row, 6, it_usos)

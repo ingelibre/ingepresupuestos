@@ -3299,5 +3299,20 @@
  "Imprimir 1 partida…": "Print 1 item…",
  "Imprimir {n} partidas…": "Print {n} items…",
  "Solo un título puede tener partidas dentro.": "Only a title can contain items.",
- "Agregar subtítulo (nivel {n})": "Add subtitle (level {n})"
+ "Agregar subtítulo (nivel {n})": "Add subtitle (level {n})",
+ "{lineas} en {partidas} de {proyectos}": "{lineas} in {partidas} of {proyectos}",
+ "{partidas} de {proyectos}": "{partidas} in {proyectos}",
+ "{n} línea de ACU": "{n} UPA line",
+ "{n} líneas de ACU": "{n} UPA lines",
+ "{n} gasto general": "{n} overhead item",
+ "{n} gastos generales": "{n} overhead items",
+ "{n} análisis de la biblioteca": "{n} library analyses",
+ "{lineas} en {analisis}": "{lineas} in {analisis}",
+ "{n} línea": "{n} line",
+ "{n} líneas": "{n} lines",
+ "{n} insumo": "{n} resource",
+ "{n} línea en documentos de obra": "{n} line in site documents",
+ "{n} líneas en documentos de obra": "{n} lines in site documents",
+ "{n} líneas de ACU en proyectos (sin la biblioteca)": "{n} UPA lines in projects (library not counted)",
+ "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Uses: UPA lines in projects that contain this resource (the library is not counted). Right-click ▸ Where is it used? to see them together with the library."
 }

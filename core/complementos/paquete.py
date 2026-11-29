@@ -35,9 +35,14 @@ SIN_EXT = {'LICENSE', 'LICENCIA', 'COPYING', 'README', 'LEEME'}
 #: Restos que deja el sistema o un editor: se saltan, no se rechazan.
 _BASURA = {'__pycache__', '.git', '.ds_store', 'thumbs.db', '__macosx',
            '.pytest_cache', '.gitignore', '.idea', '.vscode'}
-_RESERVADOS = {'con', 'prn', 'aux', 'nul',
-               *(f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10))}
+#: Windows los trata como dispositivos con cualquier extensión («con.txt»);
+#: también COM¹-³/LPT¹-³ (superíndices) y CONIN$/CONOUT$.
+_RESERVADOS = {'con', 'prn', 'aux', 'nul', 'conin$', 'conout$',
+               *(f'{p}{n}' for p in ('com', 'lpt')
+                 for n in [*range(1, 10), '¹', '²', '³'])}
 _RE_MALOS = re.compile(r'[<>:"|?*\x00-\x1f\x7f]')
+#: «C:», «c:x», «C:/x»: ruta con unidad de Windows.
+_RE_UNIDAD = re.compile(r'^[A-Za-z]:')
 
 
 class ErrorPaquete(Exception):
@@ -73,23 +78,36 @@ def _es_basura(partes) -> bool:
 
 
 def ruta_segura(nombre: str) -> str:
-    """La ruta normalizada «a/b», o `ErrorPaquete`."""
+    """La ruta normalizada «a/b», o `ErrorPaquete`.
+
+    Se valida igual en cualquier sistema: el paquete se hace en uno y se
+    instala en otro. Para Windows «\\» es tan separador como «/», así que
+    «..\\x» es un escape de carpeta y «C:\\x» o «\\\\srv\\x» son
+    absolutas. Primero se mira la ruta partida por los dos separadores (para
+    dar el motivo verdadero) y después se rechaza cualquier «\\»: el formato
+    zip manda «/» y así ninguna ruta significa cosas distintas según dónde se
+    abra.
+    """
     def mal(que):
         raise ErrorPaquete(f"ruta no admitida ({que}): {nombre[:80]!r}")
     if not nombre or len(nombre) > MAX_RUTA:
         mal("vacía o larga")
+    if nombre[0] in '/\\' or _RE_UNIDAD.match(nombre):
+        mal("absoluta o con unidad")
+    partes = re.split(r'[\\/]', nombre)
+    if any(p in ('.', '..') for p in partes):
+        mal("«.» o «..»")
     if '\\' in nombre:
         mal("barra invertida")
-    if nombre.startswith('/') or _RE_MALOS.search(nombre):
-        mal("absoluta o con caracteres no admitidos")
+    if _RE_MALOS.search(nombre):
+        mal("caracteres no admitidos")
     if unicodedata.normalize('NFC', nombre) != nombre:
         mal("caracteres no normalizados")
-    partes = nombre.split('/')
     if len(partes) > MAX_NIVELES:
         mal("demasiados niveles")
     for p in partes:
-        if p in ('', '.', '..'):
-            mal("«.», «..» o vacía")
+        if p == '':
+            mal("vacía")
         if p != p.strip() or p.endswith('.'):
             mal("espacio o punto al final")
         if p.split('.')[0].lower() in _RESERVADOS:
@@ -254,8 +272,12 @@ def leer(ruta) -> Paquete:
 def escribir(paq: Paquete, destino: Path) -> None:
     """Los archivos a una carpeta NUEVA."""
     destino.mkdir(parents=True, mode=0o700)
+    base = destino.resolve()
     for rel, b in paq.archivos.items():
-        f = destino.joinpath(*rel.split('/'))
+        # Ya validadas al leer; se repite por si el Paquete se armó a mano.
+        f = destino.joinpath(*ruta_segura(rel).split('/'))
+        if not f.resolve().is_relative_to(base):
+            raise ErrorPaquete(f"ruta fuera de la carpeta: {rel[:80]!r}")
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b)
 
