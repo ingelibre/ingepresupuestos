@@ -7414,6 +7414,26 @@ class ProyectoView(QWidget):
         """Llamado tras drag & drop: recarga colores y totales sin perder la selección."""
         self.recargar_partidas()   # conserva la selección
         self.actualizar_total()
+        self._refrescar_titulo_partida()
+
+    def _refrescar_titulo_partida(self):
+        """Mover o cambiar de nivel renumera: el rótulo «ítem  descripción»
+        del ACU, Especificaciones y Metrados seguía con el código viejo
+        (01.04.01 tras volver a 01.05 con Shift+Tab)."""
+        pid = self._partida_actual_id
+        if not pid:
+            return
+        conn = get_db()
+        row = conn.execute("SELECT item, descripcion, es_subanalisis FROM partidas"
+                           " WHERE id=?", (pid,)).fetchone()
+        conn.close()
+        if not row:
+            return
+        titulo = f"{row['item']}  {row['descripcion']}"
+        if row['es_subanalisis']:
+            titulo = tr("Sub-partida {titulo}").format(titulo=titulo)
+        for lbl in (self.lbl_acu_titulo, self.lbl_spec_titulo, self.lbl_met_titulo):
+            lbl.setText(titulo)
 
     def _deseleccionar(self):
         self.tree.clearSelection()

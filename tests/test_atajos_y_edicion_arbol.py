@@ -235,6 +235,24 @@ def test_los_atajos_no_recortan_las_descripciones(monkeypatch):
     assert not cortadas, cortadas
 
 
+def test_cambiar_de_nivel_actualiza_el_rotulo_del_acu():
+    """Tab / Shift+Tab renumeran la partida: el rótulo del ACU seguía con el
+    código de antes."""
+    v = _vista()
+    pid = _id_de('01.05')
+    arbol = _con_foco(v)
+    _seleccionar(v, pid)
+    v._on_partida_seleccionada(v._id_to_item[pid], None)
+    QTest.keyClick(arbol, Qt.Key_Tab)
+    nuevo = {i: it for i, it in _items().items()}[pid]
+    assert nuevo != '01.05'
+    assert v.lbl_acu_titulo.text().startswith(nuevo + ' '), v.lbl_acu_titulo.text()
+    _seleccionar(v, pid)
+    QTest.keyClick(arbol, Qt.Key_Backtab, Qt.ShiftModifier)
+    assert _items()[pid] == '01.05'
+    assert v.lbl_acu_titulo.text().startswith('01.05 '), v.lbl_acu_titulo.text()
+
+
 def test_configuracion_elige_el_perfil():
     from views.configuracion_view import ConfiguracionView
     atajos.set_perfil(atajos.PREDETERMINADO)
