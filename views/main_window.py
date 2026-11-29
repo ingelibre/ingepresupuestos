@@ -1365,6 +1365,13 @@ class MainWindow(QMainWindow):
         a_inei.triggered.connect(self._ir_a_indices_inei)
         menu.addAction(a_inei)
 
+        # El sitio único de las listas, con unidades y base limpia (#70).
+        menu.addSeparator()
+        a_gest = QAction(icon("configuracion"), tr("Catálogos y datos…"), self)
+        a_gest.triggered.connect(
+            lambda: self._ir_a_vista_global("configuracion", bot=0, tab='catalogos'))
+        menu.addAction(a_gest)
+
         # Posicionar al lado derecho del botón "Catálogos" (índice 2)
         if len(self._nav_btns) > 2:
             btn = self._nav_btns[2]

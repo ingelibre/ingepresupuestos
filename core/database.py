@@ -149,9 +149,11 @@ def recurso_por_dia(tipo, unidad) -> bool:
 
 def partida_global(unidad) -> bool:
     """True si la PARTIDA es global (glb/est/serv): cantidad directa, sin
-    cuadrilla/rendimiento (comportamiento PowerCost)."""
+    cuadrilla/rendimiento (comportamiento PowerCost). «P.A.» (partida alzada)
+    es la global de España: quien la usa en vez de gbl debe poder cambiarla
+    sin que el cálculo cambie (issue #70)."""
     u = (unidad or '').strip().rstrip('.').lower()
-    return u in ('glb', 'gbl', 'est', 'serv')
+    return u in ('glb', 'gbl', 'est', 'serv', 'p.a', 'pa')
 
 
 # Palabras clave de acero en la descripción de una partida.

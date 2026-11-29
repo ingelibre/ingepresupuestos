@@ -405,7 +405,8 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         top.addWidget(self.btn_export)
 
         self.btn_unidades = self._mk_btn(tr("Unidades…"), on_dark=True)
-        self.btn_unidades.setToolTip(tr("Unir las formas de escribir una misma unidad (M2, m2, m²)"))
+        self.btn_unidades.setToolTip(tr("Dónde se usa cada unidad, reemplazarla, quitarla de la "
+                                        "lista o unir las repetidas (M2, m2, m²)"))
         self.btn_unidades.clicked.connect(self._gestor_unidades)
         top.addWidget(self.btn_unidades)
 
@@ -514,8 +515,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
 
     # -- carga / consulta ------------------------------------------------------
     def _gestor_unidades(self):
-        from views.unidades_dialog import GestorUnidadesDialog
-        if GestorUnidadesDialog(self).exec():
+        from views.catalogo_usos_dialog import GestorUnidadesCatalogoDialog
+        dlg = GestorUnidadesCatalogoDialog(self)
+        dlg.exec()
+        if dlg.cambios:
             self.cargar()
 
     def cargar(self):
@@ -745,18 +748,28 @@ class RecursosView(CatalogoTablaMixin, QWidget):
                 ids
             ).fetchall()
             if usados:
-                detalle = "\n".join(f"  • {u['descripcion']}  " + tr("({n} usos)").format(n=u['n']) for u in usados[:5])
-                extra = "\n  " + tr("…y {n} más.").format(n=len(usados) - 5) if len(usados) > 5 else ""
-                QMessageBox.warning(
-                    self, tr("No se puede eliminar"),
-                    tr("{n} recurso(s) están en uso por análisis de costos:\n\n"
-                       "{detalle}\n\nElimine primero los ítems del ACU.").format(
-                           n=len(usados), detalle=detalle + extra)
-                )
+                # En uso (#70): decir dónde y ofrecer reemplazarlo, no solo negarse.
+                libres = [i for i in ids if i not in {u['id'] for u in usados}]
+                conn.close()
+                conn = None
+                que = self._preguntar_en_uso(usados, len(libres))
+                if que == 'donde':
+                    self._donde_se_usa_id(usados[0]['id'])
+                elif que == 'reemplazar':
+                    self._reemplazar_id(usados[0]['id'])
+                elif que == 'libres' and libres:
+                    self._eliminar_ids(libres)
                 return
             n = len(ids)
             msg = (tr("¿Eliminar {n} insumos del catálogo?").format(n=n) if n > 1
                    else tr("¿Eliminar este insumo del catálogo?"))
+            # Los CU de la biblioteca lo pierden en cascada: que se sepa antes.
+            n_cu = conn.execute(
+                f"SELECT COUNT(DISTINCT cu_id) FROM biblioteca_acu_items"
+                f" WHERE recurso_id IN ({placeholders})", ids).fetchone()[0]
+            if n_cu:
+                msg += "\n\n" + tr("Se quitará también de {n} costos unitarios de la "
+                                   "biblioteca.").format(n=n_cu)
             res = QMessageBox.question(self, tr("Confirmar eliminación"), msg,
                                        QMessageBox.Yes | QMessageBox.No)
             if res != QMessageBox.Yes:
@@ -764,8 +777,48 @@ class RecursosView(CatalogoTablaMixin, QWidget):
             conn.execute(f"DELETE FROM recursos WHERE id IN ({placeholders})", ids)
             conn.commit()
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
         self.cargar()
+
+    def _preguntar_en_uso(self, usados, n_libres: int) -> str | None:
+        """Qué hacer con insumos en uso: 'donde' | 'reemplazar' | 'libres' | None."""
+        detalle = "\n".join(f"  • {u['descripcion']}  " + tr("({n} usos)").format(n=u['n'])
+                            for u in usados[:5])
+        if len(usados) > 5:
+            detalle += "\n  " + tr("…y {n} más.").format(n=len(usados) - 5)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("Insumo en uso"))
+        box.setText(tr("{n} recurso(s) están en uso por análisis de costos:\n\n{detalle}").format(
+            n=len(usados), detalle=detalle))
+        botones = {}
+        if len(usados) == 1:
+            box.setInformativeText(tr("Puede ver dónde se usa o reemplazarlo por otro insumo en "
+                                      "todos los ACU; después se elimina."))
+            botones[box.addButton(tr("¿Dónde se usa?"), QMessageBox.ActionRole)] = 'donde'
+            botones[box.addButton(tr("Reemplazar por…"), QMessageBox.AcceptRole)] = 'reemplazar'
+        else:
+            box.setInformativeText(tr("Para ver dónde se usa uno o reemplazarlo, use el clic "
+                                      "derecho sobre él."))
+        if n_libres:
+            botones[box.addButton(tr("Eliminar los {n} sin uso").format(n=n_libres),
+                                  QMessageBox.DestructiveRole)] = 'libres'
+        box.addButton(tr("Cancelar"), QMessageBox.RejectRole)
+        box.exec()
+        return botones.get(box.clickedButton())
+
+    def _donde_se_usa_id(self, rid: int):
+        from views.catalogo_usos_dialog import donde_se_usa_recurso
+        donde_se_usa_recurso(self, rid).exec()
+
+    def _reemplazar_id(self, rid: int):
+        from views.catalogo_usos_dialog import ReemplazarRecursoDialog, texto_resultado_recurso
+        dlg = ReemplazarRecursoDialog(self, rid)
+        if dlg.exec() and dlg.resultado:
+            QMessageBox.information(self, tr("Reemplazar insumo"),
+                                    texto_resultado_recurso(dlg.resultado))
+            self.cargar()
 
     # -- filtros ---------------------------------------------------------------
     def _limpiar_filtros(self):

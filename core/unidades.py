@@ -149,11 +149,17 @@ def lista(conn=None) -> list:
             u = (u or '').strip()
             if u:
                 usos.setdefault(clave(u), set()).add(u)
+    # Las que el usuario quitó de la lista (#70) no se ofrecen… salvo que
+    # algo las use: una unidad en uso nunca desaparece.
+    from core.catalogo_usos import unidades_ocultas
+    ocultas = unidades_ocultas(conn) - set(usos)
     if propia:
         conn.close()
-    out, vistas = [], set()
+    out, vistas = [], set(ocultas)
     for c in COMUNES:
         k = clave(c)
+        if k in vistas:
+            continue
         g = usos.get(k, set())
         out.append(next(iter(g)) if len(g) == 1 else c)
         vistas.add(k)
