@@ -100,6 +100,11 @@ class RecursoSelectorDialog(QDialog):
         self.tab_subs.cambio.connect(self._hubo_cambio_en_subs)
         self.tab_subs.doble_clic.connect(self._agregar)
         self.tabs.addTab(self.tab_subs, tr("Sub-partidas"))
+        from views.cuadrillas_tab import CuadrillasTab
+        self.tab_cuads = CuadrillasTab(self.part_id, self._proyecto_id)
+        self.tab_cuads.cambio.connect(self._hubo_cambio_en_subs)
+        self.tab_cuads.doble_clic.connect(self._agregar)
+        self.tabs.addTab(self.tab_cuads, tr("Cuadrillas (FSR)"))
         vl.addWidget(self.tabs)
 
         # Barra inferior: contador + botones
@@ -565,7 +570,8 @@ class RecursoSelectorDialog(QDialog):
 
     # ── Agregar ────────────────────────────────────────────────────────────────
 
-    # Crear, renombrar o borrar una sub-partida se graba al momento: aunque
+    # Crear, renombrar o borrar una sub-partida, o cambiar un salario o el FSR
+    # (cuadrillas, #76), se graba al momento: aunque
     # después se cancele el diálogo, quien lo abrió tiene que refrescar.
     subs_cambiadas = False
 
@@ -573,10 +579,12 @@ class RecursoSelectorDialog(QDialog):
         self.subs_cambiadas = True
 
     def _agregar(self):
-        if self.tabs.currentWidget() is self.tab_subs:
-            motivo = self.tab_subs.agregar()
+        if self.tabs.currentWidget() in (self.tab_subs, self.tab_cuads):
+            tab = self.tabs.currentWidget()
+            motivo = tab.agregar()
             if motivo:
-                QMessageBox.warning(self, tr("Sub-partidas"), motivo)
+                QMessageBox.warning(self, self.tabs.tabText(self.tabs.currentIndex()),
+                                    motivo)
             else:
                 self.accept()
         elif self.tabs.currentIndex() == 0:
