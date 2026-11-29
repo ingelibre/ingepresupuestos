@@ -96,6 +96,7 @@ class ConfiguracionView(QWidget):
         ('empresa',     N_("Empresa"),                 N_("General")),
         ('jornada',     N_("Jornada laboral"),         N_("General")),
         ('decimales',   N_("Decimales"),               N_("General")),
+        ('catalogos',   N_("Catálogos y datos"),       N_("General")),
         ('backups',     N_("Copias de seguridad"),     N_("Sistema")),
         ('exportacion', N_("Carpeta de exportación"),  N_("Sistema")),
         ('barra',       N_("Barra de título"),         N_("Sistema")),
@@ -109,7 +110,7 @@ class ConfiguracionView(QWidget):
         ('usuarios',    N_("Usuarios"),                N_("Cuenta")),
     )
     # Nombres viejos de pestaña que siguen llegando por `set_tab`.
-    _ALIAS = {'general': 'empresa', 'accesibilidad': 'apariencia'}
+    _ALIAS = {'general': 'empresa', 'accesibilidad': 'apariencia', 'datos': 'catalogos'}
     # Última sección abierta en la sesión (atributo de clase: la vista se
     # recrea al volver a entrar).
     _ultima_seccion = 'empresa'
@@ -177,6 +178,7 @@ class ConfiguracionView(QWidget):
             # aquí, con otro Guardar, confundía (Marco).
             'jornada':     lambda: self._pagina(self._card_jornada()),
             'decimales':   lambda: self._pagina(self._card_decimales()),
+            'catalogos':   self._make_tab_catalogos,
             'backups':     lambda: self._pagina(self._card_backups()),
             'exportacion': lambda: self._pagina(self._card_ruta_exportacion()),
             'barra':       lambda: self._pagina(self._card_barra_titulo()),
@@ -218,6 +220,11 @@ class ConfiguracionView(QWidget):
         # Fix Qt: los labels auto-creados por QFormLayout pintan palette-Window
         # (#f8f9fa) como fondo pese al QSS global transparente → cajita gris.
         self._fix_form_label_bg()
+
+    def _make_tab_catalogos(self) -> QWidget:
+        """Catálogos y datos (#70): el sitio único de las listas y la base limpia."""
+        from views.catalogo_usos_dialog import tarjeta_catalogos
+        return self._pagina(tarjeta_catalogos(self))
 
     def _pagina(self, *widgets, top: int = 18) -> QWidget:
         """Una sección: sus tarjetas apiladas dentro de un scroll propio."""

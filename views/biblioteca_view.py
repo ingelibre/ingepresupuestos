@@ -731,6 +731,11 @@ class BibliotecaView(CatalogoTablaMixin, QWidget):
             conn.close()
         self.cargar()
 
+    def _donde_se_usa_id(self, cu_id: int):
+        """Partidas de proyectos que salieron de este CU (#70)."""
+        from views.catalogo_usos_dialog import donde_se_usa_cu
+        donde_se_usa_cu(self, cu_id).exec()
+
     def _on_double_click(self, row: int, _col: int):
         cu_id = self._rid_at(row)
         if cu_id is not None:

@@ -18,6 +18,8 @@ Acá vive lo que de verdad es el mismo concepto. Lo específico de cada catálog
   ``Qt.UserRole`` (lo lee `_rid_at`).
 * ``_editar_id(id)`` · ``_duplicar_id(id)`` · ``_eliminar_id(id)`` ·
   ``_eliminar_ids([id])`` — las acciones que dispara el menú contextual.
+* Opcionales: ``_donde_se_usa_id(id)`` y ``_reemplazar_id(id)`` (#70) — si
+  la vista los define, el menú ofrece «¿Dónde se usa?» y «Reemplazar por…».
 
 El borrado va por dos caminos a propósito: `_eliminar_id` para una fila y
 `_eliminar_ids` para varias, porque cada catálogo valida distinto (los
@@ -238,6 +240,15 @@ class CatalogoTablaMixin:
         a_dup = QAction(icon("duplicar"), tr("Duplicar"), self)
         a_dup.triggered.connect(lambda: self._duplicar_id(rid))
         m.addAction(a_dup)
+        # «¿Dónde se usa?» y «Reemplazar por…» (#70), si el catálogo los tiene.
+        if hasattr(self, '_donde_se_usa_id'):
+            a_donde = QAction(icon("buscar"), tr("¿Dónde se usa?"), self)
+            a_donde.triggered.connect(lambda: self._donde_se_usa_id(rid))
+            m.addAction(a_donde)
+        if hasattr(self, '_reemplazar_id'):
+            a_reemp = QAction(tr("Reemplazar por…"), self)
+            a_reemp.triggered.connect(lambda: self._reemplazar_id(rid))
+            m.addAction(a_reemp)
         m.addSeparator()
         if len(ids_sel) > 1:
             a_del = QAction(icon("eliminar"),
