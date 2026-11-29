@@ -3293,5 +3293,6 @@
  "Línea gruesa": "Thick line",
  "Línea doble": "Double line",
  "Separador debajo": "Separator below",
- "poner separadores": "add separators"
+ "poner separadores": "add separators",
+ "No hay clave API configurada.": "No API key configured."
 }

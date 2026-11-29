@@ -3292,5 +3292,6 @@
  "Línea gruesa": "Linha grossa",
  "Línea doble": "Linha dupla",
  "Separador debajo": "Separador abaixo",
- "poner separadores": "inserir separadores"
+ "poner separadores": "inserir separadores",
+ "No hay clave API configurada.": "Nenhuma chave de API configurada."
 }

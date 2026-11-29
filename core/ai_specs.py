@@ -2753,7 +2753,13 @@ def sugerir_partidas_ia(proyecto_id: int, avisos: list | None = None) -> tuple:
     + modalidad del proyecto. Retorna (lista, error). Si la
     respuesta llegó incompleta, lo explica en `avisos` (lista del llamador)."""
     from core.paises import pais_actual, perfil
+    from utils.i18n import tr
     api_key = get_config('api_key', '')
+    # Sin clave se avisa YA: antes se armaba primero el RAG (cargar el modelo
+    # de embeddings y recorrer la biblioteca, hasta un minuto) para acabar en
+    # el mismo error, y la ventana se quedaba en «Consultando IA…».
+    if not api_key and _proveedor_activo() != 'ollama':
+        return None, "Error IA: " + tr("No hay clave API configurada.")
     conn = get_db()
     proy = conn.execute(
         "SELECT * FROM proyectos WHERE id=?", (proyecto_id,)

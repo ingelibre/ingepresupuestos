@@ -263,3 +263,19 @@ def test_gemini_sin_cuota_en_ninguno_explica_la_clave(monkeypatch, deepseek):
     ps, err = ai.sugerir_partidas_ia(_pid())
     assert ps is None and 'cuota = 0' in err and 'aistudio' in err
     d.set_config('gemini_modelo', 'gemini-2.5-flash')
+
+
+def test_sin_clave_avisa_sin_armar_el_rag(monkeypatch):
+    """Sin clave el error sale al momento: antes se cargaban los embeddings y
+    se recorría la biblioteca (hasta un minuto) para acabar en el mismo
+    error, con la ventana en «Consultando IA…»."""
+    llamado = []
+    monkeypatch.setattr(ai, 'recuperar_partidas_hibrido',
+                        lambda *a, **k: llamado.append(1) or [])
+    monkeypatch.setattr(ai, '_llamar_partidas',
+                        lambda *a, **k: llamado.append(2) or ([], 'x', ''))
+    d.set_config('ia_proveedor', 'groq')
+    d.set_config('api_key', '')
+    ps, err = ai.sugerir_partidas_ia(_pid())
+    assert ps is None and err.startswith('Error IA:') and 'clave' in err
+    assert not llamado
