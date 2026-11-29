@@ -4693,6 +4693,8 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         # todas las celdas tampoco sirve: Qt baja la fila entera y luego
         # vuelve a saltar, dejando una hoja casi en blanco.)
         deshacer = [saltar_bloque(tabla.cellAt(r, 0).firstCursorPosition())]
+        filas_saltadas.add((tabla.firstPosition(), r))
+        deshacer.append(lambda: filas_saltadas.discard((tabla.firstPosition(), r)))
         for c in range(1, tabla.columns()):
             cel = tabla.cellAt(r, c)
             if cel.column() != c:           # parte de una celda combinada
@@ -4715,6 +4717,7 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         tabla.setFormat(f)
         return lambda: tabla.setFormat(viejo)
 
+    filas_saltadas = set()      # (tabla, fila) con `saltar_fila` puesto
     juntas = set()
     elementos = []      # primer nivel en orden: ('b', bloque) | ('t', tabla)
     it = raiz.begin()
@@ -4818,10 +4821,98 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             if bot - top < lh * 0.97 and int(top // lh) != int((bot - 1) // lh):
                 R.aplicar()
                 saltos += 1
-        return saltos
-    return _decidir_cortes(doc, reglas, lh, med,
-                           sin_cabeceras if con_cabecera else None,
-                           {el.firstPosition() for el in caben}, MIN_SIGUE)
+    else:
+        saltos = _decidir_cortes(doc, reglas, lh, med,
+                                 sin_cabeceras if con_cabecera else None,
+                                 {el.firstPosition() for el in caben},
+                                 MIN_SIGUE)
+    tablas = {el.firstPosition(): el for tipo, el in elementos if tipo == 't'}
+    _bajar_celdas_rezagadas(
+        doc, lh, [(tablas[p], r) for p, r in sorted(filas_saltadas)])
+    return saltos
+
+
+def _celdas_de_fila(tabla, r):
+    for c in range(tabla.columns()):
+        cel = tabla.cellAt(r, c)
+        if cel.column() == c:           # no la parte de una celda combinada
+            yield cel
+
+
+def _primer_texto(doc, cel):
+    """El primer bloque con texto de la celda (None si no tiene)."""
+    b = doc.findBlock(cel.firstPosition())
+    while b.isValid() and b.position() <= cel.lastPosition():
+        if b.length() > 1:
+            return b
+        b = b.next()
+    return None
+
+
+def _bajar_celdas_rezagadas(doc: QTextDocument, lh: float, filas) -> int:
+    """Baja a la hoja de su primera celda (la del salto) el texto de las
+    demás celdas de cada fila de `filas` que quedó en la hoja anterior.
+    Devuelve cuántas celdas bajó (0 si no hacía falta: el documento no se
+    toca).
+
+    `saltar_fila` confía en la alineación abajo para que el monto baje con
+    el título, y así es hasta Qt 6.11. Qt 6.12 ya no corre una celda
+    alineada abajo cuando su fila cruza de hoja: el monto se quedaba solo al
+    pie de la hoja anterior (lo vio la prueba en Windows; aquí se reproduce
+    con PySide6 6.12). Lo que sí respeta Qt: un bloque cuyo margen de arriba
+    lo deja pasado el pie empieza arriba de la hoja siguiente, como el que
+    lleva el salto. Pero Qt ignora el margen del PRIMER bloque de una celda:
+    va delante un bloque vacío (sin él tampoco sirve un salto en la celda:
+    con todas las celdas empezando en la hoja siguiente, Qt baja la fila
+    entera y el salto vuelve a saltar). Con el margen justo (lo que falta
+    para llegar adonde empieza la primera celda) la celda no crece más que
+    la fila: nada de lo que sigue se mueve."""
+    from PySide6.QtGui import QTextCursor as _Cursor
+    lay = doc.documentLayout()
+    pag = lambda y: int(y // lh)                                  # noqa: E731
+    top = lambda b: lay.blockBoundingRect(b).top()                # noqa: E731
+
+    def rezagadas():
+        """[(celda, bloque de texto, dónde debe empezar)]"""
+        out = []
+        for t, r in filas:
+            cels = list(_celdas_de_fila(t, r))
+            meta = top(doc.findBlock(cels[0].firstPosition()))
+            for cel in cels[1:]:
+                b = _primer_texto(doc, cel)
+                if b is not None and pag(top(b)) < pag(meta):
+                    out.append((cel, b, meta))
+        return out
+
+    malas = rezagadas()
+    if not malas:
+        return 0
+    edicion = _Cursor(doc)
+    desde = min(cel.firstPosition() for cel, _, _ in malas)
+    edicion.beginEditBlock()
+    for cel, b, _ in malas:
+        if b.position() == cel.firstPosition():
+            cur = cel.firstCursorPosition()
+            bf = cur.blockFormat()
+            bf.setTopMargin(0)
+            cur.insertBlock(bf, cur.charFormat())
+    doc.markContentsDirty(desde, doc.characterCount() - desde)
+    edicion.endEditBlock()
+    # Ya con el bloque vacío delante (que corre el texto una línea), el
+    # margen justo de cada uno.
+    margenes = []
+    for cel, _, meta in malas:
+        b = _primer_texto(doc, cel)
+        margenes.append((b, meta - top(b)))
+    edicion.beginEditBlock()
+    for b, falta in margenes:
+        cur = _Cursor(b)
+        bf = cur.blockFormat()
+        bf.setTopMargin(bf.topMargin() + falta)
+        cur.setBlockFormat(bf)
+    doc.markContentsDirty(desde, doc.characterCount() - desde)
+    edicion.endEditBlock()
+    return len(malas)
 
 
 class _Regla:
