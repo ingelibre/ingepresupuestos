@@ -4190,6 +4190,177 @@ def _ajustar_montos(doc: QTextDocument) -> int:
 _MONTO_ESTRECHO_MIN = 62
 
 
+# ── Paginación sin cortes (issue #72) ────────────────────────────────────────
+# QTextDocument parte cualquier tabla donde se acaba la hoja: un ACU quedaba
+# con la cabecera abajo y los recursos en la página siguiente, y un título de
+# fase podía ser la última fila de una hoja. Se marcan en el HTML (un ancla
+# vacía: QTextDocument conserva el nombre y no dibuja nada) y, ya maquetado,
+# se inserta un salto de página delante de lo que quedaría cortado.
+_MARCA_JUNTO = 'ip-junto'      # tabla que va entera (ACU, metrado, totales)
+_MARCA_TITULO = 'ip-titulo'    # fila de título: va con la fila siguiente
+_RE_TABLA_JUNTA = re.compile(
+    r'(<table class="(?:acu-wrap|totales)"[^>]*>\s*<tr[^>]*>\s*<td[^>]*>)')
+_RE_FILA_TITULO = re.compile(r'(<tr class="titulo\d+"[^>]*>\s*<td[^>]*>)')
+
+
+def _marcar_cortes(html: str) -> str:
+    html = _RE_TABLA_JUNTA.sub(rf'\1<a name="{_MARCA_JUNTO}"></a>', html)
+    return _RE_FILA_TITULO.sub(rf'\1<a name="{_MARCA_TITULO}"></a>', html)
+
+
+def _anclas_del_bloque(b) -> set:
+    out = set()
+    it = b.begin()
+    while not it.atEnd():
+        out.update(it.fragment().charFormat().anchorNames())
+        it += 1
+    return out
+
+
+def _tabla_de_raiz(doc, cursor):
+    """La tabla de primer nivel que contiene el cursor (o None)."""
+    t = cursor.currentTable()
+    raiz = doc.rootFrame()
+    while t is not None and t.parentFrame() is not raiz:
+        t = t.parentFrame()
+    return t if hasattr(t, 'cellAt') else None
+
+
+def _fila_de(tabla, pos: int) -> int:
+    lo, hi = 0, tabla.rows() - 1
+    while lo < hi:                      # última fila que empieza antes de pos
+        mid = (lo + hi + 1) // 2
+        if tabla.cellAt(mid, 0).firstPosition() <= pos:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
+    """Salta de página delante de cada ACU/tabla marcada que quedaría partida
+    (si cabe en una hoja), de cada título que quedaría solo al pie (con la
+    fila que lo sigue) y de cada encabezado `<h2>` sin lo que encabeza.
+    Lo que no cabe en una hoja se deja partir: un salto no lo arregla y
+    dejaría una hoja casi en blanco. Devuelve cuántos saltos insertó."""
+    from PySide6.QtGui import QTextFormat
+    lay = doc.documentLayout()
+    raiz = doc.rootFrame()
+    lh = alto_pagina
+    MIN_SIGUE = 40      # px de lo que encabeza un título que deben acompañarlo
+
+    def pag(y):
+        return int(y // lh)
+
+    def alto_fila(tabla, r):
+        top = lay.blockBoundingRect(
+            tabla.cellAt(r, 0).firstCursorPosition().block()).top()
+        bot = top
+        for c in range(tabla.columns()):
+            cel = tabla.cellAt(r, c)
+            bot = max(bot, lay.blockBoundingRect(
+                cel.lastCursorPosition().block()).bottom())
+        return top, bot
+
+    def saltar_bloque(cursor):
+        bf = cursor.blockFormat()
+        bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
+        cursor.setBlockFormat(bf)
+
+    def saltar_tabla(tabla):
+        f = tabla.format()
+        f.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
+        tabla.setFormat(f)
+
+    juntas = set()
+    reglas = []         # (posición, medir() -> (top, bot), aplicar())
+    elementos = []      # primer nivel en orden: ('b', bloque) | ('t', tabla)
+    it = raiz.begin()
+    while not it.atEnd():
+        fr = it.currentFrame()
+        if fr is not None:
+            if hasattr(fr, 'cellAt'):
+                elementos.append(('t', fr))
+                if _MARCA_JUNTO in _anclas_del_bloque(
+                        fr.cellAt(0, 0).firstCursorPosition().block()):
+                    juntas.add(fr.firstPosition())
+        else:
+            b = it.currentBlock()
+            if b.isValid():
+                elementos.append(('b', b))
+        it += 1
+
+    # Una tabla que cabe entera no necesita repetir la cabecera de sus tablas
+    # anidadas, y Qt la repetía igual al empujarla: la pintaba encima del
+    # título de la partida.
+    caben = [el for tipo, el in elementos
+             if tipo == 't' and el.firstPosition() in juntas
+             and lay.frameBoundingRect(el).height() < lh * 0.97]
+    edicion = QTextCursor(doc)
+    edicion.beginEditBlock()            # una sola maquetación al final
+    for el in caben:
+        for hija in el.childFrames():
+            if hasattr(hija, 'cellAt') and hija.format().headerRowCount():
+                f = hija.format()
+                f.setHeaderRowCount(0)
+                hija.setFormat(f)
+    edicion.endEditBlock()
+
+    for k, (tipo, el) in enumerate(elementos):
+        if tipo == 't' and el.firstPosition() in juntas:
+            reglas.append((el.firstPosition(),
+                           lambda t=el: (lay.frameBoundingRect(t).top(),
+                                         lay.frameBoundingRect(t).bottom()),
+                           lambda t=el: saltar_tabla(t)))
+        elif tipo == 'b' and el.blockFormat().headingLevel() > 0:
+            sig = next((e for e in elementos[k + 1:]
+                        if e[0] == 't' or e[1].text().strip()), None)
+            if sig is None:
+                continue
+
+            def medir(b=el, s=sig):
+                top = lay.blockBoundingRect(b).top()
+                if s[0] == 't':
+                    r = lay.frameBoundingRect(s[1])
+                    alto = (r.height() if s[1].firstPosition() in juntas
+                            and r.height() <= lh else MIN_SIGUE)
+                    return top, r.top() + min(r.height(), alto)
+                return top, lay.blockBoundingRect(s[1]).bottom()
+            reglas.append((el.position(), medir,
+                           lambda b=el: saltar_bloque(QTextCursor(b))))
+
+    # Filas de título (con su racha de títulos seguidos) + la fila siguiente.
+    titulos: dict = {}
+    b = doc.begin()
+    while b.isValid():
+        if _MARCA_TITULO in _anclas_del_bloque(b):
+            t = _tabla_de_raiz(doc, QTextCursor(b))
+            if t is not None and t.firstPosition() not in juntas:
+                titulos.setdefault(t.firstPosition(), (t, set()))[1].add(
+                    _fila_de(t, b.position()))
+        b = b.next()
+    for t, filas in titulos.values():
+        for r in sorted(filas):
+            if r + 1 in filas or r + 1 >= t.rows():
+                continue
+            r0 = r
+            while r0 - 1 in filas:
+                r0 -= 1
+            reglas.append((
+                t.cellAt(r0, 0).firstPosition(),
+                lambda t=t, a=r0, z=r + 1: (alto_fila(t, a)[0], alto_fila(t, z)[1]),
+                lambda t=t, a=r0: saltar_bloque(t.cellAt(a, 0).firstCursorPosition())))
+
+    reglas.sort(key=lambda x: x[0])
+    saltos = 0
+    for _pos, medir, aplicar in reglas:
+        top, bot = medir()
+        if bot - top < lh * 0.97 and pag(top) != pag(bot - 1):
+            aplicar()
+            saltos += 1
+    return saltos
+
+
 class _PdfRenderer:
     """Renderiza HTML a PDF con encabezado y pie de página dibujados con QPainter."""
 
@@ -4785,7 +4956,7 @@ class _PdfRenderer:
             # ── Pre-render: paginar el cuerpo para saber total de páginas
             doc = QTextDocument()
             doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
-            doc.setHtml(self._wrap_html(body_html))
+            doc.setHtml(_marcar_cortes(self._wrap_html(body_html)))
 
             body_w = self.page_w - self.margin_x - self.margin_r
             body_h = self.page_h - self.margin_top_body - self.margin_bot_body
@@ -4796,6 +4967,7 @@ class _PdfRenderer:
             doc.setPageSize(QSizeF(lw, lh))
             doc.setDocumentMargin(0)
             _ajustar_montos(doc)
+            _evitar_cortes(doc, lh)
 
             n_body_pages = max(1, doc.pageCount())
             total_pages = n_body_pages + (1 if self.with_cover else 0)
