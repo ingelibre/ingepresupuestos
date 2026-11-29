@@ -3781,6 +3781,27 @@ def exportar_proyecto_db(proyecto_id: int, dest_path: str) -> str:
                         conn_dst.execute(f"INSERT INTO {tabla} VALUES ({ph})", tup)
                 except sqlite3.OperationalError:
                     pass
+            # Categorías con FSR y cuadrillas (#76): mismas ids, y sus
+            # recursos aunque ningún ACU los use todavía.
+            for tabla in ("fsr_parametros", "mo_categorias", "cuadrillas"):
+                for row in conn_src.execute(
+                        f"SELECT * FROM {tabla} WHERE proyecto_id=?",
+                        (proyecto_id,)).fetchall():
+                    tup, ph = _insert(row)
+                    conn_dst.execute(f"INSERT INTO {tabla} VALUES ({ph})", tup)
+            for row in conn_src.execute(
+                    "SELECT m.* FROM cuadrilla_miembros m JOIN cuadrillas q"
+                    " ON q.id=m.cuadrilla_id WHERE q.proyecto_id=?",
+                    (proyecto_id,)).fetchall():
+                tup, ph = _insert(row)
+                conn_dst.execute(f"INSERT INTO cuadrilla_miembros VALUES ({ph})", tup)
+            from core.cuadrillas import recursos_derivados
+            for rid in recursos_derivados(conn_src, proyecto_id):
+                row = conn_src.execute("SELECT * FROM recursos WHERE id=?",
+                                       (rid,)).fetchone()
+                if row:
+                    tup, ph = _insert(row)
+                    conn_dst.execute(f"INSERT OR IGNORE INTO recursos VALUES ({ph})", tup)
             conn_dst.executemany(
                 "INSERT INTO bim_elementos VALUES (?,?,?)",
                 conn_src.execute(

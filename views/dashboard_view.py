@@ -339,6 +339,9 @@ def _clonar_proyecto(conn, pid: int, opts: set) -> int:
                 pass
 
     copy_part_dep('acu_items')
+    # Categorías con FSR y cuadrillas (#76), con recursos propios de la copia.
+    from core.cuadrillas import copiar as copiar_cuadrillas
+    copiar_cuadrillas(conn, pid, new_pid)
 
     # ── 5. TABLAS OPCIONALES ──────────────────────────────────────────────
     if 'metrados' in opts:

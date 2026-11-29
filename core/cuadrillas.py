@@ -326,3 +326,88 @@ def eliminar_cuadrilla(conn, cuad_id):
                             "primero.").format(n=_usos_recurso(conn, q['recurso_id'])))
     conn.execute("DELETE FROM cuadrillas WHERE id=?", (cuad_id,))
     _borrar_recurso(conn, q['recurso_id'])
+
+
+# ── Copias del proyecto (duplicar, .db) ──────────────────────────────────────
+
+def _tablas_en(conn, esquema) -> bool:
+    return conn.execute(f"SELECT 1 FROM {esquema}.sqlite_master WHERE type='table'"
+                        " AND name='mo_categorias'").fetchone() is not None
+
+
+def recursos_derivados(conn, proyecto_id, esquema='main') -> set[int]:
+    """Los recursos de las categorías y cuadrillas del proyecto."""
+    if not _tablas_en(conn, esquema):
+        return set()
+    return {r[0] for r in conn.execute(
+        f"SELECT recurso_id FROM {esquema}.mo_categorias WHERE proyecto_id=?"
+        f" UNION SELECT recurso_id FROM {esquema}.cuadrillas WHERE proyecto_id=?",
+        (proyecto_id, proyecto_id)) if r[0]}
+
+
+def copiar(conn, pid_src, pid_dst, *, esquema='main', map_recurso=None,
+           adoptar=False) -> dict[int, int]:
+    """Copia parámetros, categorías, cuadrillas y miembros de `pid_src`
+    (en `esquema`, p. ej. 'src' para un .db adjunto) a `pid_dst`, cuyas
+    líneas de ACU ya están copiadas.
+
+    Cada proyecto es dueño de sus recursos derivados (si no, renombrar o
+    recalcular en uno movería el otro). `map_recurso` dice a qué recurso
+    apuntan hoy esas líneas en el destino (sin él, al mismo id si es la
+    misma BD). Con
+    `adoptar`, ese recurso ya es exclusivo de la copia (el importador lo
+    creó aparte) y se queda; si no, se crea uno nuevo y las líneas del
+    proyecto destino pasan a él. Devuelve {recurso origen: recurso copia}.
+    Sin commit."""
+    if not _tablas_en(conn, esquema):
+        return {}
+    map_recurso = map_recurso or {}
+    nuevo_rec: dict[int, int] = {}
+
+    def _rec(old_rid, descripcion, precio):
+        # Desde otro archivo, un id sin mapear no significa nada aquí.
+        cur = (map_recurso.get(old_rid) if esquema != 'main'
+               else map_recurso.get(old_rid, old_rid)) if old_rid else None
+        if adoptar and cur and conn.execute(
+                "SELECT 1 FROM recursos WHERE id=?", (cur,)).fetchone():
+            rid = _recurso(conn, cur, descripcion, precio)
+        else:
+            rid = _recurso(conn, None, descripcion, precio)
+            if cur:
+                conn.execute(
+                    "UPDATE acu_items SET recurso_id=? WHERE recurso_id=?"
+                    " AND partida_id IN (SELECT id FROM partidas WHERE proyecto_id=?)",
+                    (rid, cur, pid_dst))
+        if old_rid:
+            nuevo_rec[old_rid] = rid
+        return rid
+
+    r = conn.execute(f"SELECT datos FROM {esquema}.fsr_parametros WHERE proyecto_id=?",
+                     (pid_src,)).fetchone()
+    if r:
+        conn.execute("INSERT OR REPLACE INTO fsr_parametros (proyecto_id, datos)"
+                     " VALUES (?,?)", (pid_dst, r[0]))
+    map_cat: dict[int, int] = {}
+    for c in conn.execute(f"SELECT * FROM {esquema}.mo_categorias WHERE proyecto_id=?"
+                          " ORDER BY id", (pid_src,)).fetchall():
+        rid = _rec(c['recurso_id'], c['descripcion'], c['salario_real'])
+        map_cat[c['id']] = conn.execute(
+            "INSERT INTO mo_categorias (proyecto_id, recurso_id, descripcion,"
+            " salario_nominal, fsr_manual, procedencia, fsr, salario_real, error)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (pid_dst, rid, c['descripcion'], c['salario_nominal'], c['fsr_manual'],
+             c['procedencia'], c['fsr'], c['salario_real'], c['error'])).lastrowid
+    for q in conn.execute(f"SELECT * FROM {esquema}.cuadrillas WHERE proyecto_id=?"
+                          " ORDER BY id", (pid_src,)).fetchall():
+        rid = _rec(q['recurso_id'], q['descripcion'], q['costo'])
+        qid = conn.execute(
+            "INSERT INTO cuadrillas (proyecto_id, recurso_id, descripcion, costo)"
+            " VALUES (?,?,?,?)", (pid_dst, rid, q['descripcion'], q['costo'])).lastrowid
+        conn.executemany(
+            "INSERT INTO cuadrilla_miembros (cuadrilla_id, categoria_id, cantidad)"
+            " VALUES (?,?,?)",
+            [(qid, map_cat[m['categoria_id']], m['cantidad']) for m in conn.execute(
+                f"SELECT categoria_id, cantidad FROM {esquema}.cuadrilla_miembros"
+                " WHERE cuadrilla_id=? ORDER BY id", (q['id'],))
+             if m['categoria_id'] in map_cat])
+    return nuevo_rec

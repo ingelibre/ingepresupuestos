@@ -264,3 +264,77 @@ def test_bajas_y_duplicados(conn):
     conn.execute("DELETE FROM proyectos WHERE id=?", (x['pid'],))
     assert conn.execute("SELECT COUNT(*) FROM mo_categorias WHERE proyecto_id=?",
                         (x['pid'],)).fetchone()[0] == 0
+
+
+# ── Copias: duplicar, exportar e importar .db ───────────────────────────────
+
+def _comprobar_copia(c, x, nuevo):
+    """La copia tiene sus categorías y cuadrillas con recursos propios, las
+    líneas de su ACU apuntan a ellos, y cambiarla no mueve el original."""
+    cats = CQ.listar_categorias(c, nuevo)
+    cuads = CQ.listar_cuadrillas(c, nuevo)
+    costo_orig = c.execute("SELECT costo FROM cuadrillas WHERE id=?",
+                           (x['cuad'],)).fetchone()[0]
+    assert len(cats) == 3 and len(cuads) == 1
+    assert len(CQ.miembros(c, cuads[0]['id'])) == 3
+    assert cuads[0]['costo'] == costo_orig
+    viejos = CQ.recursos_derivados(c, x['pid'])
+    nuevos = CQ.recursos_derivados(c, nuevo)
+    assert len(nuevos) == 4 and not (viejos & nuevos)
+    usados = {r[0] for r in c.execute(
+        "SELECT ai.recurso_id FROM acu_items ai JOIN partidas p ON p.id=ai.partida_id"
+        " WHERE p.proyecto_id=?", (nuevo,))}
+    assert cuads[0]['recurso_id'] in usados and not (usados & viejos)
+    assert CQ.parametros(c, nuevo).riesgo_trabajo == 0.01
+    apu_n = c.execute("SELECT id FROM partidas WHERE proyecto_id=? AND item='01'",
+                      (nuevo,)).fetchone()[0]
+    assert _pu(c, apu_n) == _pu(c, x['apu'])
+    oficial = next(k for k in cats if k['salario_nominal'] == 600)
+    CQ.editar_categoria(c, oficial['id'], oficial['descripcion'], 650)
+    assert _pu(c, apu_n) > _pu(c, x['apu'])
+    assert c.execute("SELECT costo FROM cuadrillas WHERE id=?",
+                     (x['cuad'],)).fetchone()[0] == costo_orig
+
+
+def _ejemplo_con_parametros(c):
+    d.set_decimales_ppto(6)
+    x = _ejemplo(c)
+    p = CQ.parametros(c, x['pid'])
+    p.riesgo_trabajo = 0.01
+    CQ.guardar_parametros(c, x['pid'], p)
+    c.commit()
+    return x
+
+
+def test_duplicar_proyecto_copia_cuadrillas(conn):
+    from views.dashboard_view import _clonar_proyecto
+    x = _ejemplo_con_parametros(conn)
+    nuevo = _clonar_proyecto(conn, x['pid'], set())
+    _comprobar_copia(conn, x, nuevo)
+
+
+def test_exportar_db_lleva_cuadrillas(conn, tmp_path):
+    import sqlite3
+    from core.exporter import exportar_proyecto_db
+    x = _ejemplo_con_parametros(conn)
+    ruta = str(tmp_path / 'e.db')
+    exportar_proyecto_db(x['pid'], ruta)
+    e = sqlite3.connect(ruta)
+    assert e.execute("SELECT COUNT(*) FROM mo_categorias").fetchone()[0] == 3
+    assert e.execute("SELECT COUNT(*) FROM cuadrilla_miembros").fetchone()[0] == 3
+    assert e.execute("SELECT COUNT(*) FROM fsr_parametros").fetchone()[0] == 1
+    # Todos los recursos derivados viajan, aunque un ACU no los use.
+    assert e.execute("SELECT COUNT(*) FROM recursos WHERE id IN (SELECT recurso_id"
+                     " FROM mo_categorias UNION SELECT recurso_id FROM cuadrillas)"
+                     ).fetchone()[0] == 4
+    e.close()
+
+
+def test_importar_db_copia_cuadrillas(conn, tmp_path):
+    from core.exporter import exportar_proyecto_db
+    from core.ingepresupuestos_db_importer import importar_proyecto_db_directo
+    x = _ejemplo_con_parametros(conn)
+    ruta = str(tmp_path / 'e.db')
+    exportar_proyecto_db(x['pid'], ruta)
+    nuevo = importar_proyecto_db_directo(ruta, x['pid'])
+    _comprobar_copia(conn, x, nuevo)
