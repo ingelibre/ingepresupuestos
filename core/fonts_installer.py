@@ -8,7 +8,10 @@ Excel, etc. — también puedan usarla al abrir los reportes .docx/.odt/.xlsx
 exportados por ingePresupuestos.
 
 Idempotente: usa un archivo marker en USER_DATA_DIR para no reintentar en
-cada arranque. Per-user install, no requiere admin.
+cada arranque. Per-user install, no requiere admin. Como el marker vive con
+los datos (que pueden estar aislados), en Windows además se mira el registro:
+una entrada de Inter que ya apunta a un archivo que existe no se reescribe, y
+si están las 4 no se instala nada.
 
 - Linux:   ~/.local/share/fonts/ (+ fc-cache para refrescar fontconfig)
 - macOS:   ~/Library/Fonts/
@@ -51,17 +54,66 @@ def _user_fonts_dir() -> Path:
     return Path.home() / '.local' / 'share' / 'fonts'
 
 
+_CLAVE_FUENTES = r'Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+
+
+def _ya_registrada_windows(nombre_amigable: str) -> Path | None:
+    """El archivo al que apunta una entrada `nombre_amigable` que ya está en
+    el registro de fuentes (HKCU o HKLM) y que existe; si no, None.
+
+    Una entrada así no se toca nunca: es la instalación buena (la del
+    usuario, la nuestra de antes o la de todo el sistema). Sin esto, correr
+    la app con APPDATA/LOCALAPPDATA aislados en una carpeta temporal
+    reescribía las 4 entradas de Inter apuntando a esa carpeta, que después
+    se borra."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    windir = Path(os.environ.get('WINDIR') or os.environ.get('SystemRoot')
+                  or r'C:\Windows')
+    for raiz, carpeta in ((winreg.HKEY_CURRENT_USER, _user_fonts_dir()),
+                          (winreg.HKEY_LOCAL_MACHINE, windir / 'Fonts')):
+        try:
+            key = winreg.OpenKey(raiz, _CLAVE_FUENTES, 0, winreg.KEY_READ)
+        except OSError:
+            continue
+        try:
+            valor, _tipo = winreg.QueryValueEx(key, nombre_amigable)
+        except OSError:
+            continue
+        finally:
+            winreg.CloseKey(key)
+        if not isinstance(valor, str) or not valor.strip():
+            continue
+        ruta = Path(os.path.expandvars(valor.strip()))
+        # Puede ser solo el nombre del archivo, relativo a la carpeta de
+        # fuentes de esa raíz (o a la del sistema).
+        candidatas = ([ruta] if ruta.is_absolute()
+                      else [carpeta / ruta, windir / 'Fonts' / ruta])
+        for c in candidatas:
+            try:
+                if c.is_file():
+                    return c
+            except OSError:
+                pass
+    return None
+
+
 def _registrar_windows(nombre_amigable: str, ruta_ttf: Path) -> bool:
     """En Windows, registra la fuente en HKCU para que Word/LibreOffice/etc.
-    la vean sin necesidad de privilegios admin. Devuelve True si OK."""
+    la vean sin necesidad de privilegios admin. Devuelve True si OK.
+    No pisa una entrada que ya apunta a un archivo que existe."""
     if sys.platform != 'win32':
+        return False
+    if _ya_registrada_windows(nombre_amigable) is not None:
         return False
     try:
         import winreg
         key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r'Software\Microsoft\Windows NT\CurrentVersion\Fonts',
-            0, winreg.KEY_SET_VALUE
+            winreg.HKEY_CURRENT_USER, _CLAVE_FUENTES, 0, winreg.KEY_SET_VALUE
         )
         try:
             # El value puede ser solo el nombre del archivo (si la fuente
@@ -107,6 +159,15 @@ def instalar_fuentes_si_falta() -> bool:
     if not src_dir.exists():
         return False
     dst_dir = _user_fonts_dir()
+    if sys.platform == 'win32' and all(
+            _ya_registrada_windows(a) is not None for _n, a in _FUENTES):
+        # Ya está todo: ni siquiera se crea la carpeta de fuentes.
+        try:
+            USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _MARKER.touch()
+        except OSError:
+            pass
+        return False
     try:
         dst_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -117,6 +178,11 @@ def instalar_fuentes_si_falta() -> bool:
     for nombre_archivo, nombre_amigable in _FUENTES:
         src = src_dir / nombre_archivo
         if not src.exists():
+            continue
+        # Windows: si ya está registrada y su archivo existe, no se instala
+        # nada (ni copia ni registro) aunque USER_DATA_DIR/LOCALAPPDATA sean
+        # otros (datos aislados, portable) y falte el marcador.
+        if _ya_registrada_windows(nombre_amigable) is not None:
             continue
         dst = dst_dir / nombre_archivo
         if not dst.exists():
