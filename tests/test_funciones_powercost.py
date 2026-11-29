@@ -451,3 +451,59 @@ def test_purgar_no_toca_un_presupuesto_aprobado(monkeypatch):
     monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
     v._purgar_subpartidas()
     assert 'SUELTA' in _subs() and 'Aprobado' in avisos[0]
+
+
+# ── 6. Separadores en el presupuesto ─────────────────────────────────────────
+
+def test_la_migracion_del_separador_es_idempotente():
+    _bd_fresca()
+    d.init_db()                                  # segunda vez: no falla
+    cols = [r[1] for r in _filas("PRAGMA table_info(partidas)")]
+    assert cols.count('separador') == 1
+    assert {r[0] for r in _filas(
+        "SELECT DISTINCT COALESCE(separador, '') FROM partidas")} == {''}
+
+
+def test_separador_en_pantalla_y_en_el_pdf_sin_tocar_numeros(monkeypatch):
+    import core.pdf_reports as pr
+    v = _vista()
+    antes = _items()
+    _, tot0 = d.calcular_totales(PID)
+    _seleccionar(v, _id_de('01.07'))
+    rect = v.tree.visualItemRect(v._id_to_item[_id_de('01.07')])
+    textos = _textos_menu(v, monkeypatch, rect.center())
+    for t in ('Sin separador', 'Línea simple', 'Línea gruesa', 'Línea doble'):
+        assert 'Separador debajo ▸ ' + t in textos, textos
+    v.poner_separador('doble')
+    assert _filas("SELECT separador FROM partidas WHERE id=?",
+                  _id_de('01.07'))[0][0] == 'doble'
+    v.recargar_partidas()                        # se relee de la base
+    assert v._id_to_item[_id_de('01.07')].data(0, Qt.UserRole + 2) == 'doble'
+    assert _items() == antes
+    assert d.calcular_totales(PID)[1] == tot0
+    # Se pinta: la fila con separador lleva tinta en su borde de abajo.
+    from PySide6.QtGui import QImage
+    v.resize(1200, 800)
+    v.show()
+    QApplication.processEvents()
+    v.mostrar_hasta_nivel(None)
+    v.tree.scrollToItem(v._id_to_item[_id_de('01.07')])
+    QApplication.processEvents()
+    r = v.tree.visualItemRect(v._id_to_item[_id_de('01.07')])
+    img = v.tree.viewport().grab().toImage()
+    abajo = img.pixelColor(r.left() + 200, r.bottom()).lightness()
+    medio = img.pixelColor(r.left() + 200, r.bottom() - 2).lightness()
+    assert abajo < 120 and medio > 200, (abajo, medio)
+    # PDF: la línea va justo tras la fila de la partida.
+    _, body, _ = pr._build_html_for('presupuesto', PID, None)
+    assert body.count('cellpadding="0" border="0">') == 1
+    tras = body[body.index('KIT DE IMPLEMENTOS'):]
+    assert tras.index('cellpadding="0" border="0">') < tras.index('TRABAJOS')
+    for tipo, marca in (('simple', '<hr/>'), ('gruesa', 'font-size:0.5pt')):
+        v.poner_separador(tipo)
+        _, body, _ = pr._build_html_for('presupuesto', PID, None)
+        tras = body[body.index('KIT DE IMPLEMENTOS'):]
+        assert body.count(marca) == 1 and tras.index(marca) < tras.index('TRABAJOS')
+    v.poner_separador('')
+    _, body2, _ = pr._build_html_for('presupuesto', PID, None)
+    assert '<hr/>' not in body2 and 'cellpadding="0" border="0">' not in body2

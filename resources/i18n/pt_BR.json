@@ -3281,5 +3281,11 @@
  "Purgar sub-partidas no usadas": "Limpar subcomposições não usadas",
  "No hay sub-partidas sin usar: todas entran en algún análisis.": "Não há subcomposições sem uso: todas entram em alguma composição.",
  "Sub-partidas eliminadas: {n}.": "Subcomposições excluídas: {n}.",
- "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "Estas {n} subcomposições não são usadas em nenhuma composição do projeto:\n\n{lista}\n\nExcluí-las? Ctrl+Z desfaz."
+ "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "Estas {n} subcomposições não são usadas em nenhuma composição do projeto:\n\n{lista}\n\nExcluí-las? Ctrl+Z desfaz.",
+ "Sin separador": "Sem separador",
+ "Línea simple": "Linha simples",
+ "Línea gruesa": "Linha grossa",
+ "Línea doble": "Linha dupla",
+ "Separador debajo": "Separador abaixo",
+ "poner separadores": "inserir separadores"
 }

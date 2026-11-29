@@ -3282,5 +3282,11 @@
  "Purgar sub-partidas no usadas": "Purge unused sub-items",
  "No hay sub-partidas sin usar: todas entran en algún análisis.": "There are no unused sub-items: all of them are part of some analysis.",
  "Sub-partidas eliminadas: {n}.": "Sub-items deleted: {n}.",
- "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "These {n} sub-items are not used in any analysis of the project:\n\n{lista}\n\nDelete them? Ctrl+Z undoes it."
+ "Estas {n} sub-partidas no se usan en ningún análisis del proyecto:\n\n{lista}\n\n¿Eliminarlas? Ctrl+Z lo deshace.": "These {n} sub-items are not used in any analysis of the project:\n\n{lista}\n\nDelete them? Ctrl+Z undoes it.",
+ "Sin separador": "No separator",
+ "Línea simple": "Single line",
+ "Línea gruesa": "Thick line",
+ "Línea doble": "Double line",
+ "Separador debajo": "Separator below",
+ "poner separadores": "add separators"
 }

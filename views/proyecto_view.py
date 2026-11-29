@@ -236,6 +236,20 @@ def ordenar_arbol(tree, orden):
         tree.blockSignals(bloq)
 
 
+def pintar_separador(painter, tipo, x0, x1, y_fondo):
+    """Línea simple, gruesa o doble apoyada en `y_fondo` (el borde de abajo
+    de la fila), de x0 a x1. Mismo color que el texto de las partidas."""
+    trazos = {'simple': ((0, 1),), 'gruesa': ((0, 3),),
+              'doble': ((0, 1), (3, 1))}.get(tipo)
+    if not trazos:
+        return
+    painter.save()
+    for desde, grueso in trazos:
+        painter.fillRect(QRect(x0, y_fondo - desde - grueso + 1, x1 - x0, grueso),
+                         QColor(SLATE_700))
+    painter.restore()
+
+
 def expandir_solo_rama(root, nodo):
     """«Expandir solo el título seleccionado» de PowerCost: deja abierto
     el título de `nodo` con todo lo que tiene dentro (si `nodo` es una
@@ -1227,6 +1241,11 @@ class _PresupuestoTree(QTreeWidget):
                 full.setRight(self.viewport().width())
                 painter.fillRect(full, bg_color)
         super().drawRow(painter, option, index)
+        # Separador de PowerCost (`partidas.separador`): línea bajo la fila.
+        sep = item.data(0, Qt.UserRole + 2) if item else None
+        if sep:
+            pintar_separador(painter, sep, 0, self.viewport().width(),
+                             option.rect.bottom())
 
     def dropEvent(self, event):
         """Acepta el drop y programa la renumeración."""
@@ -5692,6 +5711,8 @@ class ProyectoView(QWidget):
             tw.setText(1, row['descripcion'] or "")
             tw.setData(0, Qt.UserRole, row['id'])
             tw.setData(0, Qt.UserRole + 1, es_tt)
+            if 'separador' in row.keys() and row['separador']:
+                tw.setData(0, Qt.UserRole + 2, row['separador'])
 
             if es_tt:
                 # Color de texto por nivel (rojo, arándano, morado, rosa) +
@@ -7320,6 +7341,41 @@ class ProyectoView(QWidget):
             a.setChecked(actual == clave)
         return sub
 
+    _NOMBRES_SEP = (('', N_("Sin separador")), ('simple', N_("Línea simple")),
+                    ('gruesa', N_("Línea gruesa")), ('doble', N_("Línea doble")))
+
+    def _menu_separador(self, menu):
+        """Separador de PowerCost: una línea debajo de la fila (o de las
+        seleccionadas), en pantalla y en el PDF del presupuesto."""
+        sub = menu.addMenu(tr("Separador debajo"))
+        sel = [it for it in self.tree.selectedItems() if it.data(0, Qt.UserRole)]
+        actual = {it.data(0, Qt.UserRole + 2) or '' for it in sel}
+        for clave, nombre in self._NOMBRES_SEP:
+            a = sub.addAction(tr(nombre), lambda c=clave: self.poner_separador(c))
+            a.setCheckable(True)
+            a.setChecked(actual == {clave})
+        return sub
+
+    def poner_separador(self, tipo: str):
+        if not self._require_editable(N_("poner separadores")):
+            return
+        from core.partidas_ops import fijar_separador
+        ids = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()
+               if it.data(0, Qt.UserRole)]
+        if not ids:
+            return
+        conn = get_db()
+        try:
+            fijar_separador(conn, ids, tipo)
+            conn.commit()
+        finally:
+            conn.close()
+        for i in ids:
+            nodo = self._id_to_item.get(i)
+            if nodo is not None:
+                nodo.setData(0, Qt.UserRole + 2, tipo or None)
+        self.tree.viewport().update()
+
     def _menu_esquema(self, menu):
         """Submenú «Esquema» del menú del árbol (como PowerCost): contraer
         hasta el nivel 1–4, expandir todo y expandir solo lo seleccionado."""
@@ -7751,6 +7807,8 @@ class ProyectoView(QWidget):
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
         self._menu_esquema(menu)
         self._menu_orden_vista(menu)
+        if item is not None:
+            self._menu_separador(menu)
         # Pegar siempre visible si hay clipboard
         if _pclip.hay_clipboard():
             menu.addSeparator()

@@ -1062,6 +1062,28 @@ def especificacion_en_parrafos(spec: str) -> list[str]:
     return [t for t in (linea.strip() for linea in spec.split('\n')) if t]
 
 
+# Separador de PowerCost bajo una fila del presupuesto (`partidas.separador`).
+# QTextDocument no pinta el `border-bottom` de una celda suelta y una fila
+# vacía no baja de ~4 px aunque su letra mida 0.5 pt (probado), así que:
+# simple = un <hr> (1 px), gruesa = fila vacía con fondo (~4 px), doble =
+# tabla anidada de tres filas mínimas (tinta, blanco, tinta).
+def _filas_separador(tipo, n_col: int) -> list:
+    td = f'<td colspan="{n_col}" style="padding:0;border:none;background:white;'
+    if tipo == 'simple':
+        return [f'<tr>{td}color:{SLATE_700}"><hr/></td></tr>']
+    if tipo == 'gruesa':
+        return [f'<tr><td colspan="{n_col}" style="background:{SLATE_700};'
+                'font-size:0.5pt;line-height:0.5pt;padding:0;border:none"></td></tr>']
+    if tipo == 'doble':
+        barra = ('<tr><td style="background:{c};font-size:1px;line-height:1px;'
+                 'padding:0;border:none"></td></tr>')
+        return [f'<tr>{td}font-size:1px;line-height:1px">'
+                '<table width="100%" cellspacing="0" cellpadding="0" border="0">'
+                + barra.format(c=SLATE_700) + barra.format(c='white')
+                + barra.format(c=SLATE_700) + '</table></td></tr>']
+    return []
+
+
 @con_moneda_del_proyecto
 def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
                      incluir_meta=True, todo_costo=False,
@@ -1266,6 +1288,7 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
                     f'color:{SLATE_700};font-size:8pt;padding:1pt 6pt">'
                     + _ind(_depth + 1, f'<span style="font-size:8pt">{escape(parrafo)}</span>')
                     + '</td></tr>')
+        rows.extend(_filas_separador(p.get('separador'), n_col))
 
     rotulo_pu = dict(DESGLOSE_PU)
     th_pu = ''.join(

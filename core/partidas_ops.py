@@ -204,6 +204,23 @@ def fijar_metrado(conn, partida_id: int, metrado: float) -> None:
                  (metrado, partida_id))
 
 
+# ── Separadores (PowerCost) ──────────────────────────────────────────────────
+
+SEPARADORES = ('simple', 'gruesa', 'doble')
+
+
+def fijar_separador(conn, ids, tipo: str) -> int:
+    """Línea debajo de las filas `ids` ('' la quita). Solo es dibujo: no
+    cambia ni el ítem ni los montos. Devuelve cuántas filas cambió."""
+    tipo = tipo if tipo in SEPARADORES else ''
+    n = 0
+    for i in dict.fromkeys(ids or ()):
+        n += conn.execute(
+            "UPDATE partidas SET separador=? WHERE id=? AND COALESCE(separador,'')<>?",
+            (tipo, i, tipo)).rowcount
+    return n
+
+
 def _con_filas(conn, tabla: str, ids: list) -> set:
     marcas = ','.join('?' * len(ids))
     return {r[0] for r in conn.execute(
