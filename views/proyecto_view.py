@@ -4019,6 +4019,10 @@ class ProyectoView(QWidget):
             cols = [tr("Descripción"), tr("Unidad"), tr("% Participación"), tr("Cantidad"),
                     tr("Precio"), tr("Total"), ""]
             tbl = QTableWidget(0, len(cols))
+            # «+ Ítem» / «+ Grupo» / Pegar insertan debajo de su selección (#68)
+            if not hasattr(self, '_gg_tablas'):
+                self._gg_tablas = {}
+            self._gg_tablas[cod] = tbl
             tbl.setHorizontalHeaderLabels(cols)
             th = tbl.horizontalHeader()
             th.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -4154,10 +4158,7 @@ class ProyectoView(QWidget):
             def _paste_sel():
                 if not _GG_CLIPBOARD: return
                 conn = get_db()
-                base_o = (conn.execute(
-                    "SELECT COALESCE(MAX(orden),0) FROM gastos_generales WHERE proyecto_id=?",
-                    (self.pid,)
-                ).fetchone()[0] or 0) + 1
+                base_o = self._gg_orden_insercion(conn, cod, len(_GG_CLIPBOARD))
                 for i, it in enumerate(_GG_CLIPBOARD):
                     cant = it.get('cantidad')
                     if cant is None:
@@ -4221,7 +4222,8 @@ class ProyectoView(QWidget):
             for _key, _fn in [(Qt.Key_Delete, _del_sel), (Qt.Key_Backspace, _del_sel),
                                (Qt.Key_C|Qt.ControlModifier, _copy_sel),
                                (Qt.Key_V|Qt.ControlModifier, _paste_sel),
-                               (Qt.Key_D|Qt.ControlModifier, _dup_sel)]:
+                               (Qt.Key_D|Qt.ControlModifier, _dup_sel),
+                               (Qt.Key_Insert, lambda c=cod: self._gg_agregar_item(c))]:
                 _sc = QShortcut(QKeySequence(_key), tbl)
                 _sc.setContext(Qt.WidgetWithChildrenShortcut)
                 _sc.activated.connect(_fn)
@@ -4233,7 +4235,7 @@ class ProyectoView(QWidget):
                 n = len(rows_s)
                 menu = QMenu(base)
                 # Agregar
-                menu.addAction("+ " + tr("Ítem")).triggered.connect(
+                menu.addAction("+ " + tr("Ítem") + "\tIns").triggered.connect(
                     lambda: self._gg_agregar_item(cod))
                 menu.addAction("+ " + tr("Grupo")).triggered.connect(
                     lambda: self._gg_agregar_grupo(cod))
@@ -4353,10 +4355,7 @@ class ProyectoView(QWidget):
         if not ok or not nombre.strip():
             return
         conn  = get_db()
-        orden = (conn.execute(
-            "SELECT COALESCE(MAX(orden),0) FROM gastos_generales WHERE proyecto_id=?",
-            (self.pid,)
-        ).fetchone()[0] or 0) + 1
+        orden = self._gg_orden_insercion(conn, cod)
         conn.execute(
             "INSERT INTO gastos_generales (proyecto_id, rubro, tipo, descripcion, orden)"
             " VALUES (?,?,?,?,?)",
@@ -4366,12 +4365,42 @@ class ProyectoView(QWidget):
         conn.close()
         self._render_pie()
 
+    def _gg_fila_elegida(self, cod: str):
+        """id de la última fila seleccionada en la tabla del rubro, o None."""
+        tbl = getattr(self, '_gg_tablas', {}).get(cod)
+        try:
+            filas = sorted({i.row() for i in tbl.selectedIndexes()}) if tbl else []
+            if not filas and tbl is not None and tbl.currentRow() >= 0:
+                filas = [tbl.currentRow()]
+            for r in reversed(filas):
+                it = tbl.item(r, 0)
+                if it is not None and it.data(Qt.UserRole):
+                    return it.data(Qt.UserRole)
+        except RuntimeError:        # la tabla ya se reconstruyó
+            pass
+        return None
+
+    def _gg_orden_insercion(self, conn, cod: str, n: int = 1) -> int:
+        """`orden` para `n` filas nuevas del rubro: justo DEBAJO de la fila
+        elegida, corriendo las de abajo (issue #68); sin selección, al final
+        como siempre. Reescribe el orden del rubro, 0..k, con el hueco."""
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM gastos_generales WHERE proyecto_id=? AND rubro=?"
+            " AND tipo!='manual' ORDER BY orden, id", (self.pid, cod))]
+        elegida = self._gg_fila_elegida(cod)
+        if elegida not in ids:
+            return (conn.execute(
+                "SELECT COALESCE(MAX(orden),0) FROM gastos_generales WHERE proyecto_id=?",
+                (self.pid,)).fetchone()[0] or 0) + 1
+        pos = ids.index(elegida) + 1
+        for i, iid in enumerate(ids):
+            conn.execute("UPDATE gastos_generales SET orden=? WHERE id=?",
+                         (i if i < pos else i + n, iid))
+        return pos
+
     def _gg_agregar_item(self, cod: str):
         conn  = get_db()
-        orden = (conn.execute(
-            "SELECT COALESCE(MAX(orden),0) FROM gastos_generales WHERE proyecto_id=?",
-            (self.pid,)
-        ).fetchone()[0] or 0) + 1
+        orden = self._gg_orden_insercion(conn, cod)
         conn.execute(
             "INSERT INTO gastos_generales"
             " (proyecto_id, rubro, tipo, descripcion, unidad, cantidad,"
