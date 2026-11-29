@@ -368,3 +368,60 @@ def test_perfil_powercost_con_las_teclas_reales_de_su_ejecutable():
     assert not usadas & {'Ctrl+P', 'Ctrl+S', 'F1', 'F5'}
     # Los otros perfiles no ganan reportes por la puerta de atrás.
     assert atajos.teclas('ingepresupuestos')['reportes'] == {}
+
+
+# ── Alt+Inicio / Alt+Fin: «Subir todo / Bajar todo» de PowerCost ─────────────
+
+def test_alt_inicio_y_alt_fin_llevan_al_tope_y_al_fondo_del_nivel(llamadas):
+    for perfil in atajos.PERFILES:
+        assert atajos.teclas(perfil)['mover_tope'] == ['Alt+Home'], perfil
+        assert atajos.teclas(perfil)['mover_fondo'] == ['Alt+End'], perfil
+    v = _vista()
+    atajos.set_perfil('powercost')
+    v._aplicar_perfil_atajos()
+    hermanos = sorted(i for i in _items().values()
+                      if i.startswith('01.') and i.count('.') == 1)
+    assert len(hermanos) >= 3, hermanos
+    id_medio = _id_de(hermanos[1])
+    t = _con_foco(v)
+    _seleccionar(v, id_medio)
+    QTest.keyClick(t, Qt.Key_End, Qt.AltModifier)
+    assert _items()[id_medio] == hermanos[-1]
+    assert v.tree.currentItem() is v._id_to_item[id_medio]
+    QTest.keyClick(t, Qt.Key_Home, Qt.AltModifier)
+    assert _items()[id_medio] == '01.01'
+    # Ya en el tope: no hace nada (ni renumera).
+    QTest.keyClick(t, Qt.Key_Home, Qt.AltModifier)
+    assert _items()[id_medio] == '01.01'
+    filas = dict(v._atajos_arbol_filas())
+    assert filas['Alt+Inicio / Alt+Fin'] == 'Mover al principio / al final de su nivel'
+    atajos.set_perfil(atajos.PREDETERMINADO)
+
+
+def test_alt_inicio_respeta_un_presupuesto_aprobado(monkeypatch):
+    v = _vista()
+    conn = d.get_db()
+    conn.execute("UPDATE proyectos SET estado='aprobado' WHERE id=?", (PID,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(QMessageBox, 'exec', lambda self: None)
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a, **k: None)
+    antes = _items()
+    _seleccionar(v, _id_de('01.02'))
+    v._mover_al_fondo()
+    assert _items() == antes
+
+
+def test_las_teclas_del_arbol_no_pisan_los_atajos_de_la_ventana():
+    """Ninguna tecla de ningún perfil coincide con un atajo global de la
+    ventana del proyecto (F1, F5, Ctrl+Z, Ctrl+Inicio…): Qt no dispararía
+    ninguno de los dos."""
+    from PySide6.QtGui import QShortcut
+    v = _vista()
+    globales = {k.toString(QKeySequence.PortableText)
+                for sc in v.findChildren(QShortcut)
+                if sc.parent() is v for k in sc.keys()}
+    assert 'Ctrl+Home' in globales and 'F1' in globales
+    for perfil in atajos.PERFILES:
+        assert not atajos.teclas_usadas(perfil) & globales, perfil

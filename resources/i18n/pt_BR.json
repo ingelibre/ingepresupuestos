@@ -3251,5 +3251,8 @@
  "El Índice INEI es obligatorio: dos dígitos, o con su guion como el 47-1.": "O índice INEI é obrigatório: dois dígitos, ou com hífen como o 47-1.",
  "El código debe ser numérico (01 a 99), o con su guion como el 47-1.": "O código deve ser numérico (01 a 99), ou com hífen como o 47-1.",
  "Buscar en el presupuesto": "Buscar no orçamento",
- "Reporte: {r}": "Relatório: {r}"
+ "Reporte: {r}": "Relatório: {r}",
+ "Alt+Inicio": "Alt+Home",
+ "Alt+Fin": "Alt+End",
+ "Mover al principio / al final de su nivel": "Mover para o início / o fim do seu nível"
 }

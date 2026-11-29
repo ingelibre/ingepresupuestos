@@ -2206,6 +2206,8 @@ class ProyectoView(QWidget):
         _sc_tree(t['duplicar'],     self._duplicar_actual)
         _sc_tree(t['mover_arriba'], self._mover_arriba)
         _sc_tree(t['mover_abajo'],  self._mover_abajo)
+        _sc_tree(t['mover_tope'],   self._mover_al_tope)
+        _sc_tree(t['mover_fondo'],  self._mover_al_fondo)
         _sc_tree(t['bajar_nivel'],  self._bajar_nivel)
         _sc_tree(t['subir_nivel'],  self._subir_nivel)
         _sc_tree(t['buscar'],       self._focus_buscar)
@@ -7133,11 +7135,15 @@ class ProyectoView(QWidget):
         from core import atajos as _at
         t = _at.teclas(self._perfil_atajos_aplicado)
         flechas = {'Up': '↑', 'Down': '↓', 'Left': '←', 'Right': '→'}
+        nombres = {'Alt+Home': tr('Alt+Inicio'), 'Alt+End': tr('Alt+Fin')}
 
         def _k(*acciones):
             out = []
             for a in acciones:
                 for k in t[a]:
+                    if k in nombres:
+                        out.append(nombres[k])
+                        continue
                     for en, fl in flechas.items():
                         k = k.replace('+' + en, '+' + fl)
                     out.append(k.replace('Ins', 'Insert'))
@@ -7153,6 +7159,8 @@ class ProyectoView(QWidget):
             ('Ctrl+C / Ctrl+V', tr('Copiar / Pegar + subárbol')),
             ('Ctrl+X',        tr('Cortar (copia y elimina)')),
             (_k('mover_arriba', 'mover_abajo'), tr('Mover arriba / abajo')),
+            (_k('mover_tope', 'mover_fondo'),
+             tr('Mover al principio / al final de su nivel')),
         ]
         if t['subir_nivel'] or t['bajar_nivel']:
             filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
@@ -7708,6 +7716,16 @@ class ProyectoView(QWidget):
             return
         self._mover_item(1)
 
+    def _mover_al_tope(self):
+        if not self._require_editable(N_("mover partidas")):
+            return
+        self._mover_item(-1, extremo=True)
+
+    def _mover_al_fondo(self):
+        if not self._require_editable(N_("mover partidas")):
+            return
+        self._mover_item(1, extremo=True)
+
     def _seleccion_nivel(self) -> list:
         """Ítems seleccionados en ORDEN VISUAL para subir/bajar nivel.
         Excluye los que ya son descendientes de otro seleccionado (esos se
@@ -7785,15 +7803,19 @@ class ProyectoView(QWidget):
         self._restaurar_seleccion_nivel(items)
         self.tree._renumerar()
 
-    def _mover_item(self, direccion: int):
-        """Mueve el ítem seleccionado hacia arriba (-1) o abajo (+1) entre sus hermanos."""
+    def _mover_item(self, direccion: int, extremo: bool = False):
+        """Mueve el ítem seleccionado hacia arriba (-1) o abajo (+1) entre sus
+        hermanos. Con `extremo` va de una vez al primero o al último de su
+        nivel («Subir todo / Bajar todo» de PowerCost, Alt+Inicio / Alt+Fin)."""
         item = self.tree.currentItem()
         if not item:
             return
         parent = item.parent() or self.tree.invisibleRootItem()
         idx = parent.indexOfChild(item)
         nuevo_idx = idx + direccion
-        if nuevo_idx < 0 or nuevo_idx >= parent.childCount():
+        if extremo:
+            nuevo_idx = 0 if direccion < 0 else parent.childCount() - 1
+        if nuevo_idx < 0 or nuevo_idx >= parent.childCount() or nuevo_idx == idx:
             return
         parent.takeChild(idx)
         parent.insertChild(nuevo_idx, item)
