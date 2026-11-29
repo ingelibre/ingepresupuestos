@@ -1217,11 +1217,20 @@ class ReportesView(QWidget):
     def _regenerar_preview(self):
         if not self._tipo_actual:
             return
-        # Guard de reentrada: el progreso usa processEvents() y el usuario
-        # podría clicar otro reporte mientras se genera → ignorarlo.
+        # Guard de reentrada: el progreso usa processEvents() y la vista
+        # previa va en un hilo, así que el usuario puede clicar otro reporte
+        # u otro sub-presupuesto mientras se genera. No se lanza un segundo
+        # trabajo, pero se recuerda: al terminar el que corre, si ya no es lo
+        # pedido, se descarta y se genera lo de ahora (antes se ignoraba y
+        # quedaba, p. ej., la Memoria bajo el rótulo «Presupuesto»).
+        clave = (self._tipo_actual, self._sub_elegido())
         if getattr(self, '_generando', False):
+            if clave != getattr(self, '_clave_generando', None):
+                self._regen_pendiente = True
             return
         self._generando = True
+        self._regen_pendiente = False
+        self._clave_generando = clave
         from utils.i18n import tr as _tr_rep
         self._lbl_state.setText(_tr_rep("Generando vista previa") + "…")
         self._progress.setRange(0, 0)            # indeterminado por defecto
@@ -1473,8 +1482,27 @@ class ReportesView(QWidget):
         curva._render_pdf(tmp.name, paper=papel, orient='portrait')
         return tmp.name
 
+    def _rehacer_si_cambio(self, path: str | None = None) -> bool:
+        """Tras un trabajo: si mientras corría se pidió otro reporte u otro
+        sub-presupuesto, descarta lo generado y genera lo pedido."""
+        if not getattr(self, '_regen_pendiente', False):
+            return False
+        self._regen_pendiente = False
+        if (self._tipo_actual, self._sub_elegido()) == getattr(
+                self, '_clave_generando', None):
+            return False
+        if path and path != self._tmp_pdf:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        QTimer.singleShot(0, self, self._regenerar_preview)
+        return True
+
     def _on_pdf_listo(self, path: str):
         self._generando = False
+        if self._rehacer_si_cambio(path):
+            return
         self._progress.setVisible(False)
         self._set_busy_cursor(False)
         # Limpiar PDF temporal anterior
@@ -1589,6 +1617,8 @@ class ReportesView(QWidget):
 
     def _on_pdf_falla(self, msg: str):
         self._generando = False
+        if self._rehacer_si_cambio():
+            return
         self._progress.setVisible(False)
         self._set_busy_cursor(False)
         self._lbl_state.setText(tr("Error al generar el reporte:\n\n{msg}").format(msg=msg))

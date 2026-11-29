@@ -279,3 +279,57 @@ def test_selector_en_el_centro_de_reportes(proyecto):
         assert v1._sub_elegido() is None
     finally:
         v1.deleteLater()
+
+
+def test_elegir_otro_reporte_mientras_se_genera(proyecto, monkeypatch):
+    """Clicar otro reporte (u otro sub) mientras se genera la vista previa
+    ya no se pierde: al terminar el trabajo en curso se descarta y se genera
+    lo pedido. Antes quedaba la Memoria bajo el rótulo «Presupuesto»."""
+    import views.reportes_view as rvm
+    pid, sid, _ = proyecto
+    lanzados = []
+
+    class _Falso:
+        def __init__(self, tipo, pid, parent=None, sub=None):
+            self.tipo, self.sub = tipo, sub
+            self.finished_ok = _Senal()
+            self.failed = _Senal()
+
+        def start(self):
+            lanzados.append(self)
+
+        def isRunning(self):
+            return False
+
+    class _Senal:
+        def __init__(self):
+            self.slots = []
+
+        def connect(self, f):
+            self.slots.append(f)
+
+        def emit(self, *a):
+            for f in self.slots:
+                f(*a)
+
+    monkeypatch.setattr(rvm, '_PdfWorker', _Falso)
+    monkeypatch.setattr(rvm.ReportesView, '_set_busy_cursor', lambda self, on: None)
+    v = rvm.ReportesView(pid, autoselect=False)
+    try:
+        v._pdf_doc.load = lambda path: None
+        v._on_card_clicked('memoria_descriptiva')
+        v._on_card_clicked('presupuesto')            # mientras corre la Memoria
+        v._cmb_sub.setCurrentIndex(2)                # y otro sub
+        assert [w.tipo for w in lanzados] == ['memoria_descriptiva']
+        lanzados[0].finished_ok.emit('/nonexistent/memoria.pdf')
+        for _ in range(5):
+            QApplication.processEvents()
+        assert [(w.tipo, w.sub) for w in lanzados][1:] == [('presupuesto', sid)]
+        # El mismo pedido repetido mientras corre no relanza nada.
+        v.cargar()
+        lanzados[1].finished_ok.emit('/nonexistent/presupuesto.pdf')
+        for _ in range(5):
+            QApplication.processEvents()
+        assert len(lanzados) == 2
+    finally:
+        v.deleteLater()
