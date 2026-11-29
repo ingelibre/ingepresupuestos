@@ -221,3 +221,49 @@ def test_gestor_de_unidades_no_corta_los_rotulos():
         rotulo = g.tbl.horizontalHeaderItem(c).text()
         assert cab.sectionSize(c) >= cab.sectionSizeHint(c), rotulo
     g.close()
+
+
+def test_el_resumen_dice_que_cuenta_y_cuadra_con_la_columna_usos():
+    """Ronda Windows 29-11: ARENA FINA M3 decía «620 referencias en 2
+    proyectos» y su columna «Usos» 75. Eran 75 líneas de ACU (en 75
+    partidas de 2 proyectos) + 545 análisis de la biblioteca: medidas
+    distintas con un texto que no lo decía."""
+    from core import catalogo_usos as CU
+    from views.catalogo_usos_dialog import donde_se_usa_recurso, resumen_usos
+    conn = d.get_db()
+    rid, = conn.execute("SELECT id FROM recursos WHERE codigo='0200352'").fetchone()
+    usos_columna, = conn.execute(       # la misma consulta de recursos_view
+        "SELECT COUNT(*) FROM acu_items ai WHERE ai.recurso_id=?", (rid,)).fetchone()
+    filas = CU.usos_recurso(conn, rid)
+    conn.close()
+    partidas = [f for f in filas if f['donde'] == 'proyecto']
+    bib = [f for f in filas if f['donde'] == 'biblioteca']
+    assert sum(f['n'] for f in partidas) == usos_columna
+    texto = resumen_usos(filas, lineas_de_acu=True)
+    n_proy = len({f['proyecto_id'] for f in partidas})
+    assert texto.startswith(
+        f"{usos_columna} líneas de ACU en {len(partidas)} partidas de {n_proy} proyectos")
+    assert f"{len(bib)} análisis de la biblioteca" in texto
+    assert "referencias" not in texto
+    from PySide6.QtWidgets import QLabel
+    dlg = donde_se_usa_recurso(None, rid)
+    assert texto in [w.text() for w in dlg.findChildren(QLabel)]
+    dlg.deleteLater()
+
+
+@pytest.mark.parametrize("filas, lineas, esperado", [
+    ([], False, "No se usa en ningún sitio."),
+    ([{'donde': 'proyecto', 'proyecto_id': 1, 'n': 3}], True,
+     "3 líneas de ACU en 1 partida de 1 proyecto."),
+    ([{'donde': 'proyecto', 'proyecto_id': 1, 'n': 1},
+      {'donde': 'proyecto', 'proyecto_id': 2, 'n': 1},
+      {'donde': 'pie', 'proyecto_id': 2, 'n': 1},
+      {'donde': 'insumo', 'proyecto_id': None, 'n': 1}], False,
+     "2 partidas de 2 proyectos · 1 gasto general · 1 insumo."),
+    ([{'donde': 'biblioteca', 'proyecto_id': None, 'n': 2},
+      {'donde': 'documento', 'proyecto_id': 4, 'n': 5}], True,
+     "2 líneas en 1 análisis de la biblioteca · 5 líneas en documentos de obra."),
+])
+def test_resumen_por_clase(filas, lineas, esperado):
+    from views.catalogo_usos_dialog import resumen_usos
+    assert resumen_usos(filas, lineas) == esperado
