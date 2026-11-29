@@ -474,7 +474,12 @@ class GestorUnidadesCatalogoDialog(QDialog):
         vl.addWidget(self.inp)
         self.tbl = _tabla([tr("Unidad"), tr("Insumos"), tr("Biblioteca"), tr("Partidas"),
                            tr("Gastos generales"), tr("En la lista")])
-        self.tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        cab = self.tbl.horizontalHeader()
+        cab.setSectionResizeMode(0, QHeaderView.Stretch)
+        # Las de números, al ancho de su rótulo: «Gastos generales» salía
+        # cortado con el ancho por defecto.
+        for c in range(1, self.tbl.columnCount()):
+            cab.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.tbl.currentCellChanged.connect(lambda *_: self._sel())
         self.tbl.cellDoubleClicked.connect(lambda *_: self._donde())
         vl.addWidget(self.tbl, 1)
