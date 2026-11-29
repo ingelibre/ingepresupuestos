@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Marco Sumari
+# This file is part of IngePresupuestos — https://ingepresupuestos.com
+# Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
+"""Funciones de PowerCost 4.00 que faltaban (3.2.6, leídas de sus menús).
+
+- Esquema del árbol: contraer hasta el nivel N, expandir todo, expandir
+  solo el título seleccionado. Solo la vista.
+- Ordenar la vista por parcial, alfabético o metrado; «Orden original».
+- Filtro de insumos por tipo con Ctrl+1…Ctrl+4.
+- Multiplicar el metrado por un factor.
+- Purgar sub-partidas que nadie usa.
+- Separadores en el presupuesto.
+
+Copia temporal del seed, ProyectoView real en offscreen.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest                                               # noqa: E402,F401
+from PySide6.QtCore import Qt                               # noqa: E402
+from PySide6.QtTest import QTest                            # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox     # noqa: E402
+
+import core.database as d                                   # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+PID = 397  # PLAZA PRINCIPAL DE YANQUE (seed público)
+SEED = os.path.join(os.path.dirname(__file__), '..', 'presupuestos_seed.db')
+_fd, _tmpdb = tempfile.mkstemp(suffix='_powercost_test.db')
+os.close(_fd)
+
+
+def _bd_fresca(estado='elaboracion'):
+    shutil.copy(SEED, _tmpdb)
+    d.DB_PATH = _tmpdb
+    d.init_db()
+    conn = d.get_db()
+    conn.execute("UPDATE proyectos SET estado=? WHERE id=?", (estado, PID))
+    conn.commit()
+    conn.close()
+
+
+_bd_fresca()
+
+from views.proyecto_view import ProyectoView                # noqa: E402
+from models.usuario import Usuario                          # noqa: E402
+
+_VIVAS = []
+
+
+def _vista(estado='elaboracion') -> ProyectoView:
+    _bd_fresca(estado)
+    v = ProyectoView(PID, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    _VIVAS.append(v)
+    return v
+
+
+def _filas(sql, *args):
+    conn = d.get_db()
+    try:
+        return conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+
+
+def _items() -> dict:
+    return {r[0]: r[1] for r in _filas(
+        "SELECT id, item FROM partidas WHERE proyecto_id=?", PID)}
+
+
+def _id_de(item: str) -> int:
+    rows = _filas("SELECT id FROM partidas WHERE proyecto_id=? AND item=?"
+                  " AND sub_presupuesto_id IS NULL", PID, item)
+    assert rows, item
+    return rows[0][0]
+
+
+def _seleccionar(v, part_id):
+    nodo = v._id_to_item[part_id]
+    v.tree.clearSelection()
+    v.tree.setCurrentItem(nodo)
+    nodo.setSelected(True)
+
+
+def _textos_menu(v, monkeypatch, pos=None):
+    """Textos del menú del árbol, con submenús como «Sub ▸ acción»."""
+    from PySide6.QtWidgets import QMenu
+    import views.proyecto_view as pv
+    textos = []
+
+    def _junta(m, pref=''):
+        for a in m.actions():
+            if a.menu():
+                _junta(a.menu(), pref + a.text() + ' ▸ ')
+            elif a.text():
+                textos.append(pref + a.text())
+
+    class _Menu(QMenu):
+        def exec(self, *a):
+            _junta(self)
+
+    monkeypatch.setattr(pv, 'QMenu', _Menu)
+    v._menu_partida(pos if pos is not None else v.tree.viewport().rect().center())
+    return textos
+
+
+def teardown_module(_m):
+    for v in _VIVAS:
+        v.hide()
+        v.deleteLater()
+    QApplication.processEvents()
+
+
+# ── 1. Esquema del árbol ─────────────────────────────────────────────────────
+
+def test_expandir_solo_el_titulo_seleccionado(monkeypatch):
+    v = _vista()
+    antes = _items()
+    n = v._id_to_item
+    _seleccionar(v, _id_de('03.02.01'))          # una partida: vale su título
+    v.expandir_solo_seleccion()
+    assert n[_id_de('03.02')].isExpanded()
+    assert n[_id_de('03')].isExpanded()          # el camino hasta él
+    assert not n[_id_de('03.01')].isExpanded()   # el hermano, cerrado
+    assert not n[_id_de('01')].isExpanded() and not n[_id_de('05')].isExpanded()
+    assert not n[_id_de('03.02.01')].isHidden()
+    # Sobrevive a una recarga (editar, recalcular) y no toca la numeración.
+    v.recargar_partidas()
+    n = v._id_to_item
+    assert n[_id_de('03.02')].isExpanded() and not n[_id_de('01')].isExpanded()
+    assert _items() == antes
+    # «Expandir todo» lo deshace.
+    v.mostrar_hasta_nivel(None)
+    assert all(it.isExpanded() for it in v._id_to_item.values()
+               if it.data(0, Qt.UserRole + 1) and it.childCount())
+
+
+def test_el_menu_del_arbol_tiene_el_esquema(monkeypatch):
+    v = _vista()
+    _seleccionar(v, _id_de('02'))
+    textos = _textos_menu(v, monkeypatch)
+    for t in ('Esquema ▸ Contraer hasta el nivel 1',
+              'Esquema ▸ Contraer hasta el nivel 2',
+              'Esquema ▸ Expandir todo',
+              'Esquema ▸ Expandir solo el título seleccionado'):
+        assert t in textos, textos
+    antes = _items()
+    v.mostrar_hasta_nivel(1)
+    assert not v._id_to_item[_id_de('02')].isExpanded()
+    assert _items() == antes

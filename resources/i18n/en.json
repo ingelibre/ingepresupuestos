@@ -3255,5 +3255,9 @@
  "Reporte: {r}": "Report: {r}",
  "Alt+Inicio": "Alt+Home",
  "Alt+Fin": "Alt+End",
- "Mover al principio / al final de su nivel": "Move to the top / bottom of its level"
+ "Mover al principio / al final de su nivel": "Move to the top / bottom of its level",
+ "Esquema": "Outline",
+ "Contraer hasta el nivel {n}": "Collapse to level {n}",
+ "Expandir todo": "Expand all",
+ "Expandir solo el título seleccionado": "Expand only the selected heading"
 }

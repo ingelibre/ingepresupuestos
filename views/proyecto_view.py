@@ -172,6 +172,39 @@ def profundidad_titulos(root) -> int:
     return max_prof
 
 
+def expandir_solo_rama(root, nodo):
+    """«Expandir solo el título seleccionado» de PowerCost: deja abierto
+    el título de `nodo` con todo lo que tiene dentro (si `nodo` es una
+    partida, su título padre) y los títulos por los que se llega a él;
+    todo lo demás queda cerrado. Solo la vista: ni datos ni numeración.
+    Devuelve el título que quedó abierto (None si no había ninguno)."""
+    def _es_titulo(it):
+        marca = it.data(0, Qt.UserRole + 1)
+        return bool(marca) if marca is not None else it.childCount() > 0
+
+    titulo = nodo
+    while titulo is not None and not _es_titulo(titulo):
+        titulo = titulo.parent()
+    camino = set()
+    p = titulo
+    while p is not None:
+        camino.add(id(p))
+        p = p.parent()
+
+    def _rec(item, dentro):
+        for i in range(item.childCount()):
+            hijo = item.child(i)
+            hijo.setHidden(False)
+            if not _es_titulo(hijo):
+                continue
+            adentro = dentro or hijo is titulo
+            hijo.setExpanded(adentro or id(hijo) in camino)
+            _rec(hijo, adentro)
+
+    _rec(root, False)
+    return titulo
+
+
 # ── Colores jerárquicos del presupuesto ──────────────────────────────────────
 # Cada nivel: (color_texto, color_fondo_tinte, tamaño_pt)
 # Los títulos usan texto coloreado + tinte de fondo muy suave. El COLOR sale de
@@ -2450,6 +2483,7 @@ class ProyectoView(QWidget):
         # El menú se arma al abrirse, porque cuántos niveles hay depende del
         # sub-presupuesto que esté a la vista.
         self._nivel_visible = None
+        self._rama_visible = None      # «Expandir solo el título seleccionado»
         self._btn_niveles = QPushButton("≡")
         self._btn_niveles.setFixedSize(26, 26)
         self._btn_niveles.setToolTip(_tr_b("Mostrar hasta el nivel…"))
@@ -5635,6 +5669,9 @@ class ProyectoView(QWidget):
         # (o el botón recalcular) volvía a abrir el árbol entero.
         if getattr(self, '_nivel_visible', None) is not None:
             expandir_hasta_nivel(self.tree.invisibleRootItem(), self._nivel_visible)
+        elif getattr(self, '_rama_visible', None) in self._id_to_item:
+            expandir_solo_rama(self.tree.invisibleRootItem(),
+                               self._id_to_item[self._rama_visible])
         self.tree.resizeColumnToContents(0)   # ajustar col Ítem al contenido
         self._ajustar_anchos_numericos()
         if _id_sel in self._id_to_item:
@@ -7069,7 +7106,8 @@ class ProyectoView(QWidget):
         n_max = profundidad_titulos(self.tree.invisibleRootItem())
         act = m.addAction(tr("Todos"))
         act.setCheckable(True)
-        act.setChecked(self._nivel_visible is None)
+        act.setChecked(self._nivel_visible is None
+                       and getattr(self, '_rama_visible', None) is None)
         act.triggered.connect(lambda: self.mostrar_hasta_nivel(None))
         if n_max:
             m.addSeparator()
@@ -7083,14 +7121,52 @@ class ProyectoView(QWidget):
                 texto, _nivel_fg(n), self._nivel_visible == n,
                 lambda n=n: self.mostrar_hasta_nivel(n), m))
             m.addAction(a)
+        # PowerCost: «Expandir solo el título seleccionado».
+        m.addSeparator()
+        a_rama = m.addAction(tr("Expandir solo el título seleccionado"),
+                             self.expandir_solo_seleccion)
+        a_rama.setEnabled(bool(self.tree.selectedItems()))
 
     def mostrar_hasta_nivel(self, nivel):
         """Abre el árbol hasta `nivel` (None = todo) y lo recuerda para las
         recargas. Si la partida seleccionada queda oculta, se mantiene
         seleccionada: la búsqueda y la edición ya expanden sus ancestros."""
         self._nivel_visible = nivel
+        self._rama_visible = None
         expandir_hasta_nivel(self.tree.invisibleRootItem(), nivel)
         self.tree.resizeColumnToContents(0)
+
+    def expandir_solo_seleccion(self):
+        """Abre solo el título seleccionado (o el de la partida
+        seleccionada) y cierra el resto; se recuerda en las recargas como
+        el nivel de «≡»."""
+        sel = self.tree.selectedItems() or (
+            [self.tree.currentItem()] if self.tree.currentItem() else [])
+        if not sel:
+            return
+        titulo = expandir_solo_rama(self.tree.invisibleRootItem(), sel[0])
+        if titulo is None:          # partida suelta en la raíz: todo cerrado
+            return
+        self._nivel_visible = None
+        self._rama_visible = titulo.data(0, Qt.UserRole)
+        self.tree.scrollToItem(sel[0])
+        self.tree.resizeColumnToContents(0)
+
+    def _menu_esquema(self, menu):
+        """Submenú «Esquema» del menú del árbol (como PowerCost): contraer
+        hasta el nivel 1–4, expandir todo y expandir solo lo seleccionado."""
+        sub = menu.addMenu(tr("Esquema"))
+        n_max = min(profundidad_titulos(self.tree.invisibleRootItem()), 4)
+        for n in range(1, n_max + 1):
+            sub.addAction(tr("Contraer hasta el nivel {n}").format(n=n),
+                          lambda n=n: self.mostrar_hasta_nivel(n))
+        if n_max:
+            sub.addSeparator()
+        sub.addAction(tr("Expandir todo"), lambda: self.mostrar_hasta_nivel(None))
+        a = sub.addAction(tr("Expandir solo el título seleccionado"),
+                          self.expandir_solo_seleccion)
+        a.setEnabled(bool(self.tree.selectedItems()))
+        return sub
 
     def recalcular(self):
         conn = get_db()
@@ -7503,6 +7579,7 @@ class ProyectoView(QWidget):
         menu.addAction(tr("Agregar título"),   self._nuevo_titulo)
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
+        self._menu_esquema(menu)
         # Pegar siempre visible si hay clipboard
         if _pclip.hay_clipboard():
             menu.addSeparator()

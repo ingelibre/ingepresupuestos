@@ -3254,5 +3254,9 @@
  "Reporte: {r}": "Relatório: {r}",
  "Alt+Inicio": "Alt+Home",
  "Alt+Fin": "Alt+End",
- "Mover al principio / al final de su nivel": "Mover para o início / o fim do seu nível"
+ "Mover al principio / al final de su nivel": "Mover para o início / o fim do seu nível",
+ "Esquema": "Estrutura",
+ "Contraer hasta el nivel {n}": "Recolher até o nível {n}",
+ "Expandir todo": "Expandir tudo",
+ "Expandir solo el título seleccionado": "Expandir só a etapa selecionada"
 }
