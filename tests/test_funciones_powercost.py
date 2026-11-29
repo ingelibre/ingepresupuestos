@@ -157,3 +157,74 @@ def test_el_menu_del_arbol_tiene_el_esquema(monkeypatch):
     v.mostrar_hasta_nivel(1)
     assert not v._id_to_item[_id_de('02')].isExpanded()
     assert _items() == antes
+
+
+# ── 3. Ordenar la vista ──────────────────────────────────────────────────────
+
+def _hijos(v, item):
+    nodo = v._id_to_item[_id_de(item)]
+    return [nodo.child(i).text(0) for i in range(nodo.childCount())]
+
+
+def test_ordenar_la_vista_no_toca_lo_guardado():
+    v = _vista()
+    antes = _items()
+    orig_01 = _hijos(v, '01')
+    v.ordenar_vista('parcial')
+    nodo = v._id_to_item[_id_de('01')]
+    parciales = [float(nodo.child(i).data(5, Qt.UserRole) or 0)
+                 for i in range(nodo.childCount())]
+    assert parciales == sorted(parciales, reverse=True)
+    assert _hijos(v, '01') != orig_01            # el seed no viene así
+    assert _items() == antes                     # ni un código cambió
+    # Los títulos raíz, por su total.
+    raiz = v.tree.invisibleRootItem()
+    from views.proyecto_view import _parcial_nodo
+    tot = [_parcial_nodo(raiz.child(i)) for i in range(raiz.childCount())]
+    assert tot == sorted(tot, reverse=True)
+    assert v._btn_orden_vista.isVisibleTo(v)
+
+    v.ordenar_vista('alfabetico')
+    descs = [nodo.child(i).text(1) for i in range(nodo.childCount())]
+    assert descs[0].startswith('CARTEL') and descs[-1].startswith('SEGURIDAD'), descs
+
+    v.ordenar_vista('metrado')
+    v.recargar_partidas()                        # sobrevive a una recarga
+    nodo = v._id_to_item[_id_de('09.03')]
+    met = [nodo.child(i).data(3, Qt.UserRole + 1) for i in range(nodo.childCount())]
+    assert met == sorted(met, reverse=True), met
+
+    v.ordenar_vista(None)
+    assert _hijos(v, '01') == orig_01
+    assert not v._btn_orden_vista.isVisibleTo(v)
+    assert _items() == antes
+
+
+def test_mover_con_la_vista_ordenada_vuelve_al_orden_original():
+    v = _vista()
+    v.ordenar_vista('alfabetico')
+    id_0103 = _id_de('01.03')
+    _seleccionar(v, id_0103)
+    v._mover_arriba()
+    assert v.tree.orden_vista is None
+    it = _items()
+    assert it[id_0103] == '01.02'                # respecto al orden guardado
+    assert sorted(i for i in it.values() if i.startswith('01.')) == \
+        [f'01.{k:02d}' for k in range(1, 8)]
+
+
+def test_renumerar_nunca_guarda_el_orden_de_la_vista():
+    v = _vista()
+    antes = _items()
+    v.ordenar_vista('parcial')
+    v.tree._renumerar()                          # la red de seguridad
+    assert _items() == antes
+    assert v.tree.orden_vista is None
+
+
+def test_el_menu_ofrece_ordenar_la_vista(monkeypatch):
+    v = _vista()
+    textos = _textos_menu(v, monkeypatch)
+    for t in ('Orden original', 'Por parcial (mayor primero)', 'Alfabético',
+              'Por metrado (mayor primero)'):
+        assert 'Ordenar vista ▸ ' + t in textos, textos

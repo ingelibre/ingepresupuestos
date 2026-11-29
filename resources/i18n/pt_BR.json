@@ -3258,5 +3258,11 @@
  "Esquema": "Estrutura",
  "Contraer hasta el nivel {n}": "Recolher até o nível {n}",
  "Expandir todo": "Expandir tudo",
- "Expandir solo el título seleccionado": "Expandir só a etapa selecionada"
+ "Expandir solo el título seleccionado": "Expandir só a etapa selecionada",
+ "Por parcial (mayor primero)": "Por valor parcial (maior primeiro)",
+ "Alfabético": "Alfabética",
+ "Por metrado (mayor primero)": "Por quantitativo (maior primeiro)",
+ "Vista ordenada: {orden}. El orden guardado no cambia — clic aquí para volver al orden original.": "Vista ordenada: {orden}. A ordem salva não muda — clique aqui para voltar à ordem original.",
+ "Ordenar vista": "Ordenar a vista",
+ "Orden original": "Ordem original"
 }

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QProgressBar, QCheckBox, QInputDialog,
     QListWidget, QListWidgetItem, QApplication
 )
-from PySide6.QtCore import Qt, Signal, QSettings, QTimer, QSize, QRect, QEvent, QObject, QThread
+from PySide6.QtCore import Qt, Signal, QSettings, QTimer, QSize, QRect, QEvent, QObject, QThread, QItemSelectionModel
 from PySide6.QtGui import (
     QFont, QColor, QBrush, QKeySequence, QShortcut, QIcon, QKeyEvent,
     QFontMetrics, QPainter, QTextCharFormat, QTextListFormat,
@@ -170,6 +170,70 @@ def profundidad_titulos(root) -> int:
 
     _rec(root, 1)
     return max_prof
+
+
+def _clave_codigo(it):
+    return [int(t) if t.isdigit() else 0 for t in (it.text(0) or '').split('.')]
+
+
+def _parcial_nodo(it) -> float:
+    if it.data(0, Qt.UserRole + 1):
+        return sum(_parcial_nodo(it.child(i)) for i in range(it.childCount()))
+    return float(it.data(5, Qt.UserRole) or 0)
+
+
+def _texto_orden(it) -> str:
+    import unicodedata
+    t = unicodedata.normalize('NFKD', it.text(1) or '')
+    return ''.join(c for c in t if not unicodedata.combining(c)).casefold().strip()
+
+
+# Orden de la VISTA del árbol (PowerCost: «Ordenar por importancia /
+# alfabético / metrado»). Solo cambia dónde se pinta cada fila dentro de su
+# título: el `item` guardado no cambia, y por eso «Orden original» es
+# ordenar por el código. Mayor primero en parcial y metrado; los títulos no
+# tienen metrado y quedan al final de su grupo en su orden.
+ORDENES_VISTA = {
+    'parcial':    lambda it: -_parcial_nodo(it),
+    'alfabetico': _texto_orden,
+    'metrado':    lambda it: (-float(it.data(3, Qt.UserRole + 1) or 0)
+                              if not it.data(0, Qt.UserRole + 1) else 0.0),
+}
+
+
+def ordenar_arbol(tree, orden):
+    """Reordena los hijos de cada nodo del árbol según `orden` (clave de
+    `ORDENES_VISTA`, o None = por código, el orden guardado). Conserva lo
+    abierto, lo oculto, la selección y la fila actual."""
+    clave = ORDENES_VISTA.get(orden) if orden else None
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+    estado = []
+    it = QTreeWidgetItemIterator(tree)
+    while it.value():
+        w = it.value()
+        estado.append((w, w.isExpanded(), w.isHidden(), w.isSelected()))
+        it += 1
+    actual = tree.currentItem()
+    bloq = tree.blockSignals(True)
+    try:
+        def _rec(nodo):
+            hijos = nodo.takeChildren()
+            # Estable: a igual clave, el orden del código.
+            hijos.sort(key=_clave_codigo)
+            if clave is not None:
+                hijos.sort(key=clave)
+            nodo.addChildren(hijos)
+            for h in hijos:
+                _rec(h)
+        _rec(tree.invisibleRootItem())
+        for w, exp, oculto, sel in estado:
+            w.setExpanded(exp)
+            w.setHidden(oculto)
+            w.setSelected(sel)
+        if actual is not None:
+            tree.setCurrentItem(actual, 0, QItemSelectionModel.NoUpdate)
+    finally:
+        tree.blockSignals(bloq)
 
 
 def expandir_solo_rama(root, nodo):
@@ -1169,8 +1233,19 @@ class _PresupuestoTree(QTreeWidget):
         super().dropEvent(event)
         self._renumber_timer.start()
 
+    # Orden de la vista (`ordenar_arbol`): mientras no sea None, el orden
+    # en pantalla NO es el guardado y no se puede renumerar desde él.
+    orden_vista = None
+
     def _renumerar(self):
         """Recorre el árbol y asigna nuevos ítems secuenciales en la BD."""
+        if self.orden_vista is not None:
+            # Red de seguridad: las acciones que reordenan ya vuelven al
+            # orden original antes de mover; si alguna llega hasta aquí con
+            # la vista ordenada, no se guarda ese orden como numeración.
+            self.orden_vista = None
+            self.setDragEnabled(True)
+            ordenar_arbol(self, None)
         conn = get_db()
         offset = self._offset_raiz(conn)
         self._procesar_nivel(self.invisibleRootItem(), "", 1, conn, offset)
@@ -2538,6 +2613,20 @@ class ProyectoView(QWidget):
         )
         self._lbl_sub_activo.setWordWrap(False)
         vl.addWidget(self._lbl_sub_activo)
+
+        # Aviso de «vista ordenada» (Ordenar vista, como PowerCost): el orden
+        # en pantalla no es el guardado; un clic vuelve al original.
+        self._btn_orden_vista = QPushButton("")
+        self._btn_orden_vista.setVisible(False)
+        self._btn_orden_vista.setCursor(Qt.PointingHandCursor)
+        self._btn_orden_vista.setStyleSheet(
+            f"QPushButton {{ background:#FFF4E5; color:{SLATE_700}; text-align:left;"
+            f" border:none; border-bottom:1px solid {SILVER_300};"
+            f" font-size:11px; padding:4px 10px; min-height:0; }}"
+            f"QPushButton:hover {{ background:#FFE8CC; }}"
+        )
+        self._btn_orden_vista.clicked.connect(lambda: self.ordenar_vista(None))
+        vl.addWidget(self._btn_orden_vista)
 
         # Árbol de partidas con drag & drop
         self.tree = _PresupuestoTree()
@@ -5645,6 +5734,7 @@ class ProyectoView(QWidget):
                 dec = get_decimales_ppto()
                 tw.setText(3, fmt_doc(met, get_decimales_metrado(), moneda=self._moneda))
                 tw.setData(3, Qt.UserRole, tiene_planilla)   # ✓ en Metrado = planilla
+                tw.setData(3, Qt.UserRole + 1, float(met))   # «Ordenar por metrado»
                 tw.setText(4, fmt_doc(pu, dec, moneda=self._moneda))
                 self._marcar_precio(tw, pu, row['id'] in con_acu)
                 parcial = parcial_wysiwyg(met, pu, dec)
@@ -5665,6 +5755,8 @@ class ProyectoView(QWidget):
 
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
+        if self.tree.orden_vista is not None:
+            ordenar_arbol(self.tree, self.tree.orden_vista)
         # El nivel elegido en «≡» sobrevive a la recarga: si no, cada edición
         # (o el botón recalcular) volvía a abrir el árbol entero.
         if getattr(self, '_nivel_visible', None) is not None:
@@ -7152,6 +7244,46 @@ class ProyectoView(QWidget):
         self.tree.scrollToItem(sel[0])
         self.tree.resizeColumnToContents(0)
 
+    _NOMBRES_ORDEN = {
+        'parcial':    N_("Por parcial (mayor primero)"),
+        'alfabetico': N_("Alfabético"),
+        'metrado':    N_("Por metrado (mayor primero)"),
+    }
+
+    def ordenar_vista(self, orden):
+        """Ordena la VISTA dentro de cada título (None = orden original).
+        No guarda nada: ni el `item` ni el orden cambian en la base."""
+        orden = orden if orden in ORDENES_VISTA else None
+        self.tree.orden_vista = orden
+        # Arrastrar en una vista ordenada guardaría ese orden: se apaga.
+        self.tree.setDragEnabled(orden is None)
+        ordenar_arbol(self.tree, orden)
+        b = getattr(self, '_btn_orden_vista', None)
+        if b is not None:
+            b.setVisible(orden is not None)
+            if orden is not None:
+                b.setText(tr("Vista ordenada: {orden}. El orden guardado no cambia"
+                             " — clic aquí para volver al orden original.").format(
+                    orden=tr(self._NOMBRES_ORDEN[orden]).lower()))
+        if self.tree.currentItem() is not None:
+            self.tree.scrollToItem(self.tree.currentItem())
+
+    def _quitar_orden_vista(self):
+        """Antes de mover, insertar, pegar o borrar: vuelve al orden
+        guardado, porque esas acciones renumeran desde lo que se ve."""
+        if self.tree.orden_vista is not None:
+            self.ordenar_vista(None)
+
+    def _menu_orden_vista(self, menu):
+        sub = menu.addMenu(tr("Ordenar vista"))
+        actual = self.tree.orden_vista
+        for clave, nombre in [(None, N_("Orden original"))] + list(
+                self._NOMBRES_ORDEN.items()):
+            a = sub.addAction(tr(nombre), lambda c=clave: self.ordenar_vista(c))
+            a.setCheckable(True)
+            a.setChecked(actual == clave)
+        return sub
+
     def _menu_esquema(self, menu):
         """Submenú «Esquema» del menú del árbol (como PowerCost): contraer
         hasta el nivel 1–4, expandir todo y expandir solo lo seleccionado."""
@@ -7580,6 +7712,7 @@ class ProyectoView(QWidget):
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
         self._menu_esquema(menu)
+        self._menu_orden_vista(menu)
         # Pegar siempre visible si hay clipboard
         if _pclip.hay_clipboard():
             menu.addSeparator()
@@ -7735,6 +7868,7 @@ class ProyectoView(QWidget):
         """
         if not self._require_editable(N_("pegar partidas")):
             return
+        self._quitar_orden_vista()
         if not _pclip.hay_clipboard():
             QMessageBox.information(self, tr("Pegar partidas"),
                                     tr("El portapapeles de partidas está vacío."))
@@ -7778,6 +7912,7 @@ class ProyectoView(QWidget):
         sub-presupuesto a la vista en el orden del árbol, cerrando huecos."""
         if not self._require_editable(N_("renumerar ítems")):
             return
+        self._quitar_orden_vista()
         self.tree._renumerar()
         win = self.window()
         if hasattr(win, 'statusBar') and win.statusBar():
@@ -7841,6 +7976,7 @@ class ProyectoView(QWidget):
         (un nivel arriba). Con varias partidas, todas suben manteniendo orden."""
         if not self._require_editable(N_("reorganizar partidas")):
             return
+        self._quitar_orden_vista()
         items = [it for it in self._seleccion_nivel() if it.parent() is not None]
         if not items:
             return
@@ -7861,6 +7997,7 @@ class ProyectoView(QWidget):
         hijas de ese hermano, en su orden original."""
         if not self._require_editable(N_("reorganizar partidas")):
             return
+        self._quitar_orden_vista()
         items = self._seleccion_nivel()
         if not items:
             return
@@ -7884,6 +8021,7 @@ class ProyectoView(QWidget):
         """Mueve el ítem seleccionado hacia arriba (-1) o abajo (+1) entre sus
         hermanos. Con `extremo` va de una vez al primero o al último de su
         nivel («Subir todo / Bajar todo» de PowerCost, Alt+Inicio / Alt+Fin)."""
+        self._quitar_orden_vista()
         item = self.tree.currentItem()
         if not item:
             return
@@ -7897,9 +8035,11 @@ class ProyectoView(QWidget):
         parent.takeChild(idx)
         parent.insertChild(nuevo_idx, item)
         self.tree.setCurrentItem(item)
+        es_partida = item.data(0, Qt.UserRole) and not item.data(0, Qt.UserRole + 1)
+        # `_renumerar` recarga el árbol (`partidas_reordenadas`): `item` ya no
+        # existe después; leerlo daba «C++ object already deleted».
         self.tree._renumerar()
-        # Actualizar parcial visible del ítem movido
-        if item.data(0, Qt.UserRole) and not item.data(0, Qt.UserRole + 1):
+        if es_partida:
             self.actualizar_total()
 
     def _cambiar_caso(self, part_id: int, fn):
@@ -8056,6 +8196,7 @@ class ProyectoView(QWidget):
             conn.close()
 
     def _on_partidas_agregadas(self):
+        self._quitar_orden_vista()
         self._igualar_codigos()
         self.recargar_partidas()
         ancla = self._ancla_insercion
@@ -8110,6 +8251,7 @@ class ProyectoView(QWidget):
     def _duplicar_partida(self, part_id: int):
         if not self._require_editable(N_("duplicar partidas")):
             return
+        self._quitar_orden_vista()
         conn = get_db()
         orig = conn.execute("SELECT * FROM partidas WHERE id=?", (part_id,)).fetchone()
         if not orig:
@@ -8177,6 +8319,7 @@ class ProyectoView(QWidget):
     def _descartar_duplicado(self, new_id: int, orig_id: int):
         """Borra la copia recién insertada (sus `acu_items` caen en cascada),
         cierra el hueco en la numeración y vuelve a la partida original."""
+        self._quitar_orden_vista()
         conn = get_db()
         conn.execute("DELETE FROM partidas WHERE id=?", (new_id,))
         conn.commit()
@@ -8212,6 +8355,7 @@ class ProyectoView(QWidget):
 
     def _cortar_partidas_seleccionadas(self):
         """Ctrl+X — copia las partidas seleccionadas al portapapeles y las elimina."""
+        self._quitar_orden_vista()
         items = self.tree.selectedItems()
         if not items:
             return
@@ -8424,6 +8568,7 @@ class ProyectoView(QWidget):
         """Elimina varias partidas a la vez tras confirmar."""
         if not self._require_editable(N_("eliminar partidas")):
             return
+        self._quitar_orden_vista()
         n = len(ids)
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar partidas"))
@@ -8451,6 +8596,7 @@ class ProyectoView(QWidget):
     def _eliminar_partida(self, part_id: int, desc: str):
         if not self._require_editable(N_("eliminar partidas")):
             return
+        self._quitar_orden_vista()
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar partida"))
         msg.setText(tr("¿Eliminar «{desc}»?").format(desc=desc))
@@ -10641,6 +10787,7 @@ class ProyectoView(QWidget):
         (reutiliza el pegado del clipboard: respeta la selección/subpresupuesto)."""
         if not self._require_editable(N_("insertar plantilla")):
             return
+        self._quitar_orden_vista()
         from PySide6.QtWidgets import (QDialog, QVBoxLayout, QListWidget,
             QListWidgetItem, QHBoxLayout, QPushButton, QLabel, QLineEdit,
             QMessageBox)

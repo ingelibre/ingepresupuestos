@@ -3259,5 +3259,11 @@
  "Esquema": "Outline",
  "Contraer hasta el nivel {n}": "Collapse to level {n}",
  "Expandir todo": "Expand all",
- "Expandir solo el título seleccionado": "Expand only the selected heading"
+ "Expandir solo el título seleccionado": "Expand only the selected heading",
+ "Por parcial (mayor primero)": "By amount (largest first)",
+ "Alfabético": "Alphabetical",
+ "Por metrado (mayor primero)": "By quantity (largest first)",
+ "Vista ordenada: {orden}. El orden guardado no cambia — clic aquí para volver al orden original.": "Sorted view: {orden}. The saved order does not change — click here to go back to the original order.",
+ "Ordenar vista": "Sort view",
+ "Orden original": "Original order"
 }
