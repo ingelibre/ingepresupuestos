@@ -18,6 +18,8 @@ import shutil
 import sys
 import tempfile
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -231,7 +233,7 @@ def _visible(v, item) -> bool:
     return True
 
 
-def _textos_menu(v, monkeypatch, disparar=None):
+def _textos_menu(v, monkeypatch, disparar=None, pos=None, acciones=None):
     """Textos del menú del árbol («Sub ▸ acción»); `disparar` lo elige."""
     from PySide6.QtWidgets import QMenu
     import views.proyecto_view as pv
@@ -245,13 +247,15 @@ def _textos_menu(v, monkeypatch, disparar=None):
                 textos.append(pref + a.text())
                 if pref + a.text() == disparar:
                     a.trigger()
+                if acciones is not None:
+                    acciones.append((a.text(), a.shortcut().isEmpty()))
 
     class _Menu(QMenu):
         def exec(self, *a):
             _junta(self)
 
     monkeypatch.setattr(pv, 'QMenu', _Menu)
-    v._menu_partida(v.tree.viewport().rect().center())
+    v._menu_partida(pos if pos is not None else v.tree.viewport().rect().center())
     return textos
 
 
@@ -363,3 +367,46 @@ def test_alt_fin_deja_la_partida_como_hermana_del_subtitulo():
     assert nodo.parent().indexOfChild(nodo) == nodo.parent().childCount() - 1
     assert v._id_to_item[acarreo].childCount() == 1
     v.deleteLater()
+
+
+# ── 5. El menú del árbol rotula las teclas del perfil activo ────────────────
+
+def _nat(k):
+    from PySide6.QtGui import QKeySequence
+    return QKeySequence(k).toString(QKeySequence.NativeText)
+
+
+@pytest.mark.parametrize('perfil, teclas', [
+    ('powercost',        {'Agregar partida': 'Ins', 'Agregar título': 'Shift+Ins',
+                          'Editar': 'Ctrl+E', 'Duplicar': 'Ctrl+D'}),
+    ('ingepresupuestos', {'Agregar partida': 'Ins', 'Agregar título': 'Shift+Ins',
+                          'Editar': 'F2', 'Duplicar': 'Ctrl+D'}),
+    ('s10',              {'Agregar partida': 'Ins', 'Agregar título': 'Ctrl+Shift+T',
+                          'Editar': 'F2', 'Duplicar': 'Ctrl+D'}),
+])
+def test_el_menu_del_arbol_muestra_las_teclas_del_perfil(monkeypatch, perfil, teclas):
+    from core import atajos
+    _bd_fresca()
+    atajos.set_perfil(perfil)
+    try:
+        v = ProyectoView(PID, Usuario(id=1, nombre="t", rol="admin"))
+        v._completar_panel_tabs()
+        v._cargar_datos_inicial()
+        v.resize(1500, 1000)
+        v.show()
+        _app.processEvents()
+        kit = v._id_to_item[KIT]
+        v.tree.setCurrentItem(kit)
+        kit.setSelected(True)
+        acciones = []
+        textos = _textos_menu(v, monkeypatch, pos=v.tree.visualItemRect(kit).center(),
+                              acciones=acciones)
+        for accion, tecla in teclas.items():
+            assert f'{accion}\t{_nat(tecla)}' in textos, (accion, textos)
+        assert 'Eliminar\tSupr' in textos, textos
+        # Solo texto: ninguna acción del menú registra un atajo propio (con
+        # dos dueños la tecla se vuelve ambigua y no dispara, como F1).
+        assert all(vacio for _t, vacio in acciones), acciones
+        v.deleteLater()
+    finally:
+        atajos.set_perfil(atajos.PREDETERMINADO)

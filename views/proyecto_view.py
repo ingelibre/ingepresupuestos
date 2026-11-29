@@ -7897,14 +7897,30 @@ class ProyectoView(QWidget):
     # CRUD Partidas
     # ══════════════════════════════════════════════════════════════════════════
 
+    def _tecla_menu(self, accion: str) -> str:
+        """«\t<tecla>» del perfil de atajos activo para rotular una fila del
+        menú del árbol ('' si el perfil no le da tecla). Solo TEXTO: el
+        atajo de verdad es el QShortcut de `_aplicar_perfil_atajos`; un
+        `setShortcut` en la acción lo duplicaría y Qt, con dos dueños, no
+        dispara ninguno (lo que pasó con F1, 860f8c0)."""
+        from core import atajos as _at
+        teclas = _at.teclas().get(accion) or []
+        if not teclas:
+            return ''
+        return '\t' + QKeySequence(teclas[0]).toString(QKeySequence.NativeText)
+
     def _menu_partida(self, pos):
         item = self.tree.itemAt(pos)
         menu = QMenu(self)
         seleccionados = self.tree.selectedItems()
         n_sel = len([it for it in seleccionados if it.data(0, Qt.UserRole)])
+        _k = self._tecla_menu
+        _supr = '\t' + tr("Supr")     # QShortcut «Delete» de la vista
 
-        menu.addAction(tr("Agregar partida"),  self._nueva_partida)
-        menu.addAction(tr("Agregar título"),   self._nuevo_titulo)
+        menu.addAction(tr("Agregar partida") + _k('partida'),  self._nueva_partida)
+        # Mismo slot que la tecla de «subtítulo» (Shift+Ins): dentro del
+        # título seleccionado, o en la raíz sin selección.
+        menu.addAction(tr("Agregar título") + _k('subtitulo'), self._nuevo_titulo)
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
         self._menu_esquema(menu)
@@ -7922,8 +7938,10 @@ class ProyectoView(QWidget):
             menu.addSeparator()
             pid = item.data(0, Qt.UserRole)
             if n_sel <= 1:
-                menu.addAction(tr("Editar"),    lambda: self._editar_partida(pid))
-                menu.addAction(tr("Duplicar"),  lambda: self._duplicar_partida(pid))
+                menu.addAction(tr("Editar") + _k('editar'),
+                               lambda: self._editar_partida(pid))
+                menu.addAction(tr("Duplicar") + _k('duplicar'),
+                               lambda: self._duplicar_partida(pid))
                 menu.addSeparator()
                 menu.addAction(tr("Copiar") + "\tCtrl+C", lambda: self._copiar_partidas_seleccionadas())
                 sub_caso = menu.addMenu(tr("Cambiar texto") + "…")
@@ -7932,7 +7950,8 @@ class ProyectoView(QWidget):
                 sub_caso.addAction("lowercase",            lambda: self._cambiar_caso(pid, str.lower))
                 sub_caso.addAction("Title Case",           lambda: self._cambiar_caso(pid, str.title))
                 menu.addSeparator()
-                menu.addAction(tr("Eliminar"), lambda: self._eliminar_partida(pid, item.text(1)))
+                menu.addAction(tr("Eliminar") + _supr,
+                               lambda: self._eliminar_partida(pid, item.text(1)))
             else:
                 ids = [(it.data(0, Qt.UserRole), it.text(1))
                        for it in seleccionados if it.data(0, Qt.UserRole)]
@@ -7941,7 +7960,7 @@ class ProyectoView(QWidget):
                     lambda: self._copiar_partidas_seleccionadas()
                 )
                 menu.addAction(
-                    tr("Eliminar {n_sel} partidas seleccionadas").format(n_sel=n_sel),
+                    tr("Eliminar {n_sel} partidas seleccionadas").format(n_sel=n_sel) + _supr,
                     lambda: self._eliminar_partidas_multiple(ids)
                 )
         # Imprimir la selección — vale con una o con varias. Un título
