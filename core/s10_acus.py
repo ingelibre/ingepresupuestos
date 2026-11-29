@@ -40,7 +40,7 @@ _SECCIONES = {
     'SUB-PARTIDAS': 'SC',
 }
 _RE_ITEM = re.compile(r'\d{1,4}(?:\.\d{1,4})*\.?')
-_RE_CU = re.compile(r'COSTO\s+UNITARIO(?:\s+DIRECTO)?\s+POR\s*:?\s*(\S+)(?:\s+(?:S/\.?\s*)?(\d[\d.,]*))?')
+_RE_CU = re.compile(r'COSTO\s+UNIT(?:ARIO|\.)(?:\s+DIRECTO)?\s+POR\s*:?\s*(\S+)(?:\s+(?:S/\.?\s*)?(\d[\d.,]*))?')
 _RE_REND = re.compile(r'([^\s/:]+)\s*/\s*DIA\.?\s*(?:MO\.?)?\s*:?\s*(\d[\d.,]*)?')
 _RE_EQ = re.compile(r'\bEQ\.?\s*:?\s*(\d[\d.,]*)')
 _RE_MO = re.compile(r'\bMO\.?\s*:?\s*(\d[\d.,]*)')

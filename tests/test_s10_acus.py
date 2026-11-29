@@ -238,3 +238,14 @@ def test_porcentaje_sobre_su_grupo_cuadra_con_el_archivo(tmp_path):
     assert b['items'][1]['unidad'] == '%MT' and 'pct_fijo' not in b['items'][1]
     aviso = s10.avisos_s10([], [a, b], {'x': a}, [], [])
     assert 'monto fijo' in aviso and '12 % de 1,720.34' in aviso
+
+
+def test_costo_unitario_abreviado(tmp_path):
+    """«Costo Unit. por und» (otra exportación del mismo expediente)."""
+    filas = [['Partida:', '08.01.01', 'ESCRITORIO DE COMPUTO', 'Rendimiento:1 und/Día'],
+             ['Costo Unit. por und', None, None, None, None, None, 550.0],
+             ['Código', 'Descripción', 'Unid.', 'Recursos', 'Cantidad', 'Precio', 'Parcial'],
+             ['MATERIALES', None, None, None, None, None, 550.0],
+             [430010004, 'ESCRITORIO DE COMPUTO', 'und', '-', 1, 550, 550]]
+    a, = s10.leer_s10_acus(_xlsx(tmp_path / 'abrev.xlsx', filas))
+    assert (a['item'], a['unidad'], a['cu'], len(a['items'])) == ('08.01.01', 'und', 550.0, 1)
