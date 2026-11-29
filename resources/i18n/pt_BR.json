@@ -3047,5 +3047,19 @@
  "Abrir mi repositorio": "Abrir meu repositório",
  "4. Propón la ficha en el catálogo: queda copiada y la página se abre lista para «Propose changes». Si ya estaba publicado, sustituye la ficha por la copiada. La primera la aprueba una persona.": "4. Proponha a ficha no catálogo: ela fica copiada e a página abre pronta para «Propose changes». Se já estava publicado, substitua a ficha pela copiada. A primeira é aprovada por uma pessoa.",
  "Abrir el catálogo": "Abrir o catálogo",
- "Guardado en {ruta}": "Salvo em {ruta}"
+ "Guardado en {ruta}": "Salvo em {ruta}",
+ "Atajos de teclado del presupuesto:": "Atalhos de teclado do orçamento:",
+ "Costo directo (todos los sub-presupuestos)": "Custo direto (todos os suborçamentos)",
+ "Insertar partida debajo": "Inserir item abaixo",
+ "Insertar subtítulo dentro del título": "Inserir subtítulo dentro do título",
+ "Insertar título al mismo nivel": "Inserir título no mesmo nível",
+ "Las líneas se activan o quitan en el Pie de presupuesto.": "As linhas são ativadas ou removidas no Fechamento do orçamento.",
+ "Perfil de atajos: <b>{perfil}</b> — se cambia en Configuración ▸ Apariencia.": "Perfil de atalhos: <b>{perfil}</b> — altere em Configurações ▸ Aparência.",
+ "Renumerar ítems": "Renumerar itens",
+ "TOTAL CON PIE": "TOTAL COM FECHAMENTO",
+ "Teclas del árbol de partidas como en el programa del que vienes. F1 en el proyecto muestra las del perfil elegido.": "Teclas da árvore de itens como no programa de onde você vem. F1 no projeto mostra as do perfil escolhido.",
+ "Total con el pie de presupuesto": "Total com o fechamento do orçamento",
+ "renumerar ítems": "renumerar itens",
+ "Árbol de partidas — perfil {perfil}": "Árvore de itens — perfil {perfil}",
+ "Ítems renumerados.": "Itens renumerados."
 }

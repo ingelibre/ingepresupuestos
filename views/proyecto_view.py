@@ -7323,6 +7323,7 @@ class ProyectoView(QWidget):
         menu.addAction(tr("Agregar partida"),  self._nueva_partida)
         menu.addAction(tr("Agregar título"),   self._nuevo_titulo)
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
+        menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
         # Pegar siempre visible si hay clipboard
         if _pclip.hay_clipboard():
             menu.addSeparator()
@@ -7515,6 +7516,16 @@ class ProyectoView(QWidget):
             win.statusBar().showMessage(
                 tr("Pegadas {n_nuevos} raíz(es) {donde}.").format(n_nuevos=len(nuevos), donde=donde), 4000
             )
+
+    def _renumerar_items(self):
+        """Menú contextual «Renumerar ítems» (#69): vuelve a numerar el
+        sub-presupuesto a la vista en el orden del árbol, cerrando huecos."""
+        if not self._require_editable(N_("renumerar ítems")):
+            return
+        self.tree._renumerar()
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(tr("Ítems renumerados."), 3000)
 
     def _mover_arriba(self):
         if not self._require_editable(N_("mover partidas")):
@@ -7908,8 +7919,28 @@ class ProyectoView(QWidget):
         items = self.tree.selectedItems()
         if not items:
             return
+        if not self._require_editable(N_("eliminar partidas")):
+            return
         self._copiar_partidas_seleccionadas()
-        self._supr_partida_seleccionada()
+        # Se borra lo MISMO que se copió: un título seleccionado se lleva su
+        # subárbol. Antes se borraba solo la fila del título, sus partidas
+        # subían de nivel y al pegar quedaban repetidas (issue #69).
+        ids, vistos = [], set()
+
+        def _con_hijos(nodo):
+            pid = nodo.data(0, Qt.UserRole)
+            if pid and pid not in vistos:
+                vistos.add(pid)
+                ids.append((pid, nodo.text(1)))
+            for i in range(nodo.childCount()):
+                _con_hijos(nodo.child(i))
+
+        for it in self._seleccion_nivel():
+            _con_hijos(it)
+        if len(ids) == 1:
+            self._eliminar_partida(*ids[0])
+        elif ids:
+            self._eliminar_partidas_multiple(ids)
 
     def _focus_buscar(self):
         """Ctrl+F — enfoca el buscador del topbar y selecciona su texto."""

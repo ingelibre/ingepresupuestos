@@ -3048,5 +3048,19 @@
  "Abrir mi repositorio": "Open my repository",
  "4. Propón la ficha en el catálogo: queda copiada y la página se abre lista para «Propose changes». Si ya estaba publicado, sustituye la ficha por la copiada. La primera la aprueba una persona.": "4. Propose the entry in the catalog: it is copied and the page opens ready for “Propose changes”. If it was already published, replace the entry with the copied one. A person approves the first one.",
  "Abrir el catálogo": "Open the catalog",
- "Guardado en {ruta}": "Saved to {ruta}"
+ "Guardado en {ruta}": "Saved to {ruta}",
+ "Atajos de teclado del presupuesto:": "Budget keyboard shortcuts:",
+ "Costo directo (todos los sub-presupuestos)": "Direct cost (all sub-budgets)",
+ "Insertar partida debajo": "Insert item below",
+ "Insertar subtítulo dentro del título": "Insert subtitle inside the title",
+ "Insertar título al mismo nivel": "Insert title at the same level",
+ "Las líneas se activan o quitan en el Pie de presupuesto.": "Lines are turned on or removed in the Budget summary.",
+ "Perfil de atajos: <b>{perfil}</b> — se cambia en Configuración ▸ Apariencia.": "Shortcut profile: <b>{perfil}</b> — change it in Settings ▸ Appearance.",
+ "Renumerar ítems": "Renumber items",
+ "TOTAL CON PIE": "TOTAL WITH SUMMARY",
+ "Teclas del árbol de partidas como en el programa del que vienes. F1 en el proyecto muestra las del perfil elegido.": "Item tree keys like in the program you come from. F1 in the project shows the chosen profile keys.",
+ "Total con el pie de presupuesto": "Total with the budget summary",
+ "renumerar ítems": "renumber items",
+ "Árbol de partidas — perfil {perfil}": "Item tree — {perfil} profile",
+ "Ítems renumerados.": "Items renumbered."
 }
