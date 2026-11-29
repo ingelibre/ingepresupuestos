@@ -237,20 +237,33 @@ def test_los_atajos_no_recortan_las_descripciones(monkeypatch):
 
 def test_cambiar_de_nivel_actualiza_el_rotulo_del_acu():
     """Tab / Shift+Tab renumeran la partida: el rótulo del ACU seguía con el
-    código de antes."""
+    código de antes.
+
+    La partida va detrás de un TÍTULO (02.02 tras 02.01): Tab solo anida
+    bajo un título, una partida no tiene hijos. Antes se probaba con 01.05,
+    que acababa como 01.04.01 dentro de la PARTIDA 01.04 (prueba en
+    Windows, 29 nov 2026)."""
     v = _vista()
-    pid = _id_de('01.05')
+    conn = d.get_db()
+    conn.execute(
+        "INSERT INTO partidas (proyecto_id,item,descripcion,unidad,metrado,"
+        "precio_unitario,nivel,es_titulo,rendimiento) VALUES (?,?,?,?,1,10,2,0,1)",
+        (PID, '02.02', 'PARTIDA SUELTA', 'm2'))
+    conn.commit()
+    conn.close()
+    v.recargar_partidas()
+    pid = _id_de('02.02')
     arbol = _con_foco(v)
     _seleccionar(v, pid)
     v._on_partida_seleccionada(v._id_to_item[pid], None)
     QTest.keyClick(arbol, Qt.Key_Tab)
     nuevo = {i: it for i, it in _items().items()}[pid]
-    assert nuevo != '01.05'
+    assert nuevo == '02.01.03'
     assert v.lbl_acu_titulo.text().startswith(nuevo + ' '), v.lbl_acu_titulo.text()
     _seleccionar(v, pid)
     QTest.keyClick(arbol, Qt.Key_Backtab, Qt.ShiftModifier)
-    assert _items()[pid] == '01.05'
-    assert v.lbl_acu_titulo.text().startswith('01.05 '), v.lbl_acu_titulo.text()
+    assert _items()[pid] == '02.02'
+    assert v.lbl_acu_titulo.text().startswith('02.02 '), v.lbl_acu_titulo.text()
 
 
 def test_configuracion_elige_el_perfil():
