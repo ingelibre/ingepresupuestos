@@ -231,10 +231,18 @@ LEGACY_EMPRESA = {
 def formato_propio() -> dict:
     """Lo que guardó el usuario, SIN tema. Es lo que se edita y se vuelve a
     guardar; para dibujar un documento, `get_formato`."""
-    out = {}
-    for k, default in FORMATO_CLAVES.items():
-        out[k] = get_config(k, default) or default
-    return out
+    # Una sola consulta: clave por clave eran ~33 conexiones a la BD, y cada
+    # reporte pide el formato varias veces (benchmark del 29-11-2026). Misma
+    # regla que `get_config(k, default) or default`.
+    claves = list(FORMATO_CLAVES)
+    conn = get_db()
+    try:
+        guardado = dict(conn.execute(
+            f"SELECT clave, valor FROM configuracion WHERE clave IN "
+            f"({','.join('?' * len(claves))})", claves).fetchall())
+    finally:
+        conn.close()
+    return {k: guardado.get(k) or default for k, default in FORMATO_CLAVES.items()}
 
 
 def get_formato(pid: int | None = None) -> dict:
