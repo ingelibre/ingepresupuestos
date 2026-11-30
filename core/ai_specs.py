@@ -892,6 +892,7 @@ def generar_memoria_descriptiva(proyecto_id: int, prompt_extra: str = None,
         return None, 'No hay clave API configurada. Ve a Configuración y añade tu clave.'
 
     from core.database import calcular_totales
+    from core.prompts_ia import formato_memoria
 
     conn = get_db()
     proyecto = conn.execute('SELECT * FROM proyectos WHERE id=?', (proyecto_id,)).fetchone()
@@ -981,24 +982,7 @@ DATOS DEL PROYECTO:
 PRESUPUESTO (calculado por el sistema):
 {pres_txt}
 {geo_txt}{datos_txt}{bloque_notas}
-Estructura OBLIGATORIA (desarrolla las 10 secciones, numeradas):
-1. NOMBRE DEL PROYECTO (nombre en mayúsculas, CUI si aplica, tipo de intervención)
-2. ANTECEDENTES (contexto del problema, infraestructura existente, justificación de la necesidad/urgencia, marco normativo si es emergencia)
-3. JUSTIFICACIÓN (3.1 Social, 3.2 Técnica con normas NTP/ASTM, 3.3 Económica con relación beneficio/costo)
-4. LOCALIZACIÓN DEL PROYECTO (departamento, provincia, distrito, localidad; altitud y zona; coordenadas UTM referenciales si se conocen)
-5. VÍAS DE COMUNICACIÓN (rutas desde la capital regional, distancias, tiempos, estado de las vías)
-6. OBJETIVOS GENERALES Y ESPECÍFICOS (6.1 objetivo general; 6.2 entre 8 y 12 objetivos específicos numerados y medibles)
-7. METAS DEL PROYECTO (7.1 metas físicas con cantidades y unidades a partir de los componentes; 7.2 metas sociales)
-8. PRESUPUESTO DEL PROYECTO (reproduce el RESUMEN DE COSTOS entregado tal cual —con todos sus rubros y el PRESUPUESTO TOTAL— y escribe el monto total EN LETRAS tal como aparece en la línea «SON: …»; agrega el costo por beneficiario si hay datos)
-9. PLAZO DE EJECUCIÓN (plazo total en días calendario, fases, justificación del plazo)
-10. MODALIDAD DE EJECUCIÓN PRESUPUESTARIA (modalidad, marco legal aplicable, justificación, financiamiento)
-
-CONSIDERACIONES:
-- Lenguaje técnico-profesional, formal, tercera persona impersonal.
-- Cita normas técnicas peruanas (NTP, RNE) y ASTM cuando corresponda. Adapta el marco normativo al TIPO DE INTERVENCIÓN indicado: para «Proyecto de inversión» o «IOARR» menciona el DL N° 1252 (Invierte.pe), el CUI y la Ley N° 30225; para «Ficha de emergencia» menciona la Ley N° 29664 (SINAGERD) y el DS de emergencia (sin CUI); para «Mantenimiento» trátalo como ACTIVIDAD de mantenimiento (sin CUI, sin Invierte.pe).
-- Si los ANTECEDENTES indican condiciones especiales (altitud, clima, suelo, acceso, sismo), refléjalas en la justificación técnica y el plazo.
-- Datos específicos y cuantificados; evita generalidades.
-- SALIDA EN TEXTO PLANO (sin markdown, sin #, sin asteriscos). Títulos de sección en MAYÚSCULAS y numerados. NO incluyas un título «MEMORIA DESCRIPTIVA» al inicio (el reporte ya lo agrega): comienza directamente con «1. NOMBRE DEL PROYECTO».
+{formato_memoria()}
 {f"INSTRUCCIONES ADICIONALES DEL USUARIO: {prompt_extra}" if prompt_extra and prompt_extra.strip() else ""}"""
 
     texto, error = _llamar_ia(prompt, api_key, max_tokens=4000)

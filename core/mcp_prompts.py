@@ -5,7 +5,7 @@
 """Pedidos listos (prompts de MCP): el cliente los ofrece en su menú «/»."""
 from __future__ import annotations
 
-from core.prompts_ia import formato_especificacion
+from core.prompts_ia import formato_especificacion, formato_memoria
 
 _REGLAS = (" Los números los calcula IngePresupuestos: no los inventes. Antes de "
            "escribir, usa dry_run: true (preview: true en set_formula), enséñame qué cambia y el total antes y "
@@ -71,6 +71,20 @@ PROMPTS = {
         "guárdalas con set_specs en lotes de hasta 30 y corrige las que "
         "vuelvan con warnings. No toques las que ya tienen texto. Marca las "
         "normas que yo deba verificar.\n\n"),
+    "memoria_descriptiva": (
+        "Memoria descriptiva",
+        "Redacta la memoria descriptiva con el formato de la app y los montos "
+        "del presupuesto.",
+        (("proyecto", "Proyecto (por nombre)", True),),
+        "Redacta la memoria descriptiva del proyecto «{proyecto}». Una sola "
+        "llamada a get_memoria trae el texto actual y el contexto: datos "
+        "generales, ubicación, plazo, modalidad, sub-presupuestos, títulos con "
+        "sus montos, el pie y las partidas principales. Todo monto que cites "
+        "debe salir de ese contexto, tal cual (el total en letras también); "
+        "las metas físicas, de las partidas y sus metrados. Lo que no esté, "
+        "«(por confirmar)»: no lo inventes. Enséñame el texto; guárdalo con "
+        "set_memoria cuando lo apruebe (replace: true solo si ya había uno) y "
+        "corrige lo que vuelva en warnings.\n\n"),
     "armar_formula": (
         "Armar la fórmula polinómica",
         "Propone los monomios con sus índices y coeficientes.",
@@ -83,7 +97,8 @@ PROMPTS = {
 
 #: Texto base compartido con la IA de la app (`core.prompts_ia`): se añade
 #: al final del pedido, sin copiarlo aquí.
-_BASE = {"redactar_especificaciones": formato_especificacion}
+_BASE = {"redactar_especificaciones": formato_especificacion,
+         "memoria_descriptiva": formato_memoria}
 
 #: Valor de un argumento opcional que no se dio.
 _POR_DEFECTO = {"titulo": "todo el proyecto"}
@@ -111,5 +126,6 @@ def obtener(nombre, argumentos) -> dict:
     base = _BASE[nombre]() if nombre in _BASE else ""
     return {"description": desc, "messages": [{"role": "user", "content": {
         "type": "text", "text": txt.format(**valores) + base + (
-            "" if nombre in ("revisar_presupuesto", "redactar_especificaciones")
+            "" if nombre in ("revisar_presupuesto", "redactar_especificaciones",
+                             "memoria_descriptiva")
             else _REGLAS)}}]}

@@ -324,11 +324,20 @@ HERRAMIENTAS: list[dict] = [
              ("item_id", "text"))},
          "replace": _BOOL, "discard_images": _BOOL}, ("project_id", "specs"))},
     {"name": "get_memoria", "lee": True,
-     "description": "Memoria descriptiva del proyecto, en texto.",
-     "inputSchema": _obj({"project_id": _PID}, ("project_id",))},
+     "description": "Memoria descriptiva del proyecto, en texto, y (salvo "
+                    "with_context: false) todo lo necesario para redactarla en "
+                    "una llamada: datos generales, ubicación, modalidad, plazo, "
+                    "notas, sub-presupuestos, títulos de nivel 1 y 2 con sus "
+                    "montos, el pie impreso (CD, gastos, utilidad, impuesto, "
+                    "total y total en letras) y las 25 partidas de mayor monto.",
+     "inputSchema": _obj({"project_id": _PID, "with_context": _BOOL},
+                         ("project_id",))},
     {"name": "set_memoria", "lee": False, "destruye": True,
      "description": "Escribe la memoria descriptiva (texto plano, secciones "
-                    "«1. …» en mayúsculas). No la pisa sin `replace: true`.",
+                    "«1. …» en mayúsculas). No la pisa sin `replace: true`. "
+                    "Guarda igual, pero devuelve `warnings` si una línea de "
+                    "«presupuesto total», «monto total»… cita un monto que no "
+                    "es ninguno del presupuesto.",
      "inputSchema": _obj({"project_id": _PID,
                           "text": {"type": "string", "minLength": 1,
                                    "maxLength": 100000},

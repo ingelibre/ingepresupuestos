@@ -199,3 +199,62 @@ def test_los_textos_del_seed_casi_no_avisan(ops):
                    "15.04.01": ["Aditivos"],
                    "14.01.02": ['Clavos con cabeza 2 1/2"',
                                 "Aceite para motor SAE-30 y Gasolina"]}
+
+
+# ── Memoria descriptiva ─────────────────────────────────────────────────────
+
+def test_memoria_con_su_contexto_en_una_llamada(ops):
+    r = llamar(ops, "get_memoria", project_id=PID)
+    cx = r["context"]
+    tot = ops.totals(PID)
+    assert cx["total"] == pytest.approx(tot["total"], abs=0.01)
+    assert cx["direct_cost"] == pytest.approx(tot["direct_cost"], abs=0.01)
+    assert [x["value"] for x in cx["footer"]] == pytest.approx(
+        [x["value"] for x in tot["footer"]], abs=0.01)
+    assert cx["total_in_words"] and cx["project"]["term_days"] == 90
+    assert cx["project"]["district"] and cx["sub_budgets"][0]["total"] > 0
+    niveles = {x["level"] for x in cx["titles"]}
+    assert niveles == {1, 2}
+    assert sum(x["total"] for x in cx["titles"] if x["level"] == 1) == \
+        pytest.approx(cx["direct_cost"], abs=1)
+    m = cx["main_items"]
+    assert len(m) == 25 and m[0]["total"] >= m[-1]["total"] > 0
+    assert m[0]["share_pct"] > 0 and m[0]["unit"]
+    assert "context" not in llamar(ops, "get_memoria", project_id=PID,
+                                   with_context=False)
+
+
+def test_set_memoria_avisa_un_total_que_no_cuadra(ops):
+    cx = ops.get_memoria(PID)["context"]
+    bien = f"{cx['total']:,.2f}"
+    mal = f"{cx['total'] + 1234:,.2f}"
+    ok = (f"8. PRESUPUESTO DEL PROYECTO\nEl presupuesto total asciende a "
+          f"S/ {bien} al mes de octubre de 2026; costo directo {cx['direct_cost']:,.2f}.\n"
+          "Meta: 1,250.00 m2 de plaza.")
+    r = llamar(ops, "set_memoria", project_id=PID, replace=True, dry_run=True,
+               text=ok)
+    assert "warnings" not in r["would_return"]
+    # Con el formato colombiano también se lee.
+    co = bien.replace(",", " ").replace(".", ",")
+    r = llamar(ops, "set_memoria", project_id=PID, replace=True, dry_run=True,
+               text=f"El monto total de la obra es $ {co}.")
+    assert "warnings" not in r["would_return"]
+    r = llamar(ops, "set_memoria", project_id=PID, replace=True,
+               text=ok.replace(bien, mal))
+    assert r["warnings"][0]["cited"] == pytest.approx(cx["total"] + 1234, abs=0.01)
+    assert ops.get_memoria(PID, with_context=False)["text"].startswith("8.")
+
+
+def test_pedido_memoria_comparte_el_texto_de_la_app(ops, monkeypatch):
+    t = mcp_prompts.obtener("memoria_descriptiva", {"proyecto": "Yanque"})
+    t = t["messages"][0]["content"]["text"]
+    base = prompts_ia.formato_memoria()
+    assert base in t and "get_memoria" in t and "set_memoria" in t
+    assert "10. MODALIDAD DE EJECUCIÓN PRESUPUESTARIA" in base
+    vistos = []
+    monkeypatch.setattr(ai_specs, "get_config",
+                        lambda k, d='': {'api_key': 'k'}.get(k, d))
+    monkeypatch.setattr(ai_specs, "_llamar_ia",
+                        lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])
+    ai_specs.generar_memoria_descriptiva(PID)
+    assert base in vistos[0] and "CHICHAS" in vistos[0].upper()

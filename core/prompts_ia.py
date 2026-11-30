@@ -187,3 +187,61 @@ def insumos_nombrados(texto: str, insumos: list[str], norm) -> list[str]:
         if not _se_parece(_raiz(cabeza), del_acu) and nombre not in faltan:
             faltan.append(nombre)
     return faltan
+
+
+# ── Memoria descriptiva ───────────────────────────────────────────────────
+
+def formato_memoria() -> str:
+    """Las 10 secciones y las reglas de la memoria descriptiva (expediente
+    técnico peruano)."""
+    return """Estructura OBLIGATORIA (desarrolla las 10 secciones, numeradas):
+1. NOMBRE DEL PROYECTO (nombre en mayúsculas, CUI si aplica, tipo de intervención)
+2. ANTECEDENTES (contexto del problema, infraestructura existente, justificación de la necesidad/urgencia, marco normativo si es emergencia)
+3. JUSTIFICACIÓN (3.1 Social, 3.2 Técnica con normas NTP/ASTM, 3.3 Económica con relación beneficio/costo)
+4. LOCALIZACIÓN DEL PROYECTO (departamento, provincia, distrito, localidad; altitud y zona; coordenadas UTM referenciales si se conocen)
+5. VÍAS DE COMUNICACIÓN (rutas desde la capital regional, distancias, tiempos, estado de las vías)
+6. OBJETIVOS GENERALES Y ESPECÍFICOS (6.1 objetivo general; 6.2 entre 8 y 12 objetivos específicos numerados y medibles)
+7. METAS DEL PROYECTO (7.1 metas físicas con cantidades y unidades a partir de los componentes; 7.2 metas sociales)
+8. PRESUPUESTO DEL PROYECTO (reproduce el RESUMEN DE COSTOS entregado tal cual —con todos sus rubros y el PRESUPUESTO TOTAL— y escribe el monto total EN LETRAS tal como aparece en la línea «SON: …»; agrega el costo por beneficiario si hay datos)
+9. PLAZO DE EJECUCIÓN (plazo total en días calendario, fases, justificación del plazo)
+10. MODALIDAD DE EJECUCIÓN PRESUPUESTARIA (modalidad, marco legal aplicable, justificación, financiamiento)
+
+CONSIDERACIONES:
+- Lenguaje técnico-profesional, formal, tercera persona impersonal.
+- Cita normas técnicas peruanas (NTP, RNE) y ASTM cuando corresponda. Adapta el marco normativo al TIPO DE INTERVENCIÓN indicado: para «Proyecto de inversión» o «IOARR» menciona el DL N° 1252 (Invierte.pe), el CUI y la Ley N° 30225; para «Ficha de emergencia» menciona la Ley N° 29664 (SINAGERD) y el DS de emergencia (sin CUI); para «Mantenimiento» trátalo como ACTIVIDAD de mantenimiento (sin CUI, sin Invierte.pe).
+- Si los ANTECEDENTES indican condiciones especiales (altitud, clima, suelo, acceso, sismo), refléjalas en la justificación técnica y el plazo.
+- Datos específicos y cuantificados; evita generalidades.
+- SALIDA EN TEXTO PLANO (sin markdown, sin #, sin asteriscos). Títulos de sección en MAYÚSCULAS y numerados. NO incluyas un título «MEMORIA DESCRIPTIVA» al inicio (el reporte ya lo agrega): comienza directamente con «1. NOMBRE DEL PROYECTO»."""
+
+
+_MONTO = re.compile(r"(?<![\d.,])\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?:[.,]\d{1,2})?"
+                    r"(?![\d])|(?<![\d.,])\d{4,}(?:[.,]\d{1,2})?(?![\d])")
+
+
+def _a_numero(txt: str) -> float | None:
+    """«1,234,567.89», «1.234.567,89» o «1 234 567,89» → 1234567.89."""
+    t = re.sub(r"[\u00a0\u202f ]", "", txt)
+    m = re.search(r"[.,](\d{1,2})$", t)
+    ent, dec = (t[:m.start()], m.group(1)) if m else (t, "0")
+    ent = re.sub(r"[.,]", "", ent)
+    try:
+        return float(f"{ent}.{dec}")
+    except ValueError:
+        return None
+
+
+def totales_citados(texto: str, norm) -> list[float]:
+    """Montos que el texto da como TOTAL del presupuesto: en una línea que
+    dice «presupuesto total», «monto total», «costo total» o «valor
+    referencial». Los demás números (metas, rubros) no se miran."""
+    out = []
+    for linea in texto.splitlines():
+        n = norm(linea)
+        if not re.search(r"(presupuesto|monto|costo|valor) (total|referencial)"
+                         r"|total (del presupuesto|de la obra|general)", n):
+            continue
+        for m in _MONTO.finditer(linea):
+            v = _a_numero(m.group(0))
+            if v is not None and v >= 1000 and not 1900 <= v <= 2100:
+                out.append(v)
+    return out

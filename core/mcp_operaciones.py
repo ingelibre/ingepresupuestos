@@ -1478,7 +1478,85 @@ class Operaciones:
                             "(get_specs con with_acu los muestra): "
                             + ", ".join(faltan))
 
-    def get_memoria(self, project_id: int):
+    #: Partidas «principales» que trae get_memoria: las de mayor monto.
+    PARTIDAS_MEMORIA = 25
+
+    def _contexto_memoria(self, project_id: int, p: dict) -> dict:
+        """Lo que hace falta para redactar la memoria en una llamada; los
+        montos son los del presupuesto impreso (`pie_efectivo`)."""
+        from core.database import calcular_totales, get_db
+        from core.pie import nombre_total, pie_efectivo
+        from utils.formatting import monto_en_letras
+        items, t = calcular_totales(project_id)
+        conn = get_db()
+        try:
+            lineas, total = pie_efectivo(conn, project_id, t['cd'])
+            subs = conn.execute(
+                "SELECT id, nombre FROM sub_presupuestos WHERE proyecto_id=?"
+                " ORDER BY orden, id", (project_id,)).fetchall()
+        finally:
+            conn.close()
+        total = total if lineas else t['total']
+        pie = ([{"name": x['nombre'], "kind": x['tipo'],
+                 "value": round(x['valor'] or 0, 2)} for x in lineas]
+               if lineas else
+               [{"name": n, "value": round(t[k] or 0, 2)} for n, k in
+                (("Gastos generales", 'gf'), ("Utilidad", 'utilidad'),
+                 ("Subtotal", 'subtotal'), ("Impuesto", 'igv'))])
+        moneda = p.get('moneda') or 'Soles'
+        por_sub: dict = {}
+        titulos, partidas = [], []
+        for i in items:
+            x = i['partida']
+            if x['es_titulo']:
+                if x['nivel'] == 1:
+                    sid = x['sub_presupuesto_id'] or 0
+                    por_sub[sid] = por_sub.get(sid, 0) + (i['total'] or 0)
+                if x['nivel'] <= 2:
+                    titulos.append({"item_id": x['id'], "item": x['item'],
+                                    "level": x['nivel'],
+                                    "description": x['descripcion'],
+                                    "total": round(i['total'] or 0, 2)})
+            else:
+                partidas.append({"item_id": x['id'], "item": x['item'],
+                                 "description": x['descripcion'],
+                                 "unit": x['unidad'] or '',
+                                 "quantity": x['metrado'] or 0,
+                                 "total": round(i['total'] or 0, 2)})
+        cd = t['cd'] or 0
+        partidas.sort(key=lambda x: -x['total'])
+        for x in partidas:
+            x["share_pct"] = round(100 * x['total'] / cd, 2) if cd else 0
+        partes = [x.strip() for x in (p.get('ubicacion') or '').split(',')
+                  if x.strip()]
+        return {
+            "project": {
+                "name": p['nombre'], "client": p.get('cliente') or '',
+                "location": p.get('ubicacion') or '',
+                "district": partes[0] if partes else '',
+                "province": partes[1] if len(partes) > 1 else '',
+                "department": partes[2] if len(partes) > 2 else '',
+                "latitude": p.get('latitud'), "longitude": p.get('longitud'),
+                "altitude_m": p.get('altitud'),
+                "modality": p.get('modalidad') or '',
+                "term_days": p.get('plazo'),
+                "start_date": p.get('fecha_inicio') or '',
+                "cost_date": p.get('costo_al') or '',
+                "notes": (p.get('notas') or '').strip()},
+            "currency": moneda,
+            "sub_budgets": [{"sub_budget_id": 0, "name":
+                             p.get('sub_presupuesto') or 'Principal',
+                             "total": round(por_sub.get(0, 0), 2)}]
+            + [{"sub_budget_id": r['id'], "name": r['nombre'],
+                "total": round(por_sub.get(r['id'], 0), 2)} for r in subs],
+            "titles": titulos[:300],
+            "direct_cost": round(cd, 2), "footer": pie,
+            "total_name": nombre_total(p), "total": round(total or 0, 2),
+            "total_in_words": monto_en_letras(total or 0, moneda),
+            "item_count": len(partidas),
+            "main_items": partidas[:self.PARTIDAS_MEMORIA]}
+
+    def get_memoria(self, project_id: int, with_context: bool = True):
         from core.database import get_db
         from core.textos_spec import a_texto
         conn = get_db()
@@ -1487,7 +1565,36 @@ class Operaciones:
         finally:
             conn.close()
         texto, n = a_texto(p.get('memoria_descriptiva'))
-        return {"project_id": project_id, "text": texto, "images": n}
+        res = {"project_id": project_id, "text": texto, "images": n}
+        if with_context:
+            res["context"] = self._contexto_memoria(project_id, p)
+        return res
+
+    @staticmethod
+    def _aviso_memoria(conn, project_id, proy, text) -> list:
+        """Un total citado que no es ningún monto del presupuesto (CD, líneas
+        del pie, total, sub-presupuestos): aviso, no bloqueo."""
+        from core.database import calcular_totales
+        from core.pie import pie_efectivo
+        from core.prompts_ia import totales_citados
+        from utils.formatting import norm_busqueda
+        citados = totales_citados(text, norm_busqueda)
+        if not citados:
+            return []
+        items, t = calcular_totales(project_id, conn)
+        lineas, total = pie_efectivo(conn, project_id, t['cd'])
+        total = total if lineas else t['total']
+        conocidos = {t['cd'], total, t['total']}
+        conocidos |= {x['valor'] for x in lineas or ()}
+        conocidos |= {i['total'] for i in items
+                      if i['partida']['es_titulo'] and i['partida']['nivel'] == 1}
+        conocidos = [round(v or 0, 2) for v in conocidos]
+        malos = [v for v in citados
+                 if not any(abs(v - k) <= 1.0 for k in conocidos)]
+        return [{"cited": v, "budget_total": round(total or 0, 2),
+                 "message": f"el texto cita {v:,.2f} como total, pero el "
+                            f"presupuesto da {total:,.2f} (get_memoria trae "
+                            "los montos)"} for v in dict.fromkeys(malos)]
 
     def set_memoria(self, project_id: int, text: str, replace: bool = False,
                     discard_images: bool = False):
@@ -1498,7 +1605,11 @@ class Operaciones:
                                replace, discard_images)
             conn.execute("UPDATE proyectos SET memoria_descriptiva=? WHERE id=?",
                          (a_html(text.strip()), project_id))
-            return {"project_id": project_id, "chars": len(text.strip())}
+            res = {"project_id": project_id, "chars": len(text.strip())}
+            avisos = self._aviso_memoria(conn, project_id, proy, text)
+            if avisos:
+                res["warnings"] = avisos
+            return res
         return self._escribir('set_memoria', project_id, 'specs', cambio)
 
     # ── Detalle de gastos (generales u otro rubro del pie) ───────────────
