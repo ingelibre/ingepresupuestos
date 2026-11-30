@@ -2705,6 +2705,13 @@ class ReportesView(QWidget):
         en todos sus sub-widgets (Gantt, Valorizado, CurvaS, Insumos)."""
         from views.cronograma_view import CronogramaView
         from core.database import get_db
+        from core import pdf_reports as _pr
+        # Dentro de un Reporte Completo (dos pasadas, Gantt y Curva S) basta
+        # cargarlo una vez: los datos no cambian mientras se genera.
+        comp = _pr._COMPUESTO
+        if (comp is not None and getattr(self, '_cron_helper', None)
+                and comp.get('cron_cargado') is self._cron_helper):
+            return
         if not getattr(self, '_cron_helper', None):
             conn = get_db()
             row = conn.execute("SELECT * FROM proyectos WHERE id=?",
@@ -2724,6 +2731,8 @@ class ReportesView(QWidget):
                     w.cargar()
             except Exception:
                 pass
+        if comp is not None:
+            comp['cron_cargado'] = self._cron_helper
 
     def _mpp_a_path(self, gantt, path: str):
         """Helper: invoca la lógica del MPP del GanttWidget escribiendo al
