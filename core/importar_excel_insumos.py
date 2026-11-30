@@ -40,7 +40,7 @@ from utils.formatting import parse_num, parse_num_opt
 from utils.i18n import N_, tr
 
 # Campos de destino, en el orden en que se muestran.
-CAMPOS = ('codigo', 'descripcion', 'unidad', 'precio', 'tipo', 'inei')
+CAMPOS = ('codigo', 'descripcion', 'unidad', 'precio', 'tipo', 'inei', 'proveedor')
 OBLIGATORIOS = ('descripcion', 'precio')
 
 # Filas que se miran para encontrar la cabecera. Las listas oficiales llevan
@@ -85,11 +85,15 @@ SINONIMOS: dict[str, tuple[str, ...]] = {
                     'item', 'clave', 'ref', 'referencia', 'id'),
     'tipo':        ('tipo', 'clase', 'type', 'naturaleza'),
     'inei':        ('indice inei', 'inei', 'indice unificado', 'iu'),
+    # Issue #60. «Marca» no: es otra cosa y suele venir junto al proveedor.
+    'proveedor':   ('proveedor', 'proveedores', 'fornecedor', 'fornecedores',
+                    'supplier', 'vendor', 'distribuidor', 'suministrador'),
 }
 
 # Orden de asignación: primero lo obligatorio, y «tipo» antes que «inei»
 # para que «Índice» suelto no se lleve otra cosa.
-_ORDEN_ASIGNACION = ('descripcion', 'precio', 'unidad', 'codigo', 'tipo', 'inei')
+_ORDEN_ASIGNACION = ('descripcion', 'precio', 'unidad', 'codigo', 'tipo', 'inei',
+                     'proveedor')
 
 _TIPOS_SINONIMOS = {
     'MO':  ('mo', 'mano de obra', 'mano obra', 'mao de obra', 'labor', 'personal'),
@@ -541,6 +545,7 @@ class Insumo:
     precio: float
     inei: str | None           # None = no vino del archivo (se deduce al guardar)
     original: str = ''         # «100 Kg a 26,222.59» cuando hubo conversión
+    proveedor: str = ''        # '' = el archivo no lo trae (no se pisa)
 
 
 def faltantes(op: Opciones) -> list[str]:
@@ -600,8 +605,9 @@ def preparar_insumos(filas: list[list], op: Opciones):
             cod = op.prefijo + cod
         inei_raw = _texto(_celda(f, cols.get('inei')))
         inei = (inei_raw.zfill(2)[:2] if inei_raw.isdigit() else None)
+        proveedor = _texto(_celda(f, cols.get('proveedor')))
         insumos.append(Insumo(nfila, cod, tipo, desc, unidad,
-                              round(precio, 4), inei, original))
+                              round(precio, 4), inei, original, proveedor))
     return insumos, omitidos
 
 
@@ -645,14 +651,19 @@ def importar_insumos(insumos: list[Insumo], conn=None) -> dict:
                     "UPDATE recursos SET descripcion=?, tipo=?, unidad=?, precio=?, "
                     "indice_inei=? WHERE id=?",
                     (ins.descripcion, ins.tipo, ins.unidad, precio, inei, ex['id']))
+                # Como el precio: una celda vacía no borra el proveedor.
+                if ins.proveedor:
+                    conn.execute("UPDATE recursos SET proveedor=? WHERE id=?",
+                                 (ins.proveedor, ex['id']))
                 res['actualizados'] += 1
             else:
                 inei = _inei_para(ins)
                 cod = ins.codigo or _siguiente_codigo_inei(conn, inei)
                 conn.execute(
                     "INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio, "
-                    "indice_inei) VALUES (?,?,?,?,?,?)",
-                    (cod, ins.descripcion, ins.tipo, ins.unidad, ins.precio, inei))
+                    "indice_inei, proveedor) VALUES (?,?,?,?,?,?,?)",
+                    (cod, ins.descripcion, ins.tipo, ins.unidad, ins.precio, inei,
+                     ins.proveedor))
                 res['nuevos'] += 1
         conn.commit()
     finally:

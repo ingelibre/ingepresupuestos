@@ -175,7 +175,8 @@ def presupuesto(pid: int, usuario, complemento: str | None = None) -> api.Presup
         ajustes=ajustes_de(proy, complemento),
         decimales_metrado=get_decimales_metrado(),
         auxiliares=auxiliares, modalidad=proy.get('modalidad') or '',
-        nombre_total=(proy.get('total_nombre') or '').strip())
+        nombre_total=(proy.get('total_nombre') or '').strip(),
+        administrador=(proy.get('administrador') or '').strip())
 
 
 def _texto_plano(spec) -> str:

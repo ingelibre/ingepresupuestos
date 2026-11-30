@@ -1576,6 +1576,16 @@ def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
     else:
         _bloques = [(None, insumos)]
 
+    # Columna Proveedor al final (issue #60), SOLO si algún insumo tiene: sin
+    # proveedores el libro sale como siempre. Una columna y no otra hoja: en
+    # Excel basta un filtro o un orden por ella para separar las compras.
+    from core.database import anotar_proveedores as _anotar_prov
+    _conn3 = get_db()
+    try:
+        con_prov = any([_anotar_prov(_conn3, _b[1]) for _b in _bloques])
+    finally:
+        _conn3.close()
+
     wb = openpyxl.Workbook()
     for _i_bloque, (_nom_sub, insumos) in enumerate(_bloques):
         ws = wb.active if _i_bloque == 0 else wb.create_sheet()
@@ -1593,6 +1603,9 @@ def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
         # Presupuesto/ACU/Metrados: balancea el tripartite del header. B+C se
         # mergean en cada fila → user ve 1 sola columna Descripción).
         N = 7  # Código · Desc1 · Desc2 · Und · Cantidad · Precio · Parcial
+        if con_prov:
+            N = 8                                  # … · Proveedor
+            ws.column_dimensions['H'].width = 24
         ws.column_dimensions['A'].width = 12   # Código
         ws.column_dimensions['B'].width = 18   # Descripción parte 1
         ws.column_dimensions['C'].width = 24   # Descripción parte 2
@@ -1652,7 +1665,7 @@ def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
             (5, 'Cantidad',    'right'),
             (6, 'Precio',      'right'),
             (7, 'Parcial',     'right'),
-        ]
+        ] + ([(8, 'Proveedor', 'left')] if con_prov else [])
         # PRE-aplicar fill a TODAS las cols (incluye col 3 que será MergedCell).
         for col_ in range(1, N + 1):
             ws.cell(r, col_).fill = hdr_fill_i
@@ -1721,6 +1734,11 @@ def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
                 c_pa = ws.cell(r, 7, parcial); c_pa.font = num_font
                 c_pa.number_format = fmt_money
                 c_pa.alignment = Alignment(horizontal='right', vertical='top')
+                if con_prov:
+                    c_pv = ws.cell(r, 8, ins.get('proveedor') or '')
+                    c_pv.font = num_font
+                    c_pv.alignment = Alignment(horizontal='left', vertical='top',
+                                               wrap_text=True)
                 _merge_descripcion(r)
                 ws.row_dimensions[r].height = max(16, _alto_fila(
                     ins['descripcion'] or '', 38))

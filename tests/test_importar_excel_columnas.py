@@ -133,7 +133,7 @@ def test_formato_viejo_exacto_sin_tocar_nada():
     op, ins, om = _preparar(ruta)
     assert op.fila_cabecera == 0 and op.tipo_fijo is None
     assert op.columnas == {'codigo': 0, 'tipo': 1, 'descripcion': 2, 'unidad': 3,
-                           'precio': 4, 'inei': 5}
+                           'precio': 4, 'inei': 5, 'proveedor': None}
     assert not op.omitir_sin_precio          # en el formato propio un 0 es un dato
     assert [i.tipo for i in ins] == ['MAT', 'MO', 'EQ']
     assert om == [(5, 'tipo_invalido')]

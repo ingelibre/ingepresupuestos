@@ -2,7 +2,7 @@
   "esquema": 1,
   "id": "presupuesto-con-datos",
   "nombre": "Presupuesto con datos del proyecto",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "autor": "IngePresupuestos (issue #62)",
   "licencia": "GPL-3.0-or-later",
   "descripcion": "Reporte de presupuesto que empieza con los datos del proyecto: cliente, número de presupuesto, ubicación, fecha y descripción, en la primera página.",

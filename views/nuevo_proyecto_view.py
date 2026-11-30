@@ -787,8 +787,34 @@ class NuevoProyectoView(QWidget):
         ])
         grid.addWidget(self.cmb_modalidad, 4, 3)
 
+        # Fila 5: Administrador de la obra (issue #63, pedido desde España): no
+        # siempre es el cliente. Autocompleta con los ya usados, porque el
+        # Dashboard filtra por él y una tilde de más partiría el grupo.
+        grid.addWidget(_label(tr("Administrador de la obra")), 5, 0)
+        self.inp_admin = _inp(tr("Quién administra la obra, si no es el cliente"))
+        self._poner_completador_admin()
+        grid.addWidget(self.inp_admin, 5, 1, 1, 3)
+
         vl.addLayout(grid)
         return card
+
+    def _poner_completador_admin(self):
+        from PySide6.QtWidgets import QCompleter
+        try:
+            conn = get_db()
+            try:
+                lista = [r[0] for r in conn.execute(
+                    "SELECT DISTINCT TRIM(administrador) AS a FROM proyectos "
+                    "WHERE TRIM(COALESCE(administrador,'')) != '' "
+                    "ORDER BY a COLLATE NOCASE")]
+            finally:
+                conn.close()
+        except Exception:
+            lista = []
+        comp = QCompleter(lista, self.inp_admin)
+        comp.setCaseSensitivity(Qt.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchContains)
+        self.inp_admin.setCompleter(comp)
 
     def _popup_calendario_costo(self):
         """Abre un calendario flotante bajo el botón; al elegir un día,
@@ -1103,6 +1129,8 @@ class NuevoProyectoView(QWidget):
 
         self.inp_nombre.setText(p.get('nombre', '') or '')
         self.inp_cliente.setText(p.get('cliente', '') or '')
+        self._poner_completador_admin()
+        self.inp_admin.setText(p.get('administrador', '') or '')
         self.inp_ubic.setText(p.get('ubicacion', '') or '')
         self._latitud = p.get('latitud')
         self._longitud = p.get('longitud')
@@ -1162,6 +1190,8 @@ class NuevoProyectoView(QWidget):
         """Resetea el formulario para un nuevo proyecto."""
         self.inp_nombre.clear()
         self.inp_cliente.clear()
+        self.inp_admin.clear()
+        self._poner_completador_admin()
         self.inp_ubic.clear()
         self._latitud = None
         self._longitud = None
@@ -1208,8 +1238,8 @@ class NuevoProyectoView(QWidget):
                        (nombre, cliente, ubicacion, sub_presupuesto, costo_al,
                         plazo, gf_pct, utilidad_pct, igv_pct, grupo_analisis,
                         jornada_laboral, moneda, modalidad, estado, usuario_id,
-                        notas, latitud, longitud, altitud)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        notas, latitud, longitud, altitud, administrador)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         nombre,
                         self.inp_cliente.text().strip(),
@@ -1226,6 +1256,7 @@ class NuevoProyectoView(QWidget):
                         self.usuario.id if self.usuario else None,
                         notas,
                         self._latitud, self._longitud, self._altitud,
+                        self.inp_admin.text().strip(),
                     )
                 )
                 nuevo_id = cur.lastrowid
@@ -1243,7 +1274,8 @@ class NuevoProyectoView(QWidget):
                     """UPDATE proyectos SET nombre=?, cliente=?, ubicacion=?,
                        sub_presupuesto=?, costo_al=?, plazo=?, grupo_analisis=?,
                        jornada_laboral=?, moneda=?, modalidad=?, estado=?,
-                       notas=?, latitud=?, longitud=?, altitud=?
+                       notas=?, latitud=?, longitud=?, altitud=?,
+                       administrador=?
                        WHERE id=?""",
                     (
                         nombre,
@@ -1259,6 +1291,7 @@ class NuevoProyectoView(QWidget):
                         self.cmb_estado.currentData(),
                         notas,
                         self._latitud, self._longitud, self._altitud,
+                        self.inp_admin.text().strip(),
                         self._proyecto_id,
                     )
                 )

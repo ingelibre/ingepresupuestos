@@ -3397,5 +3397,13 @@
  "vincular un ACU": "vincular uma CPU",
  "{n} partida(s) comparten ahora el ACU de {item} — Ctrl+Z lo deshace.": "{n} serviço(s) agora compartilham a CPU de {item} — Ctrl+Z desfaz.",
  "{n} partida(s) desvinculada(s): su ACU ya no se comparte.": "{n} serviço(s) desvinculado(s): sua CPU não é mais compartilhada.",
- "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} serviços vão compartilhar a mesma CPU (insumos e produtividade): o que você mudar em um vale para todos. A descrição e o quantitativo não mudam.\n\nQual CPU manda?"
+ "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} serviços vão compartilhar a mesma CPU (insumos e produtividade): o que você mudar em um vale para todos. A descrição e o quantitativo não mudam.\n\nQual CPU manda?",
+ "Proveedor": "Fornecedor",
+ "Opcional: a quién se le compra": "Opcional: de quem se compra",
+ "Proveedor:": "Fornecedor:",
+ "Todos los proveedores": "Todos os fornecedores",
+ "Sin proveedor": "Sem fornecedor",
+ "Administrador de la obra": "Administrador da obra",
+ "Quién administra la obra, si no es el cliente": "Quem administra a obra, se não for o cliente",
+ "Sin administrador": "Sem administrador"
 }

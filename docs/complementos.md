@@ -314,8 +314,9 @@ Listas de textos que se suman a las del programa; y los
 
 Solo `from ingepresupuestos import api`. Lo demás (`core`, `views`, la base de
 datos) cambia sin aviso, y `--validar-complemento` lo señala. `api.API_VERSION`
-es 2: sube al **añadir** algo. Lo hecho para la 1 sigue valiendo sin cambios; si
-usas algo marcado como **API 2**, declara `"api_version": 2`.
+es 3: sube al **añadir** algo. Lo hecho para la 1 sigue valiendo sin cambios; si
+usas algo marcado como **API 2**, declara `"api_version": 2` (y 3 para lo de la
+**API 3**, o léelo con `getattr(p, "administrador", "")` para seguir en la 2).
 
 `registrar(app)` es obligatoria:
 
@@ -356,6 +357,8 @@ costo_directo total`, y `hojas()` (sin títulos).
   (formulario → cuentas → destino), `numero` y `texto` para leer
   ajustes, `pct`, `cuadrar`, `sumar_titulos`, `capitulos`, `recorrer`,
   `bloques_de`, `mediciones` (tabla de mediciones) e `impuesto_materiales`
+- **API 3**: `Presupuesto.administrador` (quién administra la obra, vacío si no
+  se indicó; issue #63)
 
 **`Documento(titulo, bloques, horizontal=False)`** — bloques: `Titulo(texto,
 nivel)`, `Parrafo(texto, negrita, alinear)`, `Campos([(etiqueta, valor)])`,

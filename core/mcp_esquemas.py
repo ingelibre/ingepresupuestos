@@ -234,6 +234,8 @@ HERRAMIENTAS: list[dict] = [
                     "jornada ni estado.",
      "inputSchema": _obj({
          "project_id": _PID, "name": dict(_TXT, minLength=1), "client": _TXT,
+         "site_manager": dict(_TXT, description="Administrador de la obra, si no "
+                                                "es el cliente."),
          "location": _TXT, "sub_budget": _TXT,
          "cost_date": dict(_TXT, description="dd/mm/aaaa"),
          "term_days": {"type": "integer", "minimum": 1, "maximum": 10000},

@@ -680,6 +680,14 @@ class _EditarRecursoDialog(QDialog):
         self._cmb_inei.setCurrentIndex(ix if ix >= 0 else 0)
         form.addRow(tr("Índice INEI:"), self._cmb_inei)
 
+        # Proveedor (issue #60)
+        self._inp_prov = QLineEdit(recurso.get('proveedor') or '')
+        self._inp_prov.setMinimumHeight(32)
+        self._inp_prov.setPlaceholderText(tr("Opcional: a quién se le compra"))
+        from views._catalogo_base import poner_completador_proveedores
+        poner_completador_proveedores(self._inp_prov)
+        form.addRow(tr("Proveedor:"), self._inp_prov)
+
         vl.addLayout(form)
 
         lbl_w = QLabel(tr("Estos cambios se aplican al catálogo global de insumos."))
@@ -715,6 +723,7 @@ class _EditarRecursoDialog(QDialog):
             'unidad':      self._inp_und.text().strip(),
             'tipo':        self._cmb_tipo.currentText(),
             'indice_inei': self._cmb_inei.currentData() or '',
+            'proveedor':   self._inp_prov.text().strip(),
         }
 
 
@@ -1076,18 +1085,23 @@ class _InputCellDelegate(QStyledItemDelegate):
 def _cols_ppto():
     return [tr("Ítem"), tr("Descripción"), tr("Und."), tr("Cantidad"), tr("P.U."), tr("Parcial")]
 def _cols_ins():
-    return [tr("Tipo"), tr("Descripción"), tr("Und."), tr("Cantidad"), tr("Precio"), tr("Parcial"), "INEI"]
+    return [tr("Tipo"), tr("Descripción"), tr("Und."), tr("Cantidad"), tr("Precio"), tr("Parcial"), "INEI",
+            tr("Proveedor")]
 def _cols_met():
     return [tr("Descripción"), tr("N°Est."), tr("N°Elem."), tr("Área"), tr("Largo"), tr("Ancho"), tr("Alto"), tr("Parcial")]
 def _cols_acero():
     return ["#", tr("Descripción"), tr("Diámetro"), tr("N°Estr."), tr("N°Elem."), tr("N°Var."),
             tr("Longitud"), tr("Parc.(m)"), "kg/ml", tr("Parc.(kg)"), ""]
 COLS_PPTO = ["Ítem", "Descripción", "Unid.", "Metrado", "P.U.", "Parcial"]
-COLS_INS  = ["Tipo", "Descripción", "Und.", "Cantidad", "Precio U.", "Parcial", "INEI"]
+COLS_INS  = ["Tipo", "Descripción", "Und.", "Cantidad", "Precio U.", "Parcial", "INEI", "Proveedor"]
 # Columna del índice INEI del insumo, al final de ACU e Insumos (David Ramos,
 # ronda 7: «para ver qué recursos no tienen asignado el índice»). Solo en
 # pantalla: los reportes no la llevan, como pidió.
 _COL_INEI_ACU, _COL_INEI_INS = 7, 6
+# Proveedor del insumo (issue #60), detrás del INEI. Oculta mientras ningún
+# insumo del proyecto tenga proveedor: a quien no lo usa no le cambia nada.
+_COL_PROV_INS = 7
+_SIN_PROVEEDOR = "\x00sin"
 
 
 def _celda_inei(recurso: dict) -> QTableWidgetItem:
@@ -3335,6 +3349,16 @@ class ProyectoView(QWidget):
         self.btn_ins_pu_acu.clicked.connect(self._verificar_pu_acu)
         hl.addWidget(self.btn_ins_pu_acu)
 
+        # Filtro por proveedor (issue #60): oculto mientras ningún insumo del
+        # proyecto tenga proveedor.
+        self.cmb_prov_ins = QComboBox()
+        self.cmb_prov_ins.setFixedHeight(24)
+        self.cmb_prov_ins.addItem(tr("Todos los proveedores"), "")
+        self.cmb_prov_ins.setVisible(False)
+        self.cmb_prov_ins.currentIndexChanged.connect(
+            lambda _: self.cargar_insumos(self._ins_estado))
+        hl.addWidget(self.cmb_prov_ins)
+
         self.inp_buscar_ins = QLineEdit()
         self.inp_buscar_ins.setPlaceholderText(tr("Buscar") + "…")
         self.inp_buscar_ins.setFixedSize(160, 24)
@@ -3359,6 +3383,8 @@ class ProyectoView(QWidget):
         self.tbl_ins.setColumnWidth(4, 76)              # Precio U.
         self.tbl_ins.setColumnWidth(5, 84)              # Parcial
         self.tbl_ins.setColumnWidth(_COL_INEI_INS, 48)  # Índice INEI
+        self.tbl_ins.setColumnWidth(_COL_PROV_INS, 130)  # Proveedor
+        self.tbl_ins.setColumnHidden(_COL_PROV_INS, True)
         self.tbl_ins.setItemDelegateForColumn(0, _AcuBadgeDelegate(self))
         self.tbl_ins.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl_ins.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -6373,7 +6399,10 @@ class ProyectoView(QWidget):
         except Exception:
             self._ins_catalogo = 0
 
+        from core.database import anotar_proveedores
+        hay_prov = anotar_proveedores(conn, rows)
         conn.close()
+        prov_f = self._actualizar_filtro_prov_ins(rows, hay_prov)
 
         tipo_f = getattr(self, '_ins_tipo_filtro', None)
         if tipo_f:
@@ -6396,7 +6425,11 @@ class ProyectoView(QWidget):
         self.tbl_ins.setRowCount(0)
         for row in rows:
             desc = row['descripcion'] or ''
-            if buscar and buscar not in norm_busqueda(desc):
+            prov = row.get('proveedor') or ''
+            if buscar and buscar not in norm_busqueda(desc) and not (
+                    prov and buscar in norm_busqueda(prov)):
+                continue
+            if prov_f and prov != ('' if prov_f == _SIN_PROVEEDOR else prov_f):
                 continue
             if tipo_f and (row['tipo'] or 'MAT') != tipo_f:
                 # Fuera del filtro de grupo, pero cuenta en los subtotales.
@@ -6466,6 +6499,12 @@ class ProyectoView(QWidget):
             inei = _celda_inei(row)
             inei.setBackground(bg)
             self.tbl_ins.setItem(ri, _COL_INEI_INS, inei)
+            if hay_prov:
+                it_prov = QTableWidgetItem(prov)
+                it_prov.setBackground(bg)
+                it_prov.setToolTip(tip_ins)
+                self.tbl_ins.setItem(ri, _COL_PROV_INS, it_prov)
+        self.tbl_ins.setColumnHidden(_COL_PROV_INS, not hay_prov)
         self.tbl_ins.setSortingEnabled(True)
 
         es_total = estado is None
@@ -6505,6 +6544,30 @@ class ProyectoView(QWidget):
         if not getattr(self, '_ed_presupuesto', True):
             self._strip_table_editable_flags(self.tbl_ins)
 
+    def _actualizar_filtro_prov_ins(self, rows: list, hay_prov: bool) -> str:
+        """Rellena el combo de proveedores con los de estos insumos sin
+        perder la elección; devuelve el filtro activo ('' = todos)."""
+        cmb = getattr(self, 'cmb_prov_ins', None)
+        if cmb is None:
+            return ''
+        actual = cmb.currentData() or ''
+        provs = sorted({r['proveedor'] for r in rows if r.get('proveedor')},
+                       key=str.lower)
+        cmb.blockSignals(True)
+        try:
+            cmb.clear()
+            cmb.addItem(tr("Todos los proveedores"), "")
+            for p in provs:
+                cmb.addItem(p, p)
+            if provs:
+                cmb.addItem(tr("Sin proveedor"), _SIN_PROVEEDOR)
+            i = cmb.findData(actual)
+            cmb.setCurrentIndex(i if i >= 0 else 0)
+        finally:
+            cmb.blockSignals(False)
+        cmb.setVisible(hay_prov or bool(actual))
+        return cmb.currentData() or ''
+
     def _ins_doble_clic_recurso(self, ri: int, col: int):
         if not self._ed_presupuesto:
             return
@@ -6526,9 +6589,10 @@ class ProyectoView(QWidget):
         datos = dlg.datos()
         conn = get_db()
         conn.execute(
-            "UPDATE recursos SET descripcion=?, unidad=?, tipo=?, indice_inei=? WHERE id=?",
+            "UPDATE recursos SET descripcion=?, unidad=?, tipo=?, indice_inei=?, "
+            "proveedor=? WHERE id=?",
             (datos['descripcion'], datos['unidad'], datos['tipo'],
-             datos['indice_inei'], recurso_id)
+             datos['indice_inei'], datos['proveedor'], recurso_id)
         )
         conn.commit()
         conn.close()
@@ -9395,9 +9459,10 @@ class ProyectoView(QWidget):
         datos = dlg.datos()
         conn = get_db()
         conn.execute(
-            "UPDATE recursos SET descripcion=?, unidad=?, tipo=?, indice_inei=? WHERE id=?",
+            "UPDATE recursos SET descripcion=?, unidad=?, tipo=?, indice_inei=?, "
+            "proveedor=? WHERE id=?",
             (datos['descripcion'], datos['unidad'], datos['tipo'],
-             datos['indice_inei'], recurso_id)
+             datos['indice_inei'], datos['proveedor'], recurso_id)
         )
         conn.commit()
         conn.close()

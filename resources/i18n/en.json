@@ -3398,5 +3398,13 @@
  "vincular un ACU": "link a UPA",
  "{n} partida(s) comparten ahora el ACU de {item} — Ctrl+Z lo deshace.": "{n} item(s) now share the UPA of {item} — Ctrl+Z undoes it.",
  "{n} partida(s) desvinculada(s): su ACU ya no se comparte.": "{n} item(s) unlinked: their UPA is no longer shared.",
- "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} items will share the same UPA (resources and output): whatever you change in one applies to all. Their description and quantity do not change.\n\nWhich UPA leads?"
+ "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} items will share the same UPA (resources and output): whatever you change in one applies to all. Their description and quantity do not change.\n\nWhich UPA leads?",
+ "Proveedor": "Supplier",
+ "Opcional: a quién se le compra": "Optional: who you buy it from",
+ "Proveedor:": "Supplier:",
+ "Todos los proveedores": "All suppliers",
+ "Sin proveedor": "No supplier",
+ "Administrador de la obra": "Site manager",
+ "Quién administra la obra, si no es el cliente": "Who manages the works, if not the client",
+ "Sin administrador": "No site manager"
 }

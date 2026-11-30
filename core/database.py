@@ -801,6 +801,11 @@ def init_db():
         # ACU vinculado (issue #45): mismo valor en el mismo proyecto = las
         # partidas comparten insumos y rendimiento. Ver `core/acu_vinculo.py`.
         ('acu_vinculo', "ALTER TABLE partidas ADD COLUMN acu_vinculo INTEGER"),
+        # Quién administra la obra, que no siempre es el cliente (issue #63).
+        # Texto libre; el Dashboard filtra por él.
+        ('proy_administrador', "ALTER TABLE proyectos ADD COLUMN administrador TEXT DEFAULT ''"),
+        # Proveedor del insumo, para separar las compras (issue #60).
+        ('rec_proveedor', "ALTER TABLE recursos ADD COLUMN proveedor TEXT DEFAULT ''"),
     ]:
         try:
             conn.execute(ddl)
@@ -2231,3 +2236,41 @@ def set_color_proyecto(proyecto_id: int, hex_color: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+# ── Proveedor de los insumos (issue #60) ─────────────────────────────────────
+# Vive en `recursos.proveedor` (texto libre). Los listados de insumos no lo
+# traen en su SQL a propósito: se anota después con UNA consulta, así quien no
+# usa proveedores no paga nada y `get_insumos_*` no cambia de forma.
+
+def proveedores_de_recursos(conn, recurso_ids) -> dict[int, str]:
+    """{recurso_id: proveedor} solo de los que tienen uno."""
+    ids = sorted({int(i) for i in recurso_ids if i is not None})
+    out: dict[int, str] = {}
+    for k in range(0, len(ids), 500):
+        trozo = ids[k:k + 500]
+        for r in conn.execute(
+                "SELECT id, proveedor FROM recursos WHERE id IN (%s) "
+                "AND TRIM(COALESCE(proveedor,'')) != ''" % ','.join('?' * len(trozo)),
+                trozo):
+            out[r[0]] = r[1].strip()
+    return out
+
+
+def anotar_proveedores(conn, insumos: list[dict]) -> bool:
+    """Pone `proveedor` ('' si no tiene) en cada insumo de un listado de
+    `get_insumos_*`. Devuelve True si alguno tiene proveedor: los reportes
+    solo cambian entonces."""
+    prov = proveedores_de_recursos(conn, (i.get('recurso_id') for i in insumos))
+    for i in insumos:
+        i['proveedor'] = prov.get(i.get('recurso_id'), '')
+    return bool(prov)
+
+
+def proveedores_existentes(conn) -> list[str]:
+    """Los proveedores escritos en el catálogo, sin repetir (para autocompletar
+    y para el filtro)."""
+    return [r[0] for r in conn.execute(
+        "SELECT DISTINCT TRIM(proveedor) AS p FROM recursos "
+        "WHERE TRIM(COALESCE(proveedor,'')) != '' ORDER BY p COLLATE NOCASE")]
+
