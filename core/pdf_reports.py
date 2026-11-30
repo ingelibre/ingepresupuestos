@@ -2195,6 +2195,81 @@ def _cargar_cronograma_data(pid: int) -> tuple[dict, dict, dict]:
 _HUECO_MONTO = 'padding-left:6px;'
 
 
+def _ancho_cuerpo_px(pid: int, paper: str, orient: str) -> float:
+    """Ancho del cuerpo del PDF en px del documento, como lo maqueta
+    `_PdfRenderer`: papel menos márgenes, dividido por la escala del texto
+    (a 90 % la página lógica es más ancha)."""
+    formato = get_formato(pid)
+    w_in, h_in = _PdfRenderer.PAPER_SIZES_IN.get(paper, _PdfRenderer.PAPER_SIZES_IN['A4'])
+    if orient == 'landscape':
+        w_in, h_in = h_in, w_in
+    mm = margenes_mm(formato)
+    _px = lambda v: int(round(v / 25.4 * 96))
+    return (int(w_in * 96) - _px(mm['izq']) - _px(mm['der'])) / texto_escala(formato)
+
+
+#: Ancho mínimo de la descripción en el cronograma valorizado (px): por debajo
+#: cada partida se parte en demasiados renglones. Es lo que le quedaba con
+#: montos normales en A4 vertical antes de medir las columnas.
+_DESC_MIN_CRONO_PX = 80
+
+#: Las cifras se cuentan al 70 % de su ancho: `_ajustar_montos` las estrecha
+#: sin tocar el tamaño hasta el 62 %, así que con este margen nunca llega a
+#: achicar la letra, y los montos normales conservan los 3 períodos por hoja
+#: de A4 vertical que tenían (ya salían estrechadas así).
+_ESTRECHO_CRONO = 0.70
+
+
+def _anchos_cronograma_valorizado(partidas_data, totales_periodo, acumulado,
+                                  pct_per, pct_acum, dec, w_item) -> tuple:
+    """(px de las columnas fijas, px de cada período) del cronograma
+    valorizado, medidos con las cifras que de verdad se imprimen.
+
+    Antes se suponía 84 pt por período y 341 pt de columnas fijas, sin mirar
+    los montos: con cifras de 1 200 millones las columnas reales eran el
+    doble, la tabla no cabía y `_ajustar_montos` estrechaba y achicaba las
+    cifras hasta 5 pt en A4 vertical. QTextDocument da a cada columna el
+    ancho de su contenido más el `padding` en px: el `width:52pt` y el
+    `padding:5pt 6pt` de las cabeceras y celdas NO cuentan (medido). Cada
+    celda de monto: su cifra (8.5 pt; negrita en las filas resumen) +
+    `_HUECO_MONTO` (6 px) + 2 px de redondeo, contada al `_ESTRECHO_CRONO`.
+    Medido con la tipografía del reporte (`_w_item_fijo` ya la fijó)."""
+    hueco = 6 + 2
+    cache: dict = {}
+
+    def w(txt: str, bold: bool = False) -> float:
+        k = (txt, bold)
+        if k not in cache:
+            cache[k] = _fm_item(8.5, bold).horizontalAdvance(txt) * _ESTRECHO_CRONO
+        return cache[k]
+
+    filas = [rp for rp in partidas_data if not rp['titulo']]
+    met = max([w(fmt_doc(v)) for rp in filas for v in rp['distrib_met'] if v > 0]
+              or [0])
+    val = max([w(_fmt(v, dec)) for rp in filas for v in rp['distrib'] if v > 0]
+              + [w(_fmt(v, dec), True) for v in (*totales_periodo, *acumulado) if v > 0]
+              + [w(fmt_pct(v), True) for v in (*pct_per, *pct_acum)] or [0])
+    # Cabeceras Met. / Valor. (7 pt negrita) por si las cifras son mínimas.
+    sub_min = _fm_item(7, True).horizontalAdvance('Valor.') + 2
+    por_periodo = max(sub_min, met + hueco) + max(sub_min, val + hueco) + 1
+
+    und = max([_fm_item(8.5, False).horizontalAdvance(str(rp['p'].get('unidad') or
+                                                         rp['p'].get('und') or ''))
+               for rp in filas]
+              + [_fm_item(8, True).horizontalAdvance('Und')]) + 2
+    cant = max([w(fmt_doc(rp['p'].get('metrado') or 0)) for rp in filas] or [0]) + hueco
+    precio = max([w(_fmt(rp['p'].get('precio_unitario') or 0, dec)) for rp in filas]
+                 or [0]) + hueco
+    parcial = max([w(_fmt(rp['parcial'] or 0, dec)) for rp in filas] or [0]) + hueco
+    total = w(_fmt(sum(totales_periodo), dec), True) + hueco
+    cab = _fm_item(8, True).horizontalAdvance('Cantidad') + 2
+    fijo = (w_item + _DESC_MIN_CRONO_PX
+            + und + max(cab, cant) + max(cab, precio) + max(cab, parcial)
+            + max(cab, total, parcial)
+            + 2 + 1)                        # divisorias medias (la 2.ª, del último período)
+    return fijo, por_periodo
+
+
 @con_moneda_del_proyecto
 def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
                                  escala: str = 'semana',
@@ -2243,26 +2318,6 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
     BG_TITLE1    = "white"     # títulos con borde, no con bg
     TXT_DK       = SLATE_900
     LBL_GREY     = SLATE_700
-
-    # ── n_show: períodos por hoja ─────────────────────────────────────────
-    #   -1 → todo en una sola hoja (n_show = n_periods)
-    #    0 → auto (calcula según papel)
-    #   N>0 → N períodos por hoja exactos
-    if periodos_por_pagina == -1:
-        n_show = n_periods
-    elif periodos_por_pagina and periodos_por_pagina > 0:
-        n_show = min(int(periodos_por_pagina), n_periods)
-    else:
-        w_in, h_in = _PdfRenderer.PAPER_SIZES_IN.get(paper, (8.27, 11.69))
-        if orient == 'landscape':
-            w_in, h_in = h_in, w_in
-        usable_pts = w_in * 72 - 2 * 0.6 * 72
-        # Cols fijas izquierdas: Ítem(48) + Descripción(120) + Und(28) +
-        # Cantidad(50) + Precio(55) + %Total(40) = 341pt
-        fixed_cols_pts = 48 + 120 + 28 + 50 + 55 + 40
-        per_col_pts    = 84   # cada período = 2 sub-cols (Metrado + Valorización)
-        n_show = max(3, int((usable_pts - fixed_cols_pts) / per_col_pts))
-        n_show = min(n_show, n_periods)
 
     # ── Calcular distribuciones completas para TODAS las partidas ─────────
     # Cabecera por sub-presupuesto (proyectos con más de uno), igual que en
@@ -2327,6 +2382,46 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
                     for v in totales_periodo]
     pct_acum_all = [(v / total_total * 100.0 if total_total else 0.0)
                      for v in acumulado]
+
+    # Ítem + Descripción: ancho fijo del código (ver `_item_desc` más abajo).
+    def _fuente_kind(kind: str) -> tuple:
+        return {'n1': (9.5, True, True), 'tit': (9.0, True, False)}.get(kind, (8.5, False, False))
+
+    def _kind_de(rp) -> str:
+        if rp.get('sub'):
+            return 'n1'
+        if rp.get('titulo'):
+            return 'n1' if (rp.get('nivel') or 1) <= 1 else 'tit'
+        return 'part'
+
+    _W_ITEM = _w_item_fijo([(rp['p'].get('item') or '',) + _fuente_kind(_kind_de(rp))
+                            for rp in partidas_data])
+
+    # ── n_show: períodos por hoja ─────────────────────────────────────────
+    #   -1 → todo en una sola hoja (n_show = n_periods)
+    #    0 → auto: los que caben en el ancho del cuerpo, con las columnas
+    #        medidas con las cifras reales (`_anchos_cronograma_valorizado`)
+    #   N>0 → N períodos por hoja exactos
+    if periodos_por_pagina == -1:
+        n_show = n_periods
+    elif periodos_por_pagina and periodos_por_pagina > 0:
+        n_show = min(int(periodos_por_pagina), n_periods)
+    else:
+        # Los que CABEN: columnas medidas con las cifras reales.
+        fijo, por_periodo = _anchos_cronograma_valorizado(
+            partidas_data, totales_periodo, acumulado, pct_per_all, pct_acum_all,
+            dec, _W_ITEM)
+        n_caben = max(1, int((_ancho_cuerpo_px(pid, paper, orient) - fijo) // por_periodo))
+        # Y no más que la cuenta de siempre (pt fijos por columna): con más
+        # períodos la descripción se angosta, cada partida ocupa más
+        # renglones y el reporte crece en hojas verticales. Con montos
+        # normales manda esta; con montos grandes, `n_caben` (antes se
+        # forzaban 3 y las cifras salían a 5 pt en A4 vertical).
+        w_in, h_in = _PdfRenderer.PAPER_SIZES_IN.get(paper, (8.27, 11.69))
+        if orient == 'landscape':
+            w_in, h_in = h_in, w_in
+        n_cuenta = max(3, int((w_in * 72 - 2 * 0.6 * 72 - 341) / 84))
+        n_show = min(n_caben, n_cuenta, n_periods)
 
     # ── Generar HTML por chunks ───────────────────────────────────────────
     chunks = []
@@ -2428,19 +2523,6 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
     # descripción — el mismo desborde del árbol del programa. Los anchos van
     # en px del documento (1 pt = 4/3 px) como atributo HTML, que es lo que
     # QTextDocument respeta como fijo.
-    def _fuente_kind(kind: str) -> tuple:
-        return {'n1': (9.5, True, True), 'tit': (9.0, True, False)}.get(kind, (8.5, False, False))
-
-    def _kind_de(rp) -> str:
-        if rp.get('sub'):
-            return 'n1'
-        if rp.get('titulo'):
-            return 'n1' if (rp.get('nivel') or 1) <= 1 else 'tit'
-        return 'part'
-
-    _W_ITEM = _w_item_fijo([(rp['p'].get('item') or '',) + _fuente_kind(_kind_de(rp))
-                            for rp in partidas_data])
-
     def _item_desc(item: str, desc_html: str, depth: int, kind: str) -> str:
         pt, bold, upper = _fuente_kind(kind)
         return _celda_item_desc(item, desc_html, depth, pt=pt, bold=bold, w_fijo=_W_ITEM,
