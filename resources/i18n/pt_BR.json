@@ -3318,5 +3318,16 @@
  "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Usos: linhas de CPU dos projetos que levam este insumo (a biblioteca não conta). Clique direito ▸ Onde é usado? para vê-las junto com a biblioteca.",
  "Clásico A": "Clássico A",
  "Clásico B": "Clássico B",
- "Teclas del árbol de partidas. En todos los perfiles Ctrl+B busca y F6–F11 abren los reportes. «Clásico A»: Ctrl+Ins agrega un título y Ctrl+E edita. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido.": "Teclas da árvore de serviços. Em todos os perfis Ctrl+B busca e F6–F11 abrem os relatórios. «Clássico A»: Ctrl+Ins adiciona uma etapa e Ctrl+E edita. «Clássico B»: Ctrl+T adiciona uma etapa e Ctrl+setas movem e mudam de nível. F1 no projeto mostra as teclas do perfil escolhido."
+ "Teclas del árbol de partidas. En todos los perfiles Ctrl+B busca y F6–F11 abren los reportes. «Clásico A»: Ctrl+Ins agrega un título y Ctrl+E edita. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido.": "Teclas da árvore de serviços. Em todos os perfis Ctrl+B busca e F6–F11 abrem os relatórios. «Clássico A»: Ctrl+Ins adiciona uma etapa e Ctrl+E edita. «Clássico B»: Ctrl+T adiciona uma etapa e Ctrl+setas movem e mudam de nível. F1 no projeto mostra as teclas do perfil escolhido.",
+ "ACU «{cu}» asignado a {n} partida(s) — Ctrl+Z lo deshace.": "CPU «{cu}» atribuída a {n} serviço(s) — Ctrl+Z desfaz.",
+ "Asignar": "Atribuir",
+ "Asignar ACU de la biblioteca": "Atribuir CPU da biblioteca",
+ "Asignar ACU de la biblioteca…": "Atribuir CPU da biblioteca…",
+ "Asignar a esta partida un ACU de tu biblioteca. La partida conserva su nombre, unidad y metrado. Con varias partidas seleccionadas en el árbol, usa el clic derecho.": "Atribuir a este serviço uma CPU da sua biblioteca. O serviço mantém seu nome, unidade e quantitativo. Com vários serviços selecionados na árvore, use o clique direito.",
+ "De la biblioteca…": "Da biblioteca…",
+ "El ACU «{d}» es por {u}, y la partida está en {o}. Sus cantidades no se convierten. ¿Asignarlo igual?": "A CPU «{d}» é por {u}, e o serviço está em {o}. Suas quantidades não são convertidas. Atribuir mesmo assim?",
+ "La partida ya tiene insumos.": "O serviço já tem insumos.",
+ "asignar un ACU": "atribuir uma CPU",
+ "{n} de las {t} partidas ya tienen insumos.": "{n} dos {t} serviços já têm insumos.",
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Substituir» deixa só os da CPU da biblioteca, com sua produtividade. «Adicionar» soma-os aos que já existem e mantém a produtividade do serviço."
 }

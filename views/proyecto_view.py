@@ -3083,6 +3083,20 @@ class ProyectoView(QWidget):
         btn_add.clicked.connect(self._agregar_recurso)
         hl.addWidget(btn_add, 0, Qt.AlignVCenter)
 
+        # Sergio (30-11-2026): poner el ACU de la biblioteca en la partida que
+        # ya existe, sin cambiarle el nombre. Mismo estilo que «+ Recurso».
+        btn_asig = QPushButton(tr("De la biblioteca…"))
+        btn_asig.setToolTip(tr(
+            "Asignar a esta partida un ACU de tu biblioteca. La partida conserva"
+            " su nombre, unidad y metrado. Con varias partidas seleccionadas en"
+            " el árbol, usa el clic derecho."))
+        btn_asig.setFixedHeight(26)
+        btn_asig.setCursor(QCursor(Qt.PointingHandCursor))
+        btn_asig.setStyleSheet(btn_add.styleSheet())
+        btn_asig.clicked.connect(self._asignar_acu_biblioteca_actual)
+        self._btn_asignar_acu = btn_asig
+        hl.addWidget(btn_asig, 0, Qt.AlignVCenter)
+
         # Guardar en Biblioteca: botón cuadrado de icono, como los de la barra
         # del árbol (Recalcular, Niveles…) pero en su versión para fondo claro. El ACU se
         # guarda solo, celda a celda: el tooltip dice a qué guarda este
@@ -7982,6 +7996,8 @@ class ProyectoView(QWidget):
             menu.addSeparator()
             menu.addAction(tr("Multiplicar metrado por un factor…"),
                            self._multiplicar_metrado)
+            menu.addAction(tr("Asignar ACU de la biblioteca…"),
+                           self._asignar_acu_biblioteca)
         if item is not None and len(pids_impr) == 1 and n_sel == 1:
             menu.addSeparator()
             menu.addAction(tr("Modelo BIM") + "…",
@@ -9589,6 +9605,42 @@ class ProyectoView(QWidget):
             self.recargar_partidas()
             self.actualizar_total()
             self.cargar_insumos()
+
+    def _asignar_acu_biblioteca_actual(self):
+        """Botón de la sección ACU: la partida que se está viendo."""
+        if self._partida_actual_id is None:
+            QMessageBox.information(self, tr("ACU"), tr("Seleccione una partida primero."))
+            return
+        self._asignar_acu_biblioteca([self._partida_actual_id])
+
+    def _asignar_acu_biblioteca(self, ids=None):
+        """Clic derecho del árbol: las partidas seleccionadas (un título trae
+        todas las suyas) reciben el ACU de la biblioteca que se elija, sin
+        cambiar su nombre. Ctrl+Z lo deshace de una vez."""
+        if not self._require_editable(N_("asignar un ACU")):
+            return
+        if not ids:
+            ids = self._pids_imprimibles(self.tree.selectedItems())
+        if not ids:
+            QMessageBox.information(self, tr("Asignar ACU de la biblioteca"), tr(
+                "Selecciona partidas o un título en el árbol."))
+            return
+        from views.agregar_partida_dialog import AsignarAcuDialog
+        dlg = AsignarAcuDialog(self.pid, ids, parent=self)
+        if not dlg.exec() or not dlg.resultado:
+            return
+        n = len(dlg.resultado['asignadas'])
+        self.recargar_partidas()
+        self.actualizar_total()
+        if self._partida_actual_id in dlg.resultado['asignadas']:
+            self.cargar_acu(self._partida_actual_id)
+        if self.tabs.currentIndex() == 1:
+            self.cargar_insumos(self._ins_estado)
+        msg = tr("ACU «{cu}» asignado a {n} partida(s) — Ctrl+Z lo deshace.").format(
+            cu=dlg.resultado['cu'], n=n)
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(msg, 6000)
 
     def _guardar_en_biblioteca(self):
         if self._partida_actual_id is None:

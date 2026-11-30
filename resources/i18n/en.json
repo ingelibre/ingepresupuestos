@@ -3319,5 +3319,16 @@
  "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Uses: UPA lines in projects that contain this resource (the library is not counted). Right-click ▸ Where is it used? to see them together with the library.",
  "Clásico A": "Classic A",
  "Clásico B": "Classic B",
- "Teclas del árbol de partidas. En todos los perfiles Ctrl+B busca y F6–F11 abren los reportes. «Clásico A»: Ctrl+Ins agrega un título y Ctrl+E edita. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido.": "Keys for the item tree. In every profile Ctrl+B searches and F6–F11 open the reports. «Classic A»: Ctrl+Ins adds a heading and Ctrl+E edits. «Classic B»: Ctrl+T adds a heading and Ctrl+arrows move items and change their level. F1 in the project shows the keys of the chosen profile."
+ "Teclas del árbol de partidas. En todos los perfiles Ctrl+B busca y F6–F11 abren los reportes. «Clásico A»: Ctrl+Ins agrega un título y Ctrl+E edita. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido.": "Keys for the item tree. In every profile Ctrl+B searches and F6–F11 open the reports. «Classic A»: Ctrl+Ins adds a heading and Ctrl+E edits. «Classic B»: Ctrl+T adds a heading and Ctrl+arrows move items and change their level. F1 in the project shows the keys of the chosen profile.",
+ "ACU «{cu}» asignado a {n} partida(s) — Ctrl+Z lo deshace.": "UPA «{cu}» assigned to {n} item(s) — Ctrl+Z undoes it.",
+ "Asignar": "Assign",
+ "Asignar ACU de la biblioteca": "Assign UPA from the library",
+ "Asignar ACU de la biblioteca…": "Assign UPA from the library…",
+ "Asignar a esta partida un ACU de tu biblioteca. La partida conserva su nombre, unidad y metrado. Con varias partidas seleccionadas en el árbol, usa el clic derecho.": "Assign a UPA from your library to this item. The item keeps its name, unit and quantity. With several items selected in the tree, use the right-click menu.",
+ "De la biblioteca…": "From library…",
+ "El ACU «{d}» es por {u}, y la partida está en {o}. Sus cantidades no se convierten. ¿Asignarlo igual?": "The UPA «{d}» is per {u}, and the item is in {o}. Its quantities are not converted. Assign it anyway?",
+ "La partida ya tiene insumos.": "The item already has resources.",
+ "asignar un ACU": "assign a UPA",
+ "{n} de las {t} partidas ya tienen insumos.": "{n} of the {t} items already have resources.",
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Replace» keeps only those of the library UPA, with its output rate. «Add» appends them to the existing ones and keeps the item's output rate."
 }

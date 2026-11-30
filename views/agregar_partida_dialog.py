@@ -172,6 +172,8 @@ class AgregarPartidaDialog(QDialog):
 # ═══════════════════════════════════════════════════════════════════════════════
 
     partidas_agregadas = Signal()   # emitida tras agregar ítems
+    TITULO = N_("Agregar partida")
+    BOTON = N_("Agregar")
 
     # tab_inicial: 0=Biblioteca, 1=Manual
     # contexto_item: ítem seleccionado en el árbol (ej. "01.02") o None
@@ -195,7 +197,7 @@ class AgregarPartidaDialog(QDialog):
 
         from utils.i18n import tr
         self._tr = tr
-        self.setWindowTitle(tr("Agregar partida"))
+        self.setWindowTitle(tr(self.TITULO))
         self.setMinimumSize(900, 540)
         self.resize(1060, 620)
         self.setModal(True)
@@ -249,7 +251,7 @@ class AgregarPartidaDialog(QDialog):
         hdr.setStyleSheet(f"background:{SLATE_700};")
         hl = QHBoxLayout(hdr)
         hl.setContentsMargins(16, 0, 12, 0)
-        lbl = QLabel(tr("Agregar partida"))
+        lbl = QLabel(tr(self.TITULO))
         lbl.setStyleSheet("color:white; font-size:13px; font-weight:700; border:none;")
         hl.addWidget(lbl)
         hl.addStretch()
@@ -541,7 +543,7 @@ class AgregarPartidaDialog(QDialog):
         hl.setSpacing(8)
         hl.addStretch()
 
-        self.btn_agregar_bib = QPushButton(tr("Agregar"))
+        self.btn_agregar_bib = QPushButton(tr(self.BOTON))
         self.btn_agregar_bib.setFixedHeight(34)
         self.btn_agregar_bib.setStyleSheet(
             f"QPushButton {{ background:{BLUE_500}; color:white; border:none;"
@@ -695,6 +697,9 @@ class AgregarPartidaDialog(QDialog):
             it = self._prev_layout.takeAt(0)
             w = it.widget()
             if w:
+                # Solo deleteLater lo dejaba pintado hasta el próximo ciclo:
+                # el «Haz clic en una partida…» salía encima de la vista previa.
+                w.setParent(None)
                 w.deleteLater()
 
     def _preview_placeholder(self):
@@ -969,3 +974,113 @@ class AgregarPartidaDialog(QDialog):
 
         return max(items, key=_clave)
 
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+class AsignarAcuDialog(AgregarPartidaDialog):
+    """«Asignar ACU de la biblioteca»: el mismo buscador de la biblioteca,
+    pero el ACU elegido va a partidas que YA existen, sin cambiarles la
+    descripción, la unidad ni el metrado (pedido de Sergio, 30-11-2026).
+    Se elige UNO; un clic en la fila lo marca y lo previsualiza."""
+
+    TITULO = N_("Asignar ACU de la biblioteca")
+    BOTON = N_("Asignar")
+
+    def __init__(self, proyecto_id: int, partida_ids: list[int], parent=None):
+        self._partida_ids = list(partida_ids)
+        super().__init__(proyecto_id, None, tab_inicial=0, parent=parent)
+        self._tabs.hide()
+        self.resultado: dict | None = None
+
+    def _buscar_biblioteca(self):
+        super()._buscar_biblioteca()
+        for fila in self._cu_rows:
+            fila.clicked.connect(lambda cid, f=fila: f.set_checked(True))
+
+    def _on_cu_toggle(self, cu_id: int, checked: bool):
+        if checked:
+            for fila in self._cu_rows:
+                if fila.cu_id != cu_id and fila.is_checked():
+                    fila.set_checked(False)
+            self._seleccionados = {cu_id}
+        else:
+            self._seleccionados.discard(cu_id)
+        self.lbl_sel.setText("")
+        self.btn_agregar_bib.setEnabled(bool(self._seleccionados))
+
+    def _agregar_desde_biblioteca(self):
+        if not self._seleccionados:
+            return
+        from core.partidas_ops import asignar_acu_biblioteca
+        cu_id = next(iter(self._seleccionados))
+        conn = get_db()
+        try:
+            cu = conn.execute("SELECT descripcion, unidad FROM biblioteca_cu "
+                              "WHERE id=?", (cu_id,)).fetchone()
+            ph = ",".join("?" * len(self._partida_ids))
+            partidas = conn.execute(
+                f"SELECT id, unidad, es_titulo, (SELECT COUNT(*) FROM acu_items a"
+                f" WHERE a.partida_id=partidas.id) AS n FROM partidas"
+                f" WHERE id IN ({ph})", self._partida_ids).fetchall()
+        finally:
+            conn.close()
+        reales = [p for p in partidas if not p['es_titulo']]
+        if cu is None or not reales:
+            return
+        # Unidad distinta: el ACU está calculado para otra unidad.
+        u_cu = (cu['unidad'] or '').strip().lower()
+        otras = sorted({(p['unidad'] or '').strip() for p in reales
+                        if (p['unidad'] or '').strip().lower() != u_cu})
+        if otras:
+            r = QMessageBox.question(
+                self, tr(self.TITULO),
+                tr("El ACU «{d}» es por {u}, y la partida está en {o}. "
+                   "Sus cantidades no se convierten. ¿Asignarlo igual?").format(
+                    d=cu['descripcion'], u=cu['unidad'] or '—',
+                    o=", ".join(o or '—' for o in otras)),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        reemplazar = True
+        con_insumos = sum(1 for p in reales if p['n'])
+        if con_insumos:
+            caja = QMessageBox(self)
+            caja.setIcon(QMessageBox.Question)
+            caja.setWindowTitle(tr(self.TITULO))
+            caja.setText(
+                tr("La partida ya tiene insumos.") if len(reales) == 1 else
+                tr("{n} de las {t} partidas ya tienen insumos.").format(
+                    n=con_insumos, t=len(reales)))
+            caja.setInformativeText(tr(
+                "«Reemplazar» deja solo los del ACU de la biblioteca, con su "
+                "rendimiento. «Agregar» los suma a los que ya hay y conserva "
+                "el rendimiento de la partida."))
+            b_reemp = caja.addButton(tr("Reemplazar"), QMessageBox.AcceptRole)
+            b_agreg = caja.addButton(tr("Agregar"), QMessageBox.AcceptRole)
+            caja.addButton(tr("Cancelar"), QMessageBox.RejectRole)
+            caja.setDefaultButton(b_reemp)
+            caja.exec()
+            if caja.clickedButton() not in (b_reemp, b_agreg):
+                return
+            reemplazar = caja.clickedButton() is b_reemp
+        from views.aviso_precios_dialog import (
+            SOLO_ESTRUCTURA, moneda_de_proyecto, preguntar_precios)
+        eleccion = preguntar_precios(self, moneda_de_proyecto(self.pid))
+        if eleccion is None:
+            return
+        conn = get_db()
+        try:
+            self.resultado = asignar_acu_biblioteca(
+                conn, [p['id'] for p in reales], cu_id, reemplazar=reemplazar,
+                solo_estructura=eleccion == SOLO_ESTRUCTURA)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, tr(self.TITULO),
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        self.resultado['cu'] = cu['descripcion']
+        self.partidas_agregadas.emit()
+        self.accept()

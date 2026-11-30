@@ -83,6 +83,51 @@ def copiar_acu_biblioteca(conn, pid: int, partida_id: int, cu_id: int,
     return n
 
 
+def asignar_acu_biblioteca(conn, partida_ids, cu_id: int, *,
+                           reemplazar: bool = True,
+                           solo_estructura: bool = False) -> dict:
+    """Pone el ACU de la biblioteca `cu_id` en partidas que YA existen, sin
+    tocar su descripción, unidad ni metrado (Sergio, 30-11-2026: importó de
+    Excel o armó primero la estructura, y quiere «Carpeta de cemento en
+    sector cocina» con el ACU de «Carpeta de concreto»).
+
+    `reemplazar=True` borra los insumos que tenía y toma el rendimiento del
+    ACU de la biblioteca, porque sus cantidades corresponden a ese
+    rendimiento. `reemplazar=False` agrega los insumos a los que ya tenía y
+    conserva el rendimiento de la partida: la mano de obra y el equipo
+    copiados se recalculan desde su cuadrilla con ese rendimiento.
+
+    Los títulos se saltan. Devuelve {'asignadas': [ids], 'titulos': n}."""
+    cu = conn.execute("SELECT rendimiento FROM biblioteca_cu WHERE id=?",
+                      (cu_id,)).fetchone()
+    if cu is None:
+        raise ValueError(f"no existe el ACU {cu_id} en la biblioteca")
+    asignadas, titulos = [], 0
+    for partida_id in partida_ids:
+        p = conn.execute("SELECT proyecto_id, es_titulo, rendimiento "
+                         "FROM partidas WHERE id=?", (partida_id,)).fetchone()
+        if p is None:
+            continue
+        if p['es_titulo']:
+            titulos += 1
+            continue
+        hay = conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
+                           (partida_id,)).fetchone()[0]
+        if reemplazar:
+            conn.execute("DELETE FROM acu_items WHERE partida_id=?",
+                         (partida_id,))
+        copiar_acu_biblioteca(conn, p['proyecto_id'], partida_id, cu_id,
+                              solo_estructura)
+        if reemplazar or not hay:
+            conn.execute("UPDATE partidas SET rendimiento=? WHERE id=?",
+                         (cu['rendimiento'] or 1, partida_id))
+            _recalcular_pu(conn, partida_id)
+        else:
+            aplicar_rendimiento(conn, partida_id, p['rendimiento'] or 0)
+        asignadas.append(partida_id)
+    return {'asignadas': asignadas, 'titulos': titulos}
+
+
 # ── ACU ──────────────────────────────────────────────────────────────────────
 
 def cuadrilla_y_cantidad(tipo, unidad, *, cuad, cant, rend, jornada,
