@@ -3382,5 +3382,21 @@
  "Utilidad": "Profit",
  "ajustar el presupuesto a un importe": "adjust the budget to a target amount",
  "ninguna": "none",
- "¿Dónde se reparte la diferencia?": "Where should the difference go?"
+ "¿Dónde se reparte la diferencia?": "Where should the difference go?",
+ "Comparten este ACU:": "Sharing this UPA:",
+ "Desvincular ACU": "Unlink UPA",
+ "Desvincular esta partida": "Unlink this item",
+ "Duplicar con ACU vinculado": "Duplicate with linked UPA",
+ "Estas partidas no tienen la misma unidad que la que manda ({und}):\n\n{lista}\n\nUn mismo ACU con otra unidad suele ser un error. ¿Vincular de todas formas?": "These items do not have the same unit as the leading one ({und}):\n\n{lista}\n\nThe same UPA with a different unit is usually a mistake. Link anyway?",
+ "Este ACU es compartido: lo que cambies en insumos o rendimiento se aplica también a:": "This UPA is shared: whatever you change in resources or output also applies to:",
+ "Selecciona al menos dos partidas en el árbol.": "Select at least two items in the tree.",
+ "Vinculado con 1 partida": "Linked with 1 item",
+ "Vinculado con {n} partidas": "Linked with {n} items",
+ "Vincular ACU": "Link UPA",
+ "Vincular ACU…": "Link UPA…",
+ "desvincular un ACU": "unlink a UPA",
+ "vincular un ACU": "link a UPA",
+ "{n} partida(s) comparten ahora el ACU de {item} — Ctrl+Z lo deshace.": "{n} item(s) now share the UPA of {item} — Ctrl+Z undoes it.",
+ "{n} partida(s) desvinculada(s): su ACU ya no se comparte.": "{n} item(s) unlinked: their UPA is no longer shared.",
+ "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} items will share the same UPA (resources and output): whatever you change in one applies to all. Their description and quantity do not change.\n\nWhich UPA leads?"
 }

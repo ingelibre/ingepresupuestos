@@ -3067,6 +3067,19 @@ class ProyectoView(QWidget):
         )
         hl.addWidget(self.lbl_acu_titulo, stretch=1)
 
+        # ACU vinculado (issue #45): visible solo si la partida comparte su
+        # ACU con otras. Su menú lleva a ellas o la desvincula.
+        self._btn_acu_vinculo = QPushButton("")
+        self._btn_acu_vinculo.setFixedHeight(22)
+        self._btn_acu_vinculo.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_acu_vinculo.setStyleSheet(
+            f"QPushButton {{ color:{BLUE_700}; background:{_C.brand_soft};"
+            f" border:1px solid {BLUE_500}; border-radius:10px; padding:0 8px;"
+            f" font-size:10px; font-weight:600; min-height:20px; max-height:20px; }}")
+        self._btn_acu_vinculo.clicked.connect(self._menu_acu_vinculo)
+        self._btn_acu_vinculo.hide()
+        hl.addWidget(self._btn_acu_vinculo, 0, Qt.AlignVCenter)
+
         btn_add = QPushButton(tr("+ Recurso"))
         # Mismo alto que el disquete, fijado EN el QSS: un `min-height` del
         # estilo pisa a setFixedHeight, y el botón acababa con el alto de su
@@ -6088,6 +6101,7 @@ class ProyectoView(QWidget):
         self._acu_subs, self._acu_hojas_sub = {}, {}
         self.tbl_acu.setRowCount(0)
         self.lbl_acu_titulo.setText(tr("Seleccione una partida"))
+        self._btn_acu_vinculo.hide()
         self.inp_rend.setText("")
         self.lbl_rend_unidad.setText("")
 
@@ -6113,6 +6127,7 @@ class ProyectoView(QWidget):
         self.lbl_acu_titulo.setText(titulo)
         self.lbl_spec_titulo.setText(titulo)
         self.lbl_met_titulo.setText(titulo)
+        self._refrescar_vinculo_acu(part_id)
 
         self._acu_partida_global = _partida_global(partida['unidad'])
 
@@ -7972,6 +7987,9 @@ class ProyectoView(QWidget):
                                lambda: self._editar_partida(pid))
                 menu.addAction(tr("Duplicar") + _k('duplicar'),
                                lambda: self._duplicar_partida(pid))
+                if pid and not item.data(0, Qt.UserRole + 1):
+                    menu.addAction(tr("Duplicar con ACU vinculado"),
+                                   lambda: self._duplicar_partida(pid, vincular=True))
                 menu.addSeparator()
                 menu.addAction(tr("Copiar") + "\tCtrl+C", lambda: self._copiar_partidas_seleccionadas())
                 sub_caso = menu.addMenu(tr("Cambiar texto") + "…")
@@ -8006,6 +8024,12 @@ class ProyectoView(QWidget):
                            lambda: self._ajustar_importe())
             menu.addAction(tr("Asignar ACU de la biblioteca…"),
                            self._asignar_acu_biblioteca)
+            if len(pids_impr) >= 2:
+                menu.addAction(tr("Vincular ACU…"),
+                               lambda: self._vincular_acu(pids_impr))
+            if self._hay_vinculadas(pids_impr):
+                menu.addAction(tr("Desvincular ACU"),
+                               lambda: self._desvincular_acu(pids_impr))
         if item is not None and len(pids_impr) == 1 and n_sel == 1:
             menu.addSeparator()
             menu.addAction(tr("Modelo BIM") + "…",
@@ -8599,7 +8623,11 @@ class ProyectoView(QWidget):
             if self._partida_actual_id == part_id:
                 self.cargar_acu(part_id)
 
-    def _duplicar_partida(self, part_id: int):
+    def _duplicar_partida(self, part_id: int, vincular: bool = False):
+        """Copia la partida debajo de la original. «Duplicar» a secas da una
+        copia SUELTA aunque la original tenga ACU vinculado: se duplica casi
+        siempre para cambiarle algo. «Duplicar con ACU vinculado» (issue #45)
+        la mete en el grupo de la original, que se crea si hace falta."""
         if not self._require_editable(N_("duplicar partidas")):
             return
         self._quitar_orden_vista()
@@ -8662,6 +8690,14 @@ class ProyectoView(QWidget):
         from views.partida_form_dialog import PartidaFormDialog
         dlg = PartidaFormDialog(self.pid, new_id, self.usuario, parent=self)
         if dlg.exec():
+            if vincular:
+                from core.acu_vinculo import vincular as _vincular
+                conn = get_db()
+                try:
+                    _vincular(conn, [new_id], part_id)
+                    conn.commit()
+                finally:
+                    conn.close()
             self.recargar_partidas()
             self.cargar_acu(new_id)
         else:
@@ -9391,24 +9427,29 @@ class ProyectoView(QWidget):
             if sub:
                 self.recargar_partidas()
             return
+        # ACU vinculado (issue #45): el cambio llegó también a su grupo.
+        from core.acu_vinculo import companeras
         conn = get_db()
-        p = conn.execute(
-            "SELECT metrado, precio_unitario FROM partidas WHERE id=?", (part_id,)
-        ).fetchone()
-        tiene_acu = conn.execute("SELECT 1 FROM acu_items WHERE partida_id=? LIMIT 1",
-                                 (part_id,)).fetchone() is not None
+        ids = [part_id] + [c['id'] for c in companeras(conn, part_id)
+                           if c['id'] in self._id_to_item]
+        dec = get_decimales_ppto()
+        for pid_ in ids:
+            p = conn.execute(
+                "SELECT metrado, precio_unitario FROM partidas WHERE id=?", (pid_,)
+            ).fetchone()
+            if not p:
+                continue
+            tiene_acu = conn.execute("SELECT 1 FROM acu_items WHERE partida_id=? LIMIT 1",
+                                     (pid_,)).fetchone() is not None
+            tw      = self._id_to_item[pid_]
+            pu      = p['precio_unitario'] or 0
+            met     = p['metrado'] or 0
+            parcial = parcial_wysiwyg(met, pu, dec)
+            tw.setText(4, fmt_doc(pu, dec, moneda=self._moneda))
+            self._marcar_precio(tw, pu, tiene_acu)
+            tw.setText(5, fmt(parcial, self._moneda, dec))
+            tw.setData(5, Qt.UserRole, float(parcial))
         conn.close()
-        if not p:
-            return
-        tw      = self._id_to_item[part_id]
-        pu      = p['precio_unitario'] or 0
-        met     = p['metrado'] or 0
-        dec     = get_decimales_ppto()
-        parcial = parcial_wysiwyg(met, pu, dec)
-        tw.setText(4, fmt_doc(pu, dec, moneda=self._moneda))
-        self._marcar_precio(tw, pu, tiene_acu)
-        tw.setText(5, fmt(parcial, self._moneda, dec))
-        tw.setData(5, Qt.UserRole, float(parcial))
         # Recalcular totales de los títulos padres
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
 
@@ -9684,6 +9725,160 @@ class ProyectoView(QWidget):
         win = self.window()
         if hasattr(win, 'statusBar') and win.statusBar():
             win.statusBar().showMessage(msg, 6000)
+
+    # ── ACU vinculado (issue #45) ────────────────────────────────────────────
+
+    def _refrescar_vinculo_acu(self, part_id):
+        """Chip «Vinculado con N partidas» de la barra del ACU."""
+        from core.acu_vinculo import companeras
+        conn = get_db()
+        try:
+            otras = companeras(conn, part_id) if part_id else []
+        finally:
+            conn.close()
+        self._acu_companeras = otras
+        if not otras:
+            self._btn_acu_vinculo.hide()
+            return
+        self._btn_acu_vinculo.setText(
+            tr("Vinculado con 1 partida") if len(otras) == 1
+            else tr("Vinculado con {n} partidas").format(n=len(otras)))
+        lineas = [f"{o['item']}  {o['descripcion']}" for o in otras[:15]]
+        if len(otras) > 15:
+            lineas.append("…")
+        self._btn_acu_vinculo.setToolTip(
+            tr("Este ACU es compartido: lo que cambies en insumos o rendimiento"
+               " se aplica también a:") + "\n" + "\n".join(lineas))
+        self._btn_acu_vinculo.show()
+
+    def _menu_acu_vinculo(self):
+        otras = getattr(self, '_acu_companeras', None) or []
+        if self._partida_actual_id is None or not otras:
+            return
+        menu = QMenu(self)
+        cab = menu.addAction(tr("Comparten este ACU:"))
+        cab.setEnabled(False)
+        for o in otras:
+            nodo = self._id_to_item.get(o['id'])
+            a = menu.addAction(f"{o['item']}  {o['descripcion']}"[:90],
+                               lambda n=nodo: self._ir_a_nodo(n))
+            a.setEnabled(nodo is not None)
+        menu.addSeparator()
+        pid = self._partida_actual_id
+        menu.addAction(tr("Desvincular esta partida"),
+                       lambda: self._desvincular_acu([pid]))
+        menu.exec(self._btn_acu_vinculo.mapToGlobal(
+            self._btn_acu_vinculo.rect().bottomLeft()))
+
+    def _ir_a_nodo(self, nodo):
+        if nodo is not None:
+            self.tree.setCurrentItem(nodo)
+            self._ir_a_seleccion()
+
+    def _hay_vinculadas(self, ids) -> bool:
+        if not ids:
+            return False
+        conn = get_db()
+        try:
+            return bool(conn.execute(
+                "SELECT 1 FROM partidas WHERE id IN ({}) AND acu_vinculo IS NOT NULL"
+                " LIMIT 1".format(','.join('?' * len(ids))), list(ids)).fetchone())
+        except sqlite3.OperationalError:
+            return False
+        finally:
+            conn.close()
+
+    def _vincular_acu(self, ids=None):
+        """Clic derecho con varias partidas: comparten desde ahora el ACU de
+        la que se elija (por defecto, la que está abierta en el panel)."""
+        if not self._require_editable(N_("vincular un ACU")):
+            return
+        if not ids:
+            ids = self._pids_imprimibles(self.tree.selectedItems())
+        if len(ids) < 2:
+            QMessageBox.information(self, tr("Vincular ACU"), tr(
+                "Selecciona al menos dos partidas en el árbol."))
+            return
+        conn = get_db()
+        try:
+            filas = {r['id']: r for r in conn.execute(
+                "SELECT id, item, descripcion, unidad FROM partidas WHERE id IN ({})"
+                .format(','.join('?' * len(ids))), list(ids))}
+        finally:
+            conn.close()
+        ids = [i for i in ids if i in filas]
+        etiquetas = [f"{filas[i]['item']}  {filas[i]['descripcion']}"[:100] for i in ids]
+        actual = ids.index(self._partida_actual_id) \
+            if self._partida_actual_id in ids else 0
+        from PySide6.QtWidgets import QInputDialog
+        elegida, ok = QInputDialog.getItem(
+            self, tr("Vincular ACU"),
+            tr("{n} partidas compartirán el mismo ACU (insumos y rendimiento):"
+               " lo que cambies en una se aplicará a todas. Su descripción y su"
+               " metrado no cambian.\n\n¿Qué ACU manda?").format(n=len(ids)),
+            etiquetas, actual, False)
+        if not ok:
+            return
+        maestra = ids[etiquetas.index(elegida)]
+        und = (filas[maestra]['unidad'] or '').strip().lower()
+        distintas = [i for i in ids
+                     if (filas[i]['unidad'] or '').strip().lower() != und]
+        if distintas:
+            lista = "\n".join(f"{filas[i]['item']}  ({filas[i]['unidad'] or '—'})"
+                              for i in distintas[:10])
+            r = QMessageBox.question(
+                self, tr("Vincular ACU"),
+                tr("Estas partidas no tienen la misma unidad que la que manda"
+                   " ({und}):\n\n{lista}\n\nUn mismo ACU con otra unidad suele"
+                   " ser un error. ¿Vincular de todas formas?").format(
+                       und=filas[maestra]['unidad'] or '—', lista=lista),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        from core.acu_vinculo import vincular
+        conn = get_db()
+        try:
+            res = vincular(conn, ids, maestra)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, tr("Vincular ACU"),
+                                 tr("No se pudo guardar:\n{e}").format(e=e))
+            return
+        finally:
+            conn.close()
+        self._tras_cambio_vinculo()
+        msg = tr("{n} partida(s) comparten ahora el ACU de {item} — Ctrl+Z lo deshace.").format(
+            n=len(res['vinculadas']) + 1, item=filas[maestra]['item'])
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(msg, 6000)
+
+    def _desvincular_acu(self, ids):
+        """Las partidas conservan el ACU que tienen y se editan solas."""
+        if not self._require_editable(N_("desvincular un ACU")):
+            return
+        from core.acu_vinculo import desvincular
+        conn = get_db()
+        try:
+            n = desvincular(conn, ids)
+            conn.commit()
+        finally:
+            conn.close()
+        self._tras_cambio_vinculo()
+        win = self.window()
+        if n and hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(
+                tr("{n} partida(s) desvinculada(s): su ACU ya no se comparte.").format(n=n),
+                6000)
+
+    def _tras_cambio_vinculo(self):
+        self.recargar_partidas()
+        self.actualizar_total()
+        if self._partida_actual_id is not None:
+            self.cargar_acu(self._partida_actual_id)
+        if self.tabs.currentIndex() == 1:
+            self.cargar_insumos(self._ins_estado)
 
     def _guardar_en_biblioteca(self):
         if self._partida_actual_id is None:

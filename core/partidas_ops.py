@@ -97,12 +97,17 @@ def asignar_acu_biblioteca(conn, partida_ids, cu_id: int, *,
     conserva el rendimiento de la partida: la mano de obra y el equipo
     copiados se recalculan desde su cuadrilla con ese rendimiento.
 
-    Los títulos se saltan. Devuelve {'asignadas': [ids], 'titulos': n}."""
+    Los títulos se saltan. Una partida con ACU vinculado (issue #45) lo
+    lleva a todo su grupo — lo hace `_recalcular_pu` —, así que de cada
+    grupo se asigna una sola vez: con `reemplazar=False` la segunda vez
+    duplicaría los insumos. Devuelve {'asignadas': [ids], 'titulos': n}."""
+    from core.acu_vinculo import grupo_de
     cu = conn.execute("SELECT rendimiento FROM biblioteca_cu WHERE id=?",
                       (cu_id,)).fetchone()
     if cu is None:
         raise ValueError(f"no existe el ACU {cu_id} en la biblioteca")
     asignadas, titulos = [], 0
+    grupos_hechos = set()
     for partida_id in partida_ids:
         p = conn.execute("SELECT proyecto_id, es_titulo, rendimiento "
                          "FROM partidas WHERE id=?", (partida_id,)).fetchone()
@@ -111,6 +116,12 @@ def asignar_acu_biblioteca(conn, partida_ids, cu_id: int, *,
         if p['es_titulo']:
             titulos += 1
             continue
+        grupo = grupo_de(conn, partida_id)
+        if grupo is not None:
+            if grupo in grupos_hechos:
+                asignadas.append(partida_id)
+                continue
+            grupos_hechos.add(grupo)
         hay = conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
                            (partida_id,)).fetchone()[0]
         if reemplazar:
