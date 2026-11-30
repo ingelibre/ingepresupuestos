@@ -107,9 +107,22 @@ def poner_tema(tmp_path, archivos=None, **k):
     temas.elegir_global('de-prueba/t')
 
 
+#: La columna Ítem de Presupuesto, Presupuesto cerrado y Cronograma valorizado
+#: es una tabla anidada cuyo ancho fijo (y la sangría que se le descuenta a un
+#: código largo) se MIDE con la fuente: `_ancho_codigo_px` →
+#: `QFontMetricsF.horizontalAdvance`. Con Inter son 75 px, con la fuente de
+#: reserva de los tests en Linux 83: el hash dependía de la fuente de la máquina
+#: (en Windows fallaba). Esas cifras se quitan del hash; la estructura, los
+#: estilos y todo lo demás del HTML se siguen comparando.
+_ANCHO_MEDIDO = re.compile(
+    r'(<td width=")\d+(" style="border:none;padding:0;background:transparent)')
+
+
 def _hash(html):
     import hashlib
-    return hashlib.sha256(re.sub(r'\d\d/\d\d/\d{4}', 'F', html).encode()).hexdigest()[:16]
+    html = re.sub(r'\d\d/\d\d/\d{4}', 'F', html)
+    html = _ANCHO_MEDIDO.sub(r'\1W\2', html)
+    return hashlib.sha256(html.encode()).hexdigest()[:16]
 
 
 def _pixeles(tipo='presupuesto', pid=PID, cover=True):
@@ -139,7 +152,10 @@ def _texto(tipo='presupuesto', pid=PID):
 
 def test_sin_tema_el_html_es_el_de_antes():
     """Foto tomada ANTES de tocar pdf_reports (v3.2, 9fe2fbd). Si un cambio
-    posterior y querido de un reporte la rompe, se vuelve a tomar."""
+    posterior y querido de un reporte la rompe, se vuelve a tomar. Los anchos
+    medidos con la fuente no entran (ver `_ANCHO_MEDIDO`): la foto vale en
+    cualquier sistema. Se rehízo así en la 3.2.6 sobre un HTML que aún daba
+    los hashes originales."""
     foto = json.loads((RAIZ / 'tests/fixtures/reportes_antes_de_temas.json')
                       .read_text(encoding='utf-8'))
     assert _hash(pr._base_css()) == foto.pop('css')
