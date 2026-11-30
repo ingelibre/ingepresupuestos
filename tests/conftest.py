@@ -48,6 +48,54 @@ def preparar_qpa(env=os.environ, plataforma=sys.platform):
 preparar_qpa()
 
 
+_QSETTINGS_TMP = tempfile.mkdtemp(prefix='ingepres_qsettings_')
+
+
+def aislar_qsettings(carpeta=_QSETTINGS_TMP):
+    """Ninguna prueba lee ni escribe la configuración del usuario.
+
+    Las vistas usan `QSettings('ingePresupuestos', '<app>')`, que va al
+    formato NATIVO: un .conf en ~/.config en Linux, el registro (HKCU) en
+    Windows y un plist en macOS. Las pruebas escribían ahí: secciones del
+    Completo, hojas recordadas, rutas de exportación… — se vio el 30-11-2026
+    en ~/.config/ingePresupuestos/reportes.conf, y por eso la minipc tenía
+    que respaldar y restaurar el registro en cada ronda. Además, una prueba
+    leía lo que había dejado otra corrida (test_cache_reportes falló con las
+    secciones guardadas por otra).
+
+    Se reemplaza la clase antes de que se importe ninguna vista: con
+    (organización, aplicación) va a un .ini en una carpeta temporal; con
+    ruta explícita, como la pidieron. `XDG_CONFIG_HOME` también, por lo que
+    no pase por QSettings."""
+    os.environ['XDG_CONFIG_HOME'] = os.path.join(carpeta, 'xdg')
+    from PySide6 import QtCore
+    if getattr(QtCore.QSettings, '_aislada', False):
+        return
+    _Original = QtCore.QSettings
+
+    class _QSettingsAislada(_Original):
+        _aislada = True
+
+        def __init__(self, *args, **kw):
+            if (len(args) in (1, 2) and not kw
+                    and all(isinstance(a, str) for a in args)
+                    and not args[0].lower().endswith(('.ini', '.conf'))):
+                org = args[0]
+                app = args[1] if len(args) == 2 else org
+                super().__init__(os.path.join(carpeta, f'{org}-{app}.ini'),
+                                 _Original.Format.IniFormat)
+            elif not args and not kw:
+                super().__init__(os.path.join(carpeta, 'defecto.ini'),
+                                 _Original.Format.IniFormat)
+            else:
+                super().__init__(*args, **kw)
+
+    QtCore.QSettings = _QSettingsAislada
+
+
+aislar_qsettings()
+
+
 def _no_modal(kind):
     def _raise(parent=None, title='', text='', *args, **kwargs):
         raise RuntimeError(f"modal QMessageBox.{kind} would block the test: "
@@ -63,6 +111,7 @@ tempfile.tempdir = _TMP
 
 def pytest_unconfigure(config):
     shutil.rmtree(_TMP, ignore_errors=True)
+    shutil.rmtree(_QSETTINGS_TMP, ignore_errors=True)
 
 
 def pytest_configure(config):
