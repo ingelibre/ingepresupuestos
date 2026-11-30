@@ -19,6 +19,7 @@ from __future__ import annotations
 from core.paises import etiqueta_tributaria as _etq_trib
 from utils.formatting import con_moneda_del_proyecto, fmt_pct
 from pathlib import Path
+from core.rotulos_informes_es import rotulo, idioma_word
 
 from docx import Document
 from docx.shared import Pt, Cm, RGBColor, Inches
@@ -630,7 +631,7 @@ def generar_word_resumen_ejecutivo(pid: int, archivo: str) -> str:
 
     doc = Document()
     _aplicar_fuente_global(doc)
-    _aplicar_idioma(doc)
+    _aplicar_idioma(doc, idioma_word(pid))
     # Márgenes ajustados
     for section in doc.sections:
         section.left_margin   = Cm(2.0)
@@ -885,7 +886,7 @@ def generar_word_resumen_ejecutivo(pid: int, archivo: str) -> str:
         # Descripción concentra el espacio porque suele ser la columna larga.
         _set_table_fixed_layout(tbl_t, [1.0, 1.8, 8.7, 3.5, 2.0])
         col_widths = [Cm(1.0), Cm(1.8), Cm(8.7), Cm(3.5), Cm(2.0)]
-        headers = ['#', 'Ítem', 'Descripción', 'Parcial', '% CD']
+        headers = ['#', 'Ítem', 'Descripción', rotulo(pid, 'Parcial', 'Importe'), '% CD']
         for j, h in enumerate(headers):
             cell = tbl_t.cell(0, j)
             cell.width = col_widths[j]
@@ -1100,7 +1101,7 @@ def generar_word_especificaciones(pid: int, archivo: str) -> str:
 
     doc = Document()
     _aplicar_fuente_global(doc)
-    _aplicar_idioma(doc)
+    _aplicar_idioma(doc, idioma_word(pid))
     for section in doc.sections:
         section.left_margin   = Cm(2.0)
         section.right_margin  = Cm(2.0)
@@ -1217,7 +1218,7 @@ def generar_word_memoria_descriptiva(pid: int, archivo: str) -> str:
 
     doc = Document()
     _aplicar_fuente_global(doc)
-    _aplicar_idioma(doc)
+    _aplicar_idioma(doc, idioma_word(pid))
     for section in doc.sections:
         section.left_margin   = Cm(2.0)
         section.right_margin  = Cm(2.0)
@@ -1295,14 +1296,14 @@ def generar_word_almacen(pid: int, archivo: str) -> str:
         raise ValueError(f"Proyecto {pid} no encontrado")
     filas = REQ.control_almacen(pid)
     dm = get_decimales_metrado()
-    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc)
+    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc, idioma_word(pid))
     for s in doc.sections:
         s.left_margin = s.right_margin = s.top_margin = s.bottom_margin = Cm(2.0)
     _add_header_marca(doc, proy, "Control de materiales")
     _add_footer(doc, proy)
-    _add_heading(doc, "Control de materiales — Kárdex de obra", size=13,
+    _add_heading(doc, rotulo(pid, "Control de materiales — Kárdex de obra", "Control de materiales — Registro de existencias"), size=13,
                  color=_accent_od_rgb())
-    cols = ["Insumo", "Und", "Pedido", "Ingresado", "Consumido", "Stock",
+    cols = [rotulo(pid, "Insumo", "Recurso"), rotulo(pid, "Und", "Ud."), "Pedido", rotulo(pid, "Ingresado", "Recibido"), "Consumido", "Stock",
             "Por llegar"]
 
     def _tabla_resumen(grupo):
@@ -1417,7 +1418,7 @@ def generar_word_curva_s(pid: int, archivo: str, *, base: str = 'mes_cal',
     def pc(v):
         return fmt_pct(v) if v is not None else ""
 
-    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc)
+    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc, idioma_word(pid))
     sec = doc.sections[0]
     sec.orientation = WD_ORIENT.LANDSCAPE
     sec.page_width, sec.page_height = sec.page_height, sec.page_width
@@ -1519,7 +1520,7 @@ def generar_word_cuaderno(pid: int, parte_ids: list, archivo: str) -> str:
     if not proy:
         raise ValueError(f"Proyecto {pid} no encontrado")
     dm = get_decimales_metrado()
-    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc)
+    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc, idioma_word(pid))
     for s in doc.sections:
         s.left_margin = s.right_margin = s.top_margin = s.bottom_margin = Cm(2.0)
     _add_header_marca(doc, proy, "Cuaderno de obra")
@@ -1562,7 +1563,7 @@ def generar_word_cuaderno(pid: int, parte_ids: list, archivo: str) -> str:
         if acts:
             _linea("Actividades realizadas:", "")
             tbl = doc.add_table(rows=1, cols=4); tbl.style = 'Table Grid'
-            for j, c in enumerate(["Ítem", "Actividad realizada", "Metrado", "Und"]):
+            for j, c in enumerate(["Ítem", "Actividad realizada", rotulo(pid, "Metrado", "Medición"), rotulo(pid, "Und", "Ud.")]):
                 _th(tbl.cell(0, j), c, align='left' if j in (0, 1) else
                     'right' if j == 2 else 'center')
             for a in acts:
@@ -1625,7 +1626,7 @@ def generar_word_tdr(req_id: int, archivo: str) -> str:
     o_hexs, _od_hex, _os = _brand_colors()
     o_hex = o_hexs.lstrip('#')
 
-    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc)
+    doc = Document(); _aplicar_fuente_global(doc); _aplicar_idioma(doc, idioma_word(q['proyecto_id']))
     for s in doc.sections:
         s.left_margin = s.right_margin = Cm(2.2)
         s.top_margin = s.bottom_margin = Cm(2.0)
