@@ -336,4 +336,6 @@ def test_prompts():
     for _t, _d, _a, txt in mcp_prompts.PROMPTS.values():
         for w in re.findall(r"\b[a-z]+_[a-z_]+\b", txt):
             assert w in nombres | {"model_id", "dry_run", "title_item_id",
-                                   "item_ids", "only_missing", "next_offset"}, w
+                                   "item_ids", "only_missing", "next_offset",
+                                   "item_id", "computed_duration", "term_days",
+                                   "programmed_days"}, w

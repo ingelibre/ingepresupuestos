@@ -245,3 +245,22 @@ def totales_citados(texto: str, norm) -> list[float]:
             if v is not None and v >= 1000 and not 1900 <= v <= 2100:
                 out.append(v)
     return out
+
+
+# ── Cronograma de obra ────────────────────────────────────────────────────
+
+def reglas_secuencia_obra() -> str:
+    """La secuencia constructiva típica de una obra peruana, para decidir las
+    predecesoras (la usan «Auto-programar con IA» y el pedido del MCP)."""
+    return """- ORDEN INTERNO EN ESTRUCTURAS (no invertir): acero corrugado/refuerzo → encofrado → concreto armado/vaciado. Primero se ARMA el acero, luego se ENCOFRA, después se VACÍA el concreto.
+- ORDEN CONSTRUCTIVO GLOBAL:
+   obras provisionales y trabajos preliminares (trazo, replanteo, demolición)
+   → movimiento de tierras (excavación, relleno, eliminación)
+   → concreto simple (solado, falsa zapata, cimiento corrido)
+   → concreto armado por elementos: cimentación (zapatas, vigas de cimentación) → columnas y placas → vigas y losas
+   → arquitectura: albañilería (muros, tabiques) → revoques y tarrajeos → pisos (contrapiso, acabado) → carpintería, vidrios y cerrajería (en paralelo) → pintura
+   → instalaciones sanitarias y eléctricas, EN PARALELO con la estructura y la arquitectura que las alojan
+   → varios y limpieza final
+- PARTIDAS NO CRÍTICAS (corren en paralelo DESDE EL DÍA 1, no dependen de nada y NO son predecesoras de nadie): obras provisionales (cartel de obra, caseta de guardianía, almacén, comedor, baños químicos, agua y energía para la obra); fletes, movilización y desmovilización de equipos; seguridad y salud en obra (SST), señalización, EPP; limpieza permanente durante la obra. Son administrativas o logísticas: NO forman parte de la ruta crítica.
+- La ruta crítica pasa por las partidas estructurales y de mayor incidencia: movimiento de tierras → cimentación → estructuras → albañilería → acabados.
+- Partidas similares del mismo nivel (varios tipos de zapatas, varios muros) pueden tener la misma predecesora y ejecutarse en paralelo."""

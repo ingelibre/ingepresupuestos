@@ -862,6 +862,7 @@ def auto_programar_ia(partidas: list, cronograma_map: dict):
     de falla retorna (None, mensaje) para que el caller haga fallback."""
     from core.ai_specs import _llamar_ia
     from core.database import get_config
+    from core.prompts_ia import reglas_secuencia_obra
 
     order = [p for p in partidas if not p['es_titulo']]
     if not order:
@@ -894,36 +895,9 @@ def auto_programar_ia(partidas: list, cronograma_map: dict):
         "cadena vacía.\n"
         "2. Las predecesoras son NÚMEROS de fila (no items). Ejemplos: "
         "'5' o '3,4'. No uses ceros a la izquierda.\n\n"
-        "3. ORDEN INTERNO EN ESTRUCTURAS (CRÍTICO — no invertir):\n"
-        "   acero corrugado/refuerzo  →  encofrado  →  concreto armado/vaciado\n"
-        "   Primero se ARMA el acero, luego se ENCOFRA, después se VACÍA concreto.\n\n"
-        "4. ORDEN CONSTRUCTIVO GLOBAL:\n"
-        "   preliminares (trazo, replanteo, demolición)\n"
-        "   → movimiento de tierras (excavación, relleno)\n"
-        "   → concreto simple (solado, falsa zapata, cimiento corrido)\n"
-        "   → estructuras (acero → encofrado → concreto armado)\n"
-        "   → albañilería (muros de ladrillo, tabiques)\n"
-        "   → instalaciones sanitarias y eléctricas EN PARALELO\n"
-        "   → revoques/tarrajeos\n"
-        "   → pisos (contrapiso, cerámico)\n"
-        "   → carpintería, vidrios, cerrajería (en paralelo)\n"
-        "   → pintura\n"
-        "   → limpieza final\n\n"
-        "5. PARTIDAS NO CRÍTICAS (corren en paralelo DESDE EL DÍA 1, sin "
-        "depender de nada, y NO son predecesoras de nadie):\n"
-        "   - Obras provisionales (cartel de obra, caseta de guardianía, almacén, "
-        "comedor, baños químicos, agua/energía para la obra)\n"
-        "   - Fletes, movilización y desmovilización de equipos\n"
-        "   - Seguridad y salud en obra (SST), señalización, EPPs\n"
-        "   - Limpieza permanente / limpieza durante la obra\n"
-        "   Estas partidas son administrativas/logísticas: NO deben formar "
-        "parte de la ruta crítica.\n\n"
-        "6. La ruta crítica debe pasar por las partidas estructurales y de "
-        "mayor incidencia: movimiento de tierras → cimentación → estructuras → "
-        "albañilería → acabados.\n\n"
-        "7. Partidas similares del mismo nivel (ej. varios tipos de zapatas, "
-        "varios muros) pueden tener la misma predecesora y ejecutarse en paralelo.\n\n"
-        "8. Incluye TODOS los números recibidos en el JSON de salida.\n\n"
+        "SECUENCIA CONSTRUCTIVA:\n"
+        + reglas_secuencia_obra() + "\n\n"
+        "3. Incluye TODOS los números recibidos en el JSON de salida.\n\n"
         "Responde ÚNICAMENTE con el JSON puro, sin texto adicional, sin "
         "comentarios, sin bloques de código markdown."
     )

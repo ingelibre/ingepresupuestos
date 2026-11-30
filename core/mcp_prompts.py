@@ -5,7 +5,8 @@
 """Pedidos listos (prompts de MCP): el cliente los ofrece en su menú «/»."""
 from __future__ import annotations
 
-from core.prompts_ia import formato_especificacion, formato_memoria
+from core.prompts_ia import (formato_especificacion, formato_memoria,
+                             reglas_secuencia_obra)
 
 _REGLAS = (" Los números los calcula IngePresupuestos: no los inventes. Antes de "
            "escribir, usa dry_run: true (preview: true en set_formula), enséñame qué cambia y el total antes y "
@@ -85,6 +86,25 @@ PROMPTS = {
         "«(por confirmar)»: no lo inventes. Enséñame el texto; guárdalo con "
         "set_memoria cuando lo apruebe (replace: true solo si ya había uno) y "
         "corrige lo que vuelva en warnings.\n\n"),
+    "cronograma_obra": (
+        "Cronograma de obra",
+        "Arma el cronograma (Gantt): duraciones y predecesoras con la "
+        "secuencia constructiva típica, dentro del plazo.",
+        (("proyecto", "Proyecto (por nombre)", True),),
+        "Arma el cronograma de obra del proyecto «{proyecto}». Una llamada a "
+        "get_schedule (pide más páginas con offset si total es mayor) trae "
+        "cada partida con su título, metrado, rendimiento, la duración "
+        "calculada ⌈metrado / rendimiento⌉ (computed_duration), lo ya "
+        "programado y el plazo del proyecto (term_days). Usa la duración "
+        "calculada salvo que no la haya o no tenga sentido (explícame cuáles "
+        "cambias). Decide las predecesoras con esta secuencia y dámelas por "
+        "item_id, nunca por número de fila. El fin NO debe pasar del plazo: "
+        "si no cabe, superpón tareas con predecesoras CC y desfase antes que "
+        "acortar duraciones, y dime qué partidas quedan en la ruta crítica. "
+        "Escribe todo en UNA llamada a set_schedule con dry_run: true, "
+        "enséñame programmed_days y los warnings (fuera de plazo, sin "
+        "duración, ciclos), y guárdalo solo cuando lo apruebe.\n\n"
+        "SECUENCIA CONSTRUCTIVA:\n"),
     "armar_formula": (
         "Armar la fórmula polinómica",
         "Propone los monomios con sus índices y coeficientes.",
@@ -98,7 +118,8 @@ PROMPTS = {
 #: Texto base compartido con la IA de la app (`core.prompts_ia`): se añade
 #: al final del pedido, sin copiarlo aquí.
 _BASE = {"redactar_especificaciones": formato_especificacion,
-         "memoria_descriptiva": formato_memoria}
+         "memoria_descriptiva": formato_memoria,
+         "cronograma_obra": reglas_secuencia_obra}
 
 #: Valor de un argumento opcional que no se dio.
 _POR_DEFECTO = {"titulo": "todo el proyecto"}
@@ -127,5 +148,5 @@ def obtener(nombre, argumentos) -> dict:
     return {"description": desc, "messages": [{"role": "user", "content": {
         "type": "text", "text": txt.format(**valores) + base + (
             "" if nombre in ("revisar_presupuesto", "redactar_especificaciones",
-                             "memoria_descriptiva")
+                             "memoria_descriptiva", "cronograma_obra")
             else _REGLAS)}}]}

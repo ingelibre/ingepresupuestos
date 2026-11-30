@@ -38,7 +38,7 @@ Al cerrar sesión se apaga.
 | `screenshot` | La vista del proyecto (nunca Configuración, usuarios ni acceso) |
 | `get_specs`, `get_memoria` | Especificaciones técnicas (cuáles faltan y su texto) y memoria descriptiva. `get_specs` con `title_item_id` (las partidas de un título) o `item_ids` trae además, de cada partida, unidad, metrado, rendimiento y los insumos de su ACU por tipo, con los de sus sub-partidas: lo necesario para redactar un título en una sola llamada (40 por página con ACU; `next_offset` dice si hay más). `get_memoria` trae además el contexto para redactarla: datos generales, ubicación, plazo, sub-presupuestos, títulos de nivel 1 y 2 con sus montos, el pie impreso con el total en letras y las 25 partidas de mayor monto (`with_context: false` lo quita) |
 | `get_overhead`, `get_formula` | Detalle de gastos generales; fórmula polinómica, K e incidencia de cada índice |
-| `get_schedule`, `s_curve` | Cronograma con ruta crítica; curva S programada y real |
+| `get_schedule`, `s_curve` | Cronograma con ruta crítica; curva S programada y real. `get_schedule` trae de cada partida su título, metrado, rendimiento y la duración calculada ⌈metrado / rendimiento⌉, y el plazo |
 | `list_valuations`, `get_valuation` | Valorizaciones de obra y su detalle |
 | `bim_models`, `bim_diff` | Modelos registrados; qué cambió en el modelo |
 | `where_used` | ¿Dónde se usa? un insumo, un CU de la biblioteca o una unidad (solo en los proyectos que ves) |
@@ -51,7 +51,7 @@ Al cerrar sesión se apaga.
 | `update_project`, `set_footer` (y `get_footer` para leer) | Datos generales y pie |
 | `create_project`, `add_items` | Proyecto nuevo; títulos y partidas (desde biblioteca, con su ACU) |
 | `set_metrado` | Planilla o cantidad. Si ya hay planilla exige `replace: true` |
-| `set_acu`, `set_price`, `set_schedule` | Análisis, precio del insumo **en ese proyecto**, cronograma |
+| `set_acu`, `set_price`, `set_schedule` | Análisis, precio del insumo **en ese proyecto**, cronograma. `set_schedule` toma las predecesoras por `item_id` (no por número de fila), rechaza un ciclo nuevo y avisa (`warnings`) si el fin pasa del plazo, si quedan partidas sin duración o si ya había ciclos |
 | `set_specs`, `set_memoria` | Redactar especificaciones y memoria. No pisan un texto sin `replace: true` ni pierden imágenes sin `discard_images: true`. `set_specs` guarda igual pero responde `warnings` por partida si no tiene ACU o si MATERIALES o EQUIPOS nombran insumos que su ACU no tiene (sin tildes ni mayúsculas, tolera plurales; no avisa por lo genérico, como «herramientas manuales», ni en partidas globales o de servicio). `set_memoria` avisa si una línea de «presupuesto total» o «monto total» cita un monto que no es del presupuesto |
 | `set_overhead` | Detalle de gastos generales u otro rubro del pie |
 | `set_formula` | Fórmula polinómica, automática o con los grupos que se le den; los coeficientes los calcula la app. `preview: true` no guarda |
@@ -84,13 +84,15 @@ está `bim_diff`); `set_formula` usa `preview`.
 
 El cliente los ofrece en su menú: presupuestar el modelo BIM, revisar el
 presupuesto, qué cambió en el modelo, presupuesto desde una descripción, redactar
-especificaciones, redactar la memoria descriptiva y armar la fórmula polinómica.
+especificaciones, redactar la memoria descriptiva, armar el cronograma de obra y
+armar la fórmula polinómica.
 
 Los que redactan documentos usan el mismo texto base que la IA de la app
 (`core/prompts_ia.py`): las especificaciones salen con las mismas siete
 secciones (descripción, materiales, equipos y herramientas, método de
 ejecución, control de calidad, método de medición y forma de pago) y la
-memoria con las mismas diez.
+memoria con las mismas diez; el cronograma sigue la misma secuencia
+constructiva que «Auto-programar con IA».
 
 ## Deshacer
 

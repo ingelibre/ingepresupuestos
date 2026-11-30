@@ -258,3 +258,68 @@ def test_pedido_memoria_comparte_el_texto_de_la_app(ops, monkeypatch):
                         lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])
     ai_specs.generar_memoria_descriptiva(PID)
     assert base in vistos[0] and "CHICHAS" in vistos[0].upper()
+
+
+# ── Cronograma ──────────────────────────────────────────────────────────────
+
+LIMPIEZA = 24279               # 02.01.01 LIMPIEZA DE TERRENO MANUAL, 720 m2 / 50
+
+
+def test_get_schedule_trae_lo_necesario_para_decidir(ops):
+    r = llamar(ops, "get_schedule", project_id=PID, limit=500)
+    assert r["term_days"] == 90 and r["workday_hours"]
+    t = next(x for x in r["tasks"] if x["item_id"] == LIMPIEZA)
+    assert t["computed_duration"] == 15 and t["quantity"] == 720
+    assert t["performance"] == 50 and t["unit"] == "M2"
+    assert t["title"]["item"] == "02.01"
+    assert next(x for x in r["tasks"] if x["item"] == "01.01")["title"]["item"] == "01"
+
+
+def test_set_schedule_por_item_id_con_avisos(ops):
+    h0 = huella()
+    cim = CIMIENTO
+    r = llamar(ops, "set_schedule", project_id=PID, durations_from_quantities=True,
+               tasks=[{"item_id": cim, "predecessors": [{"item_id": LIMPIEZA}]}])
+    t = {x["item_id"]: x for x in r["tasks"]}
+    assert t[cim]["start"] > t[LIMPIEZA]["finish"]
+    g = {x["item_id"]: x for x in ops.get_schedule(PID, limit=500)["tasks"]}
+    assert g[cim]["predecessor_ids"] == [{"item_id": LIMPIEZA, "type": "FC", "lag": 0}]
+    assert r["programmed_days"] > 0 and r["term_days"] == 90
+    # Más allá del plazo: avisa, pero guarda.
+    r = llamar(ops, "set_schedule", project_id=PID,
+               tasks=[{"item_id": cim, "duration": 200}])
+    w = {x["kind"]: x for x in r["warnings"]}
+    assert w["over_term"]["programmed_days"] > 90 and "04.01.01" in w["over_term"]["items"]
+    # Un ciclo nuevo no se guarda.
+    with pytest.raises(ErrorMCP, match="ciclo"):
+        llamar(ops, "set_schedule", project_id=PID, tasks=[
+            {"item_id": LIMPIEZA, "predecessors": [{"item_id": cim}]}])
+    ops.undo_last()
+    ops.undo_last()
+    assert huella() == h0
+
+
+def test_set_schedule_avisa_partidas_sin_duracion(ops):
+    sql("DELETE FROM cronograma_partidas WHERE partida_id IN (SELECT id FROM "
+        "partidas WHERE proyecto_id=?)", PID)
+    r = llamar(ops, "set_schedule", project_id=PID, dry_run=True,
+               tasks=[{"item_id": LIMPIEZA, "duration": 3}])
+    w = {x["kind"]: x for x in r["would_return"]["warnings"]}
+    total = ops.get_schedule(PID)["total"]
+    assert w["no_duration"]["count"] == total - 1
+
+
+def test_pedido_cronograma_comparte_la_secuencia_de_la_app(monkeypatch):
+    t = mcp_prompts.obtener("cronograma_obra", {"proyecto": "Yanque"})
+    t = t["messages"][0]["content"]["text"]
+    base = prompts_ia.reglas_secuencia_obra()
+    assert base in t and "item_id" in t and "term_days" in t and "dry_run" in t
+    assert "obras provisionales" in base and "concreto armado por elementos" in base
+    from core import cronograma
+    vistos = []
+    monkeypatch.setattr(ai_specs, "_llamar_ia",
+                        lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])
+    cronograma.auto_programar_ia(
+        [{"id": 1, "item": "01", "descripcion": "X", "es_titulo": 0,
+          "nivel": 1, "sub_presupuesto_id": None}], {})
+    assert base in vistos[0]

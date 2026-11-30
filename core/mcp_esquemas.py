@@ -260,8 +260,12 @@ HERRAMIENTAS: list[dict] = [
                          ("project_id", "resource_id", "price"))},
     {"name": "set_schedule", "lee": False,
      "description": "Duración (días), inicio y predecesoras de partidas en el "
-                    "cronograma. `durations_from_quantities` calcula las "
-                    "duraciones como ⌈metrado / rendimiento⌉.",
+                    "cronograma; las predecesoras van por item_id (no por "
+                    "número de fila) y todo el cronograma cabe en una llamada. "
+                    "`durations_from_quantities` calcula las duraciones como "
+                    "⌈metrado / rendimiento⌉. Un ciclo nuevo se rechaza; "
+                    "responde `warnings` si el fin pasa del plazo, si quedan "
+                    "partidas sin duración o si ya había ciclos.",
      "inputSchema": _obj({
          "project_id": _PID, "durations_from_quantities": _BOOL,
          "tasks": {"type": "array", "minItems": 1, "maxItems": 2000,
@@ -390,9 +394,12 @@ HERRAMIENTAS: list[dict] = [
              "area": {"type": "string", "pattern": "[0-9]{2}"}}),
          "replace": _BOOL, "preview": _BOOL}, ("project_id",))},
     {"name": "get_schedule", "lee": True,
-     "description": "Cronograma: duración, predecesoras (por gantt_row), inicio y fin "
-                    "(día calendario de obra) y ruta crítica. La duración va en "
-                    "días laborables.",
+     "description": "Cronograma: de cada partida, su título, unidad, metrado, "
+                    "rendimiento y duración calculada (⌈metrado / "
+                    "rendimiento⌉), la duración programada, predecesoras (por "
+                    "gantt_row y por item_id), inicio y fin (día calendario de "
+                    "obra) y ruta crítica; y el plazo del proyecto. La duración "
+                    "va en días laborables.",
      "inputSchema": _obj({"project_id": _PID, "offset": _DESDE,
                           "limit": _LIMITE}, ("project_id",))},
     {"name": "s_curve", "lee": True,

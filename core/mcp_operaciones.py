@@ -1225,10 +1225,7 @@ class Operaciones:
                     (i, f['duracion'], f['inicio_dia'], f['predecesoras'],
                      f['es_hito']))
             mapa = c.get_cronograma_map(conn, project_id)
-            inv = {v: k for k, v in rownum.items()}
-            items = {p['item']: p['id'] for p in partidas}
-            grafo = {i: [x['pid'] for x in c.parse_predecesoras(
-                d.get('predecesoras') or '', inv, items)] for i, d in mapa.items()}
+            grafo = self._grafo_predecesoras(mapa, partidas)
             # Solo los ciclos que pasan por lo enlazado en ESTA llamada: un
             # proyecto importado puede traer alguno y no debe bloquear el resto.
             for t in tasks or []:
@@ -1241,14 +1238,18 @@ class Operaciones:
             plazo = proy.get('plazo') or 0
             tareas = c.cpm(mapa, partidas, plazo,
                            c.dias_no_laborables(proy, plazo + 365))
-            return {"updated": len(tocar),
-                    "programmed_days": max((t['EF'] for t in tareas.values()),
-                                           default=0),
-                    "term_days": plazo,
+            res = {"updated": len(tocar),
+                   "programmed_days": max((t['EF'] for t in tareas.values()),
+                                          default=0),
+                   "term_days": plazo,
                     "tasks": [{"item_id": i, "start": tareas[i]['ES'],
                                "finish": tareas[i]['EF'],
                                "critical": bool(tareas[i]['critical'])}
                               for i in list(tocar)[:500] if i in tareas]}
+            avisos = self._avisos_cronograma(partidas, mapa, tareas, plazo, grafo)
+            if avisos:
+                res["warnings"] = avisos
+            return res
         return self._escribir('set_schedule', project_id, 'cronograma', cambio)
 
     def _niveles_de_forzar(self, conn, proy) -> set:
@@ -1958,6 +1959,51 @@ class Operaciones:
         return self._externa('set_formula', project_id, accion, 'pie')
 
     # ── Cronograma (lectura) y curva S ───────────────────────────────────
+    @staticmethod
+    def _titulo_padre(conn, project_id, partidas) -> dict:
+        """id de partida → su título inmediato (o None en la raíz)."""
+        out = {}
+        for sub in {p['sub_presupuesto_id'] for p in partidas}:
+            out.update(estructura_ops.Arbol(conn, project_id, sub).padre)
+        return out
+
+    @staticmethod
+    def _avisos_cronograma(partidas, mapa, tareas, plazo, grafo) -> list:
+        """Lo que conviene mirar tras programar; no bloquea."""
+        avisos = []
+        fin = max((t['EF'] for t in tareas.values()), default=0)
+        if plazo and fin > plazo:
+            tarde = [p['item'] for p in partidas if not p['es_titulo']
+                     and p['id'] in tareas and tareas[p['id']]['EF'] > plazo]
+            avisos.append({"kind": "over_term", "programmed_days": fin,
+                           "term_days": plazo, "items": tarde[:50],
+                           "message": f"el cronograma termina el día {fin}, "
+                                      f"después del plazo de {plazo} días"})
+        sin = [p['item'] for p in partidas if not p['es_titulo'] and not (
+            mapa.get(p['id']) and (mapa[p['id']].get('duracion')
+                                   or mapa[p['id']].get('es_hito')))]
+        if sin:
+            avisos.append({"kind": "no_duration", "count": len(sin),
+                           "items": sin[:50],
+                           "message": f"{len(sin)} partida(s) sin duración"})
+        por_id = {p['id']: p for p in partidas}
+        for i in grafo:
+            ciclo = _ciclo(grafo, i)
+            if ciclo:
+                avisos.append({"kind": "cycle", "items": [
+                    por_id[x]['item'] if x in por_id else str(x) for x in ciclo],
+                    "message": "hay predecesoras en ciclo (venían de antes)"})
+                break
+        return avisos
+
+    @staticmethod
+    def _grafo_predecesoras(mapa, partidas) -> dict:
+        from core import cronograma as c
+        inv = {v: k for k, v in c.numerar_filas(partidas).items()}
+        items = {p['item']: p['id'] for p in partidas}
+        return {i: [x['pid'] for x in c.parse_predecesoras(
+            d.get('predecesoras') or '', inv, items)] for i, d in mapa.items()}
+
     def get_schedule(self, project_id: int, offset: int = 0, limit: int = 200):
         from core import cronograma as c
         from core.database import get_db
@@ -1966,26 +2012,47 @@ class Operaciones:
             proy = self._proyecto(conn, project_id)
             partidas = ops.partidas_en_orden(conn, project_id)
             mapa = c.get_cronograma_map(conn, project_id)
+            padre = self._titulo_padre(conn, project_id, partidas)
         finally:
             conn.close()
         plazo = proy.get('plazo') or 0
         tareas = c.cpm(mapa, partidas, plazo, c.dias_no_laborables(proy, plazo + 365))
         fila = c.numerar_filas(partidas)
+        jornada = proy.get('jornada_laboral') or 8
+        calc = c.calcular_duraciones_desde_metrado(partidas, jornada)
+        por_id = {p['id']: p for p in partidas}
+        inv = {v: k for k, v in fila.items()}
+        items = {p['item']: p['id'] for p in partidas}
         todas = [p for p in partidas if not p['es_titulo']]
         out = []
         for p in todas[offset:offset + limit]:
             m, t = mapa.get(p['id'], {}), tareas.get(p['id'])
+            tit = por_id.get(padre.get(p['id']))
             out.append({"item_id": p['id'], "item": p['item'],
                         "description": p['descripcion'],
+                        "unit": p['unidad'] or '',
+                        "quantity": p['metrado'] or 0,
+                        "performance": p['rendimiento'] or 0,
+                        "computed_duration": calc.get(p['id']),
+                        "title": {"item_id": tit['id'], "item": tit['item'],
+                                  "description": tit['descripcion']}
+                        if tit else None,
                         "gantt_row": fila[p['id']], "scheduled": bool(m),
                         "duration": m.get('duracion') if m else None,
                         "predecessors": m.get('predecesoras') or '',
+                        "predecessor_ids": [
+                            {"item_id": x['pid'],
+                             "type": c._TIPO_ES.get(x['tipo'], x['tipo']),
+                             "lag": x['lag']}
+                            for x in c.parse_predecesoras(
+                                m.get('predecesoras') or '', inv, items)],
                         "milestone": bool(m.get('es_hito')),
                         "start": t['ES'] if t else None,
                         "finish": t['EF'] if t else None,
                         "critical": bool(t and t['critical'])})
         return {"total": len(todas), "term_days": plazo,
                 "start_date": proy.get('fecha_inicio') or '',
+                "workday_hours": jornada,
                 "programmed_days": max((t['EF'] for t in tareas.values()),
                                        default=0),
                 "tasks": out}
