@@ -280,7 +280,10 @@ def registrar_fuente_estrecha() -> bool:
     for nombre in _ARCHIVOS_ESTRECHA:
         ruta = os.path.join(str(BASE_DIR), 'resources', 'fonts', nombre)
         if os.path.exists(ruta):
-            QFontDatabase.addApplicationFont(ruta)
+            # Por `registrar_fuente`: los procesos de los PDF grandes
+            # (core/pdf_paralelo) cargan las mismas.
+            from core.pdf_paralelo import registrar_fuente
+            registrar_fuente(ruta)
     return FUENTE_ESTRECHA in QFontDatabase.families()
 
 
