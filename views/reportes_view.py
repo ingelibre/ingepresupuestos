@@ -2349,12 +2349,18 @@ class ReportesView(QWidget):
                              nombre=tr(nombre)))
 
         all_paths: list[str] = []
+        # Las dos pasadas maquetan lo mismo: la segunda reutiliza lo que
+        # maquetó la primera, y la primera solo cuenta hojas, no las dibuja
+        # (`pdf_reports.reporte_compuesto`).
+        compuesto = _pr.reporte_compuesto()
+        comp = compuesto.__enter__()
         try:
             # ── PASS 1: render con valores dummy (offset=0, total=1) para
             # poder contar páginas de cada pieza con pypdf. Las páginas de
             # los divisores no llevan número en su footer.
             counts: list[int] = []
             tmp_p1: list[Optional[str]] = []
+            comp['contar'] = True
             for _i, (kind, fn) in enumerate(secciones):
                 _avanzar(nombres[_i] if _i < len(nombres) else N_('sección'))
                 if kind == 'divider':
@@ -2386,6 +2392,7 @@ class ReportesView(QWidget):
                 acc += c
 
             # ── PASS 2: regenerar con offset/total para numeración continua
+            comp['contar'] = False
             for idx, (kind, fn) in enumerate(secciones):
                 _avanzar(nombres[idx] if idx < len(nombres) else N_('sección'))
                 if kind == 'divider':
@@ -2412,6 +2419,7 @@ class ReportesView(QWidget):
             writer.close()
             return out.name
         finally:
+            compuesto.__exit__(None, None, None)
             # Limpiar PDFs intermedios
             for p in all_paths:
                 try: os.unlink(p)
@@ -2697,6 +2705,13 @@ class ReportesView(QWidget):
         en todos sus sub-widgets (Gantt, Valorizado, CurvaS, Insumos)."""
         from views.cronograma_view import CronogramaView
         from core.database import get_db
+        from core import pdf_reports as _pr
+        # Dentro de un Reporte Completo (dos pasadas, Gantt y Curva S) basta
+        # cargarlo una vez: los datos no cambian mientras se genera.
+        comp = _pr._COMPUESTO
+        if (comp is not None and getattr(self, '_cron_helper', None)
+                and comp.get('cron_cargado') is self._cron_helper):
+            return
         if not getattr(self, '_cron_helper', None):
             conn = get_db()
             row = conn.execute("SELECT * FROM proyectos WHERE id=?",
@@ -2716,6 +2731,8 @@ class ReportesView(QWidget):
                     w.cargar()
             except Exception:
                 pass
+        if comp is not None:
+            comp['cron_cargado'] = self._cron_helper
 
     def _mpp_a_path(self, gantt, path: str):
         """Helper: invoca la lógica del MPP del GanttWidget escribiendo al

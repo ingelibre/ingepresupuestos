@@ -23,11 +23,18 @@ Cómo se garantiza el MISMO PDF que en un solo proceso:
 - Cada hoja se dibuja en el mismo punto: Qt pone la hoja g en g·alto (en
   QFixed) y el dibujo la corre g·alto (en coma flotante); `_dibujar_hojas`
   repone la diferencia.
-- El proceso hijo usa la misma plataforma de Qt, las mismas fuentes, el mismo
-  formato y la misma base. Antes de dibujar compara una «huella» de la
-  tipografía (métricas, dpi, una maquetación de prueba) con la del padre; si
-  algo no cuadra, o un hijo falla o tarda, se descarta todo y el reporte sale
-  en un solo proceso, como siempre.
+- El proceso hijo usa la misma plataforma de Qt, las mismas fuentes (todas
+  las que la app registró, en el mismo orden), el mismo formato y la misma
+  base. Antes de maquetar compara una «huella» de la tipografía (dpi, fuentes
+  registradas, la fuente efectiva, el ancho de números a los tamaños y
+  estrechamientos del reporte, una tabla de montos con su hoja de estilo) con
+  la del padre; si algo no cuadra, o un hijo falla o tarda, se descarta todo
+  y el reporte sale en un solo proceso, como siempre. (En Windows salía un
+  monto una fracción más cerca del siguiente en el hijo que en el padre.)
+- Solo se reparte si compensa (`compensa`): arrancar un hijo cuesta ~0,5 s
+  en Linux y 2–3 s en Windows, donde por eso está apagado (`ACTIVO`). El
+  Reporte Completo del Centro de Reportes no reparte nunca: reutiliza la
+  maquetación entre sus dos pasadas (`pdf_reports.reporte_compuesto`).
 
 El hijo es el mismo binario con `--pdf-tramo` (lo atiende main.py, como
 `--bim-geometria`); en desarrollo, este archivo como script. Se habla por
@@ -49,7 +56,31 @@ OPCION_PROCESO = '--pdf-tramo'          # la atiende main.py en el binario
 _ENV = 'INGEPPTO_PDF_TRAMO'
 
 #: Apagado: todo en un solo proceso (para comparar, o si algo falla).
-ACTIVO = os.environ.get('INGEPPTO_PDF_UN_PROCESO', '') != '1'
+#: En Windows, apagado salvo INGEPPTO_PDF_PARALELO=1: allí cada proceso hijo
+#: tarda 2–3 s en arrancar (importar PySide6, cargar fuentes) y, medido en una
+#: minipc de 4 núcleos, el Reporte Completo salía en 25 s contra 17 s en un
+#: solo proceso. Se vuelve a encender cuando se mida que compensa.
+ACTIVO = (os.environ.get('INGEPPTO_PDF_UN_PROCESO', '') != '1'
+          and (sys.platform != 'win32'
+               or os.environ.get('INGEPPTO_PDF_PARALELO', '') == '1'))
+
+#: Lo que tarda, más o menos, en arrancar un proceso hijo hasta que puede
+#: maquetar (segundos). Linux: ~0,45 s medido; Windows: 2–3 s.
+#: INGEPPTO_PDF_ARRANQUE lo fija (para medir como en otra máquina).
+ARRANQUE = {'win32': 2.5, 'darwin': 1.0}.get(sys.platform, 0.5)
+try:
+    ARRANQUE = float(os.environ.get('INGEPPTO_PDF_ARRANQUE') or ARRANQUE)
+except ValueError:
+    pass
+#: Unidades de `costo` que se maquetan y dibujan por segundo en un proceso
+#: (medido en el seed: el Cronograma Valorizado ~11 500/s, Adquisiciones
+#: ~15 000/s, el Reporte Completo de pdf_reports ~7 500/s).
+COSTO_POR_S = 12_000
+#: Se reparte solo si lo que tardaría en un proceso pasa de esto veces el
+#: arranque de un hijo. Medido con 4 procesos: el Valorizado del seed (3 s en
+#: un proceso) gana con arranque de 0,5 s (1,5 s) y pierde con 2,5 s (4,2 s);
+#: el Completo de pdf_reports (12 s) gana en los dos (3,6 s y 6 s).
+VECES_ARRANQUE = 2.5
 
 #: Por debajo de esto no compensa arrancar procesos (caracteres de HTML).
 MIN_HTML = 300_000
@@ -64,13 +95,29 @@ FUENTES_APP: list[str] = []
 
 def registrar_fuente(ruta) -> int:
     """`QFontDatabase.addApplicationFont`, recordando la ruta para que un
-    proceso hijo cargue las mismas fuentes en el mismo orden."""
+    proceso hijo cargue las mismas fuentes en el mismo orden. TODA fuente que
+    registre la app pasa por aquí (Inter, Roboto Condensed, los iconos): una
+    registrada por otro lado cambia `_familias_app` y el reporte sale en un
+    solo proceso."""
     from PySide6.QtGui import QFontDatabase
     ruta = str(ruta)
     fid = QFontDatabase.addApplicationFont(ruta)
     if fid >= 0 and ruta not in FUENTES_APP:
         FUENTES_APP.append(ruta)
     return fid
+
+
+def _familias_app() -> list[str]:
+    """Las familias de todas las fuentes registradas en la aplicación (por
+    `registrar_fuente` o directo con QFontDatabase), ordenadas."""
+    from PySide6.QtGui import QFontDatabase
+    out, vacios, i = [], 0, 0
+    while vacios < 16 and i < 1024:     # los id son correlativos (con huecos
+        fams = QFontDatabase.applicationFontFamilies(i)     # si se quitó una)
+        vacios = 0 if fams else vacios + 1
+        out += fams
+        i += 1
+    return sorted(out)
 
 
 # ── Dónde se puede cortar ────────────────────────────────────────────────────
@@ -192,6 +239,14 @@ def tramos(html: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def compensa(partes) -> bool:
+    """Si repartir estos tramos ahorra tiempo: lo que tardaría en un proceso
+    (estimado por `costo`) tiene que pasar de VECES_ARRANQUE arranques de
+    hijo. Con arranque caro (Windows) solo un reporte muy largo se reparte."""
+    segundos = sum(costo(p[1]) for p in partes) / COSTO_POR_S
+    return segundos > VECES_ARRANQUE * ARRANQUE
+
+
 def costo(html: str) -> float:
     """Lo que tarda en maquetarse, más o menos (para repartir primero lo
     largo): las celdas pesan más que el texto."""
@@ -200,25 +255,47 @@ def costo(html: str) -> float:
 
 # ── Huella: que el hijo maquete igual que el padre ───────────────────────────
 
-def huella(familia: str) -> tuple:
+#: Montos como los del reporte: los anchos de sus columnas salen de aquí.
+_NUMEROS = ('1,812.31', '18,123.10', '1.00', '25,000.00', '1,234,567.89',
+            '0.0000', '100.00 %', '0123456789')
+
+
+def huella(familia: str, css: str = '') -> tuple:
+    """Lo que decide cómo maqueta Qt, medido en este proceso: plataforma, dpi,
+    fuentes registradas, la fuente efectiva (tras la sustitución) y el ancho
+    de una muestra de números en las fuentes del reporte, a los tamaños,
+    pesos y estrechamientos que usa (`_ajustar_montos` estrecha hasta 62 %),
+    y una tabla de montos maquetada con la hoja de estilo del reporte (`css`).
+    Si la del hijo no es idéntica a la del padre, el reporte sale en un solo
+    proceso: el PDF repartido o es el mismo o no se usa."""
     from PySide6.QtCore import QSizeF
     from PySide6.QtGui import (QFont, QFontInfo, QFontMetricsF, QGuiApplication,
                                QTextDocument)
+    from core import pdf_reports as pr
     out = [QGuiApplication.platformName(), QGuiApplication.font().toString(),
-           QTextDocument().defaultFont().toString()]
+           QTextDocument().defaultFont().toString(), tuple(_familias_app())]
     pantalla = QGuiApplication.primaryScreen()
     if pantalla is not None:
         out += [pantalla.logicalDotsPerInchX(), pantalla.logicalDotsPerInchY(),
-                pantalla.devicePixelRatio()]
+                pantalla.devicePixelRatio(), pantalla.physicalDotsPerInch()]
     muestra = 'Presupuesto 1,234,567.89 ÁÉÍÓÚ ñ — Wq'
-    for fam in dict.fromkeys(('Inter', familia, 'Roboto Condensed')):
+    for fam in dict.fromkeys(('Inter', familia, pr.FUENTE_ESTRECHA)):
         for negrita in (False, True):
             f = QFont(fam)
             f.setPointSizeF(9)
             f.setBold(negrita)
+            f = pr.sin_alternativas(f)
             fm = QFontMetricsF(f)
-            out += [QFontInfo(f).family(), QFontInfo(f).styleName(),
+            info = QFontInfo(f)
+            out += [info.family(), info.styleName(), info.pointSizeF(),
                     fm.horizontalAdvance(muestra), fm.height(), fm.ascent()]
+            for pt in (6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10):
+                for estira in (100, 88, 75, 62):
+                    f.setPointSizeF(pt)
+                    f.setStretch(estira)
+                    fm = QFontMetricsF(f)
+                    out.append(tuple(fm.horizontalAdvance(n) for n in _NUMEROS))
+                    out.append(QFontInfo(f).family())
     doc = QTextDocument()
     doc.setHtml(f'<p style="font-family:\'{familia}\';font-size:9pt">{muestra} '
                 f'{muestra} {muestra}</p><table border="1"><tr><td>{muestra}'
@@ -226,19 +303,91 @@ def huella(familia: str) -> tuple:
     doc.setPageSize(QSizeF(300, 200))
     sz = doc.documentLayout().documentSize()
     out += [sz.width(), sz.height(), doc.pageCount()]
+    out += _huella_tabla(css)
     return tuple(out)
+
+
+def _huella_tabla(css: str) -> list:
+    """Una tabla de montos apretados maquetada como el cuerpo de un reporte
+    (`documento_pdf`, la hoja de estilo, `_ajustar_montos`): dónde queda
+    cada celda y cuántos renglones tiene."""
+    from PySide6.QtCore import QSizeF
+    from core import pdf_reports as pr
+    filas = ''.join(
+        f'<tr><td>01.0{i}</td><td>Partida de prueba {i}</td>'
+        + ''.join(f'<td align="right">{n}</td>' for n in _NUMEROS[:5])
+        + f'<td align="right"><b>{_NUMEROS[i % 5]}</b></td></tr>'
+        for i in range(4))
+    doc = pr.documento_pdf()
+    doc.setDefaultStyleSheet(css.replace('<style>', '').replace('</style>', ''))
+    doc.setHtml(f'<html><head>{css}</head><body><table width="100%" '
+                f'cellspacing="0" cellpadding="2" border="1">{filas}'
+                '</table></body></html>')
+    doc.setPageSize(QSizeF(330, 2000))
+    doc.setDocumentMargin(0)
+    pr._ajustar_montos(doc)
+    lay = doc.documentLayout()
+    out = []
+    b = doc.begin()
+    while b.isValid():
+        r = lay.blockBoundingRect(b)
+        out.append((round(r.left() * 64), round(r.top() * 64),
+                    round(r.width() * 64), b.layout().lineCount()))
+        b = b.next()
+    return out
 
 
 # ── Padre ────────────────────────────────────────────────────────────────────
 
+#: En un venv de Windows, `python.exe` es un lanzador que abre OTRO proceso
+#: con el intérprete de verdad (dos procesos por hijo, y el arranque dos
+#: veces). El hijo se arranca con el intérprete base y los site-packages del
+#: venv (`proceso_hijo` los agrega). INGEPPTO_PDF_BASE_EXE=1 lo fuerza en
+#: otro sistema (para probarlo).
+_BASE_EXE = (sys.platform == 'win32'
+             or os.environ.get('INGEPPTO_PDF_BASE_EXE', '') == '1')
+
+
+def _interprete_base() -> str | None:
+    """El intérprete base si este es el de un venv y conviene saltarse su
+    lanzador; si no, None."""
+    if not _BASE_EXE or getattr(sys, 'frozen', False) or sys.prefix == sys.base_prefix:
+        return None
+    base = getattr(sys, '_base_executable', '') or ''
+    if (not base or not os.path.isfile(base)
+            or os.path.normcase(os.path.abspath(base))
+            == os.path.normcase(os.path.abspath(sys.executable))):
+        return None
+    return base
+
+
+def _sitios() -> list[str]:
+    """Los site-packages de este intérprete (los del venv), para el hijo
+    arrancado con el intérprete base."""
+    import site
+    out = []
+    try:
+        out += site.getsitepackages()
+    except Exception:                                   # noqa: BLE001
+        pass
+    out += [p for p in sys.path if p.rstrip('/\\').endswith('site-packages')]
+    return [p for p in dict.fromkeys(out) if os.path.isdir(p)]
+
+
 def comando() -> list[str]:
     if getattr(sys, 'frozen', False):
+        # PyInstaller: el propio exe (no hay lanzador de por medio).
         return [sys.executable, OPCION_PROCESO]
-    return [sys.executable, str(Path(__file__).resolve())]
+    return [_interprete_base() or sys.executable, str(Path(__file__).resolve())]
 
 
 def _n_procesos() -> int:
-    return min(4, os.cpu_count() or 1)
+    tope = 4
+    try:                    # para medir como en una máquina más chica
+        tope = int(os.environ.get('INGEPPTO_PDF_PROCESOS') or tope)
+    except ValueError:
+        pass
+    return max(1, min(tope, os.cpu_count() or 1))
 
 
 class _Hijo:
@@ -258,14 +407,19 @@ class _Hijo:
             self.listener = Listener(os.path.join(self._dir, 's'),
                                      family='AF_UNIX', authkey=clave)
         env = dict(os.environ)
-        env[_ENV] = json.dumps({**entorno, 'direccion': self.listener.address,
+        cmd = comando()
+        extra_ent = {}
+        if not getattr(sys, 'frozen', False) and cmd[0] != sys.executable:
+            extra_ent['sitios'] = _sitios()
+        env[_ENV] = json.dumps({**entorno, **extra_ent,
+                                'direccion': self.listener.address,
                                 'clave': clave.hex()})
         # Sin icono en el Dock (macOS): el hijo no abre ventanas.
         env['QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM'] = '1'
         extra = {}
         if sys.platform == 'win32':
             extra['creationflags'] = 0x08000000        # sin ventana de consola
-        self.proc = subprocess.Popen(comando(), env=env, stdin=subprocess.DEVNULL,
+        self.proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, **extra)
         self.conn = None
@@ -329,7 +483,10 @@ def _entorno() -> dict:
 def precalentar():
     """Arranca los procesos antes de armar el HTML (un reporte que se sabe
     grande): así arrancan mientras tanto. `renderizar` los usa o los cierra."""
-    if not ACTIVO or _POOL:
+    if not ACTIVO or _POOL or ARRANQUE > 1.0 or _n_procesos() < 2:
+        # Con arranque caro no se arranca nada a ciegas: puede que el
+        # reporte no compense repartirlo (`compensa`), y los hijos le
+        # quitarían núcleos al proceso que arma el HTML.
         return
     try:
         ent = _entorno()
@@ -352,7 +509,7 @@ def renderizar(renderer, body_html: str, out_path: str) -> bool:
         if not ACTIVO or _n_procesos() < 2:
             return False
         partes = tramos(body_html)
-        if len(partes) < 2:
+        if len(partes) < 2 or not compensa(partes):
             return False
         try:
             return _renderizar(renderer, partes, out_path)
@@ -383,7 +540,7 @@ def _renderizar(renderer, partes, out_path) -> bool:
         'moneda': fm._moneda_doc.get(), 'proyecto_doc': fm._proyecto_doc.get(),
         'db': str(database.DB_PATH), 'familia': familia,
         'literal': pr._CORTES_LITERAL, 'verificar': pr._VERIFICAR_MEDIDAS,
-        'huella': huella(familia),
+        'huella': huella(familia, pr._base_css(renderer.formato)),
     }
     pickle.dumps(trabajo)                   # que se pueda mandar (o nada)
     entorno = _entorno()
@@ -544,7 +701,16 @@ def proceso_hijo():
     conn = None
     try:
         ent = json.loads(os.environ.pop(_ENV))
+        # Para medir como en una máquina donde arrancar un proceso es caro
+        # (Windows: 2–3 s por hijo). Solo pruebas.
+        retardo = float(os.environ.get('INGEPPTO_PDF_RETARDO_HIJO') or 0)
+        if retardo > 0:
+            time.sleep(retardo)
         raiz = ent.get('raiz')
+        if ent.get('sitios'):           # arrancado con el intérprete base
+            import site
+            for sitio in ent['sitios']:
+                site.addsitedir(sitio)
         if raiz and raiz not in sys.path:
             sys.path.insert(0, raiz)
         from multiprocessing.connection import Client
@@ -597,7 +763,7 @@ def _hijo(conn, ent) -> int:
         r.titulo_cover = t['titulo_cover']
         r._varios_subs = t['varios_subs']
         pr._familia(r.formato)
-        if huella(t['familia']) != t['huella']:
+        if huella(t['familia'], pr._base_css(r.formato)) != t['huella']:
             conn.send({'ok': False, 'error': 'la tipografía no coincide'})
             return 1
         lw, lh = r._pagina_logica()

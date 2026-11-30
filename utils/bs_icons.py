@@ -42,7 +42,10 @@ def cargar_fuente() -> bool:
     if not _FONT_PATH.exists():
         _font_id = -1
         return False
-    fid = QFontDatabase.addApplicationFont(str(_FONT_PATH))
+    # Por `registrar_fuente`: los procesos de los PDF grandes
+    # (core/pdf_paralelo) registran las mismas fuentes que la app.
+    from core.pdf_paralelo import registrar_fuente
+    fid = registrar_fuente(_FONT_PATH)
     _font_id = fid
     return fid >= 0
 
