@@ -338,11 +338,11 @@ def test_json_del_catalogo_lleva_el_proveedor(tmp_path):
     cod = sql("SELECT codigo FROM recursos WHERE id=?", a)[0]['codigo']
     ruta = tmp_path / 'c.json'
     exportar_recursos_json(str(ruta))
-    assert all('proveedor' not in r for r in json.loads(ruta.read_text())['recursos'])
+    assert all('proveedor' not in r for r in json.loads(ruta.read_text(encoding="utf-8"))['recursos'])
 
     sql("UPDATE recursos SET proveedor='Ferretería Sol' WHERE id=?", a)
     exportar_recursos_json(str(ruta), filtro_ids=[a])
-    datos = json.loads(ruta.read_text())
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
     assert datos['recursos'][0]['proveedor'] == 'Ferretería Sol'
 
     sql("UPDATE recursos SET proveedor='' WHERE id=?", a)
