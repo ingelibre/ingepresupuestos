@@ -188,36 +188,38 @@ def _a_temporal(datos: bytes, prefijo: str) -> str:
     return tmp.name
 
 
-def con_cache(pid, nombre: str, opciones, generar, *, prefijo='reporte_'):
-    """La ruta de un PDF temporal NUEVO (el que llama lo puede borrar), del
-    caché si está, o el de `generar()` (que devuelve una ruta o None).
+def buscar(pid, nombre: str, opciones, *, prefijo='reporte_'):
+    """(ruta, ficha): la ruta de un PDF temporal NUEVO del caché (el que
+    llama lo puede borrar) o None; con None, generar y luego
+    `guardar(ficha, ruta)`. Para quien genera en varios pasos (el Completo
+    progresivo del Centro); los demás, `con_cache`.
 
-    `opciones()` → (lo_que_eligió_el_usuario, estado_interno): se llama antes
-    y después de generar. Se guarda solo si la huella y lo elegido no
+    `opciones()` → (lo_que_eligió_el_usuario, estado_interno): se llama al
+    buscar y al guardar. Se guarda solo si la huella y lo elegido no
     cambiaron mientras tanto; el estado interno (el cronograma oculto, que la
-    primera vez se crea al generar) se toma de después, que es con lo que
+    primera vez se crea al generar) se toma del final, que es con lo que
     arrancará la próxima vez."""
     if not activa():
-        return generar()
+        return None, None
     ent = entorno(pid)
     if ent is None:
         estadisticas['fallos'] += 1
-        return generar()
+        return None, None
     usuario, interno = opciones()
-    clave = (nombre, pid, usuario, interno, ent)
-    datos = _PDFS.get(clave)
+    datos = _PDFS.get((nombre, pid, usuario, interno, ent))
     if datos is not None:
         estadisticas['aciertos'] += 1
-        return _a_temporal(datos, prefijo)
+        return _a_temporal(datos, prefijo), None
     estadisticas['fallos'] += 1
-    ruta = generar()
-    if ruta:
-        guardar(ruta, pid, nombre, usuario, ent, opciones)
-    return ruta
+    return None, (pid, nombre, usuario, ent, opciones)
 
 
-def guardar(ruta, pid, nombre, usuario, ent, opciones):
-    """Guarda `ruta` si nada cambió desde `ent`/`usuario` (ver `con_cache`)."""
+def guardar(ficha, ruta):
+    """Guarda `ruta` con la `ficha` de `buscar`, si nada cambió desde
+    entonces. Con ficha None (caché apagado, sin huella) no hace nada."""
+    if ficha is None or not ruta:
+        return
+    pid, nombre, usuario, ent, opciones = ficha
     usuario2, interno2 = opciones()
     if usuario2 != usuario or entorno(pid) != ent:
         estadisticas['descartados'] += 1
@@ -231,6 +233,17 @@ def guardar(ruta, pid, nombre, usuario, ent, opciones):
         return
     _PDFS.put((nombre, pid, usuario2, interno2, ent), datos, len(datos))
     estadisticas['guardados'] += 1
+
+
+def con_cache(pid, nombre: str, opciones, generar, *, prefijo='reporte_'):
+    """La ruta de un PDF temporal NUEVO: del caché si está, o la de
+    `generar()` (una ruta o None), que queda guardada (ver `buscar`)."""
+    ruta, ficha = buscar(pid, nombre, opciones, prefijo=prefijo)
+    if ruta:
+        return ruta
+    ruta = generar()
+    guardar(ficha, ruta)
+    return ruta
 
 
 # ── Cuerpos maquetados del Reporte Completo ─────────────────────────────────
@@ -420,10 +433,17 @@ def opciones_centro(vista, args=(), kwargs=None):
         sub = None
     llamada = (tuple(a for a in args if not callable(a)),
                tuple(sorted((k, v) for k, v in (kwargs or {}).items()
-                            if not callable(v))))
+                            if k != 'progress' and not callable(v))))
     usuario = (llamada, idx('_cmb_periodo'), idx('_cmb_papel'),
                marcado('_chk_unahoja'), marcado('_chk_sin_sep'), sub, secciones)
     return usuario, _estado_cronograma(vista)
+
+
+def buscar_centro(vista, nombre: str, prefijo: str = 'reporte_', **kwargs):
+    """`buscar` con las opciones del Centro (`vista`) y la llamada `kwargs`:
+    la misma clave que `cacheado(nombre)` sobre un método llamado así."""
+    return buscar(vista.pid, nombre, lambda: opciones_centro(vista, (), kwargs),
+                  prefijo=prefijo)
 
 
 def cacheado(nombre: str, prefijo: str = 'reporte_'):

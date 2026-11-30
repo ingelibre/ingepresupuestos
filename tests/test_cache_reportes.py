@@ -602,3 +602,53 @@ def test_completo(vista, monkeypatch):
         assert e['maquetas_nuevas'] == 0
     finally:
         vista._chk_sec['cron_curva'].setChecked(True)
+
+
+def test_completo_progresivo_del_centro(monkeypatch):
+    """La vista previa del Completo (paso a paso, `_TrabajoCompleto`) usa la
+    misma clave que el de una vez (Ctrl+P): uno guarda y el otro acierta, y
+    tras editar se rehace paso a paso, igual que sin caché."""
+    monkeypatch.setattr(rv.ReportesView, '_set_busy_cursor', lambda self, on: None)
+    v = rv.ReportesView(PID, 'progresivo', autoselect=False)
+    v.resize(1200, 800)
+    v.show()
+    for c, chk in v._chk_sec.items():          # un Completo corto
+        chk.blockSignals(True)
+        chk.setChecked(c in ('resumen', 'presupuesto', 'cron_valorizado'))
+        chk.blockSignals(False)
+
+    def esperar():
+        import time
+        fin = time.monotonic() + 120
+        while v._trabajo is not None or v._tmp_pdf is None:
+            assert time.monotonic() < fin, 'no terminó a tiempo'
+            QApplication.processEvents()
+
+    def vista_previa():
+        v._tmp_pdf = None
+        v._tipo_actual = None
+        v._on_card_clicked('completo')
+        esperar()
+        with open(v._tmp_pdf, 'rb') as fh:
+            datos = fh.read()
+        return _hojas(v._tmp_pdf), datos
+
+    try:
+        sincrono = _leer(v.generar_pdf_sincrono('completo', rapido=False))
+        n = cr.estadisticas['aciertos']
+        hojas, _ = vista_previa()
+        assert cr.estadisticas['aciertos'] == n + 1 and v._trabajo is None
+        assert hojas == sincrono
+        _sql("UPDATE partidas SET descripcion='PROGRESIVO TRAS EDITAR' WHERE id=?",
+             (_partida(0),))
+        hojas2, _ = vista_previa()
+        assert cr.estadisticas['aciertos'] == n + 1
+        sin = _sin_cache(lambda: _leer(v.generar_pdf_sincrono('completo', rapido=False)),
+                         monkeypatch)
+        assert hojas2 == sin, _diferencias(hojas2, sin)
+        assert hojas2 != hojas
+        assert _leer(v.generar_pdf_sincrono('completo', rapido=False)) == hojas2
+        assert cr.estadisticas['aciertos'] == n + 2       # lo guardó el progresivo
+    finally:
+        v.close()
+        v.deleteLater()

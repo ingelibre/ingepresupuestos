@@ -1278,6 +1278,8 @@
  "Generando PDF (puede tomar unos segundos)…": "Generating PDF (may take a few seconds)…",
  "Generando con IA…  ⏳": "Generating with AI…  ⏳",
  "Generando reporte completo… ({nombre})": "Generating full report… ({nombre})",
+ "Generando… sección {i} de {n}": "Generating… section {i} of {n}",
+ "Generando… numerando las páginas": "Generating… numbering the pages",
  "Generando vista previa": "Generating preview",
  "Generando {nombre}…": "Generating {nombre}…",
  "Generar": "Generate",

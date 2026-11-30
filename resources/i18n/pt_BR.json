@@ -1277,6 +1277,8 @@
  "Generando PDF (puede tomar unos segundos)…": "Gerando o PDF (pode levar alguns segundos)…",
  "Generando con IA…  ⏳": "Gerando com IA…  ⏳",
  "Generando reporte completo… ({nombre})": "Gerando o relatório completo… ({nombre})",
+ "Generando… sección {i} de {n}": "Gerando… seção {i} de {n}",
+ "Generando… numerando las páginas": "Gerando… numerando as páginas",
  "Generando vista previa": "Gerando pré-visualização",
  "Generando {nombre}…": "Gerando {nombre}…",
  "Generar": "Gerar",

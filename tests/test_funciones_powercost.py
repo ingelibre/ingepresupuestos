@@ -242,8 +242,15 @@ def test_ctrl_numero_filtra_los_insumos_por_grupo():
     for otra in _VIVAS:
         if otra is not v:
             otra.hide()
+    # Bajo _MIN_WIDTH_BOTH_PANELS la vista oculta el panel ACU/Insumos y el
+    # QShortcut de Ctrl+1 (contexto WidgetWithChildren) ya no se dispara. Con
+    # las fuentes del repo en offscreen la vista quedaba en 1049 px (umbral
+    # 1050) en Windows — diagnóstico de la minipc, 29-11-2026.
+    v.resize(v._MIN_WIDTH_BOTH_PANELS + 300, 900)
     v.show()
     QApplication.processEvents()     # el panel de pestañas entra diferido
+    QTest.qWait(300)                 # deja correr _on_resize_settled (200 ms)
+    assert v.hsplit.widget(1).isVisible()
     v.tabs.setCurrentIndex(1)
     v.cargar_insumos(None)
     total = v.tbl_ins.rowCount()
