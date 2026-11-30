@@ -130,3 +130,89 @@ def teclas_usadas(perfil: str | None = None) -> set[str]:
              for a in ACCIONES for k in t[a]}
             | {QKeySequence(k).toString(QKeySequence.PortableText)
                for k in t['reportes']})
+
+
+# ── Filas de ayuda (teclas, qué hace) ─────────────────────────────────────
+# UNA sola definición: las usan la ventana F1 del proyecto y Configuración ▸
+# Atajos de teclado. Antes Configuración tenía su propia lista fija, que no
+# seguía el perfil elegido (3.2.8).
+
+def nombre(perfil: str | None = None) -> str:
+    from utils.i18n import tr
+    return tr(teclas(perfil)['nombre'])
+
+
+def _texto_teclas(t: dict, *acciones) -> str:
+    from utils.i18n import tr
+    flechas = {'Up': '↑', 'Down': '↓', 'Left': '←', 'Right': '→'}
+    nombres = {'Alt+Home': tr('Alt+Inicio'), 'Alt+End': tr('Alt+Fin')}
+    out = []
+    for a in acciones:
+        for k in t[a]:
+            if k in nombres:
+                out.append(nombres[k])
+                continue
+            for en, fl in flechas.items():
+                k = k.replace('+' + en, '+' + fl)
+            out.append(k.replace('Ins', 'Insert'))
+    return ' / '.join(out)
+
+
+def filas_generales() -> list[tuple[str, str]]:
+    """Atajos de la vista de proyecto que no dependen del perfil."""
+    from utils.i18n import tr
+    return [
+        ('F1',                 tr('Mostrar este diálogo')),
+        ('F5',                 tr('Recalcular precios y totales')),
+        ('Ctrl+Z / Ctrl+Y',    tr('Deshacer / Rehacer')),
+        ('Ctrl+H',             tr('Buscar y reemplazar')),
+        ('Esc',                tr('Deseleccionar partida')),
+        ('Ctrl+F',             tr('Enfocar buscador del topbar')),
+        ('Ctrl+N',             tr('Nuevo proyecto')),
+        ('Ctrl+O',             tr('Abrir otro proyecto')),
+        ('Ctrl+P',             tr('Imprimir reporte')),
+        ('Ctrl+R',             tr('Centro de Reportes')),
+        ('Ctrl+S',             tr('Guardar (notas/memoria)')),
+    ]
+
+
+def filas_arbol(perfil: str | None = None) -> list[tuple[str, str]]:
+    """Filas (teclas, qué hace) del árbol de partidas con `perfil` (#67)."""
+    from utils.i18n import tr
+    t = teclas(perfil)
+
+    def _k(*acciones):
+        return _texto_teclas(t, *acciones)
+
+    filas = [
+        (_k('partida'),   tr('Insertar partida debajo')),
+        (_k('titulo'),    tr('Insertar título al mismo nivel')),
+        (_k('subtitulo'), tr('Insertar subtítulo dentro del título')),
+        (_k('editar'),    tr('Editar partida seleccionada')),
+        (_k('duplicar'),  tr('Duplicar partida')),
+        (tr('Supr / Delete'), tr('Eliminar partida(s)')),
+        ('Ctrl+C / Ctrl+V', tr('Copiar / Pegar + subárbol')),
+        ('Ctrl+X',        tr('Cortar (copia y elimina)')),
+        (_k('mover_arriba', 'mover_abajo'), tr('Mover arriba / abajo')),
+        (_k('mover_tope', 'mover_fondo'),
+         tr('Mover al principio / al final de su nivel')),
+    ]
+    if t['subir_nivel'] or t['bajar_nivel']:
+        filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
+    if t['tab_nivel']:
+        filas.append(('Shift+Tab / Tab', tr('Subir / bajar nivel')))
+    if t['buscar']:
+        filas.append((_k('buscar'), tr('Buscar en el presupuesto')))
+    if t['reportes']:
+        from core.pdf_reports import REPORT_TYPES
+        _nom = {c: n for c, n, _d in REPORT_TYPES}
+        for _tecla, _codigo in t['reportes'].items():
+            filas.append((_tecla, tr('Reporte: {r}').format(
+                r=tr(_nom.get(_codigo, _codigo)).replace('&', ''))))
+    filas += [
+        (tr('Ctrl+Inicio'),  tr('Ir a la primera partida')),
+        (tr('Ctrl+Fin'),     tr('Ir a la última partida')),
+        (tr('Doble clic'),   tr('Editar metrado inline')),
+        (tr('Clic derecho'), tr('Menú de partida')),
+    ]
+    return [f for f in filas if f[0]]

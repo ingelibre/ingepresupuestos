@@ -7542,59 +7542,12 @@ class ProyectoView(QWidget):
 
     def _nombre_perfil_atajos(self) -> str:
         from core import atajos as _at
-        return tr(_at.teclas(self._perfil_atajos_aplicado)['nombre'])
+        return _at.nombre(self._perfil_atajos_aplicado)
 
     def _atajos_arbol_filas(self) -> list:
         """Filas (teclas, qué hace) del árbol con el perfil activo (#67)."""
         from core import atajos as _at
-        t = _at.teclas(self._perfil_atajos_aplicado)
-        flechas = {'Up': '↑', 'Down': '↓', 'Left': '←', 'Right': '→'}
-        nombres = {'Alt+Home': tr('Alt+Inicio'), 'Alt+End': tr('Alt+Fin')}
-
-        def _k(*acciones):
-            out = []
-            for a in acciones:
-                for k in t[a]:
-                    if k in nombres:
-                        out.append(nombres[k])
-                        continue
-                    for en, fl in flechas.items():
-                        k = k.replace('+' + en, '+' + fl)
-                    out.append(k.replace('Ins', 'Insert'))
-            return ' / '.join(out)
-
-        filas = [
-            (_k('partida'),   tr('Insertar partida debajo')),
-            (_k('titulo'),    tr('Insertar título al mismo nivel')),
-            (_k('subtitulo'), tr('Insertar subtítulo dentro del título')),
-            (_k('editar'),    tr('Editar partida seleccionada')),
-            (_k('duplicar'),  tr('Duplicar partida')),
-            (tr('Supr / Delete'), tr('Eliminar partida(s)')),
-            ('Ctrl+C / Ctrl+V', tr('Copiar / Pegar + subárbol')),
-            ('Ctrl+X',        tr('Cortar (copia y elimina)')),
-            (_k('mover_arriba', 'mover_abajo'), tr('Mover arriba / abajo')),
-            (_k('mover_tope', 'mover_fondo'),
-             tr('Mover al principio / al final de su nivel')),
-        ]
-        if t['subir_nivel'] or t['bajar_nivel']:
-            filas.append((_k('subir_nivel', 'bajar_nivel'), tr('Subir / bajar nivel')))
-        if t['tab_nivel']:
-            filas.append(('Shift+Tab / Tab', tr('Subir / bajar nivel')))
-        if t['buscar']:
-            filas.append((_k('buscar'), tr('Buscar en el presupuesto')))
-        if t['reportes']:
-            from core.pdf_reports import REPORT_TYPES
-            _nom = {c: n for c, n, _d in REPORT_TYPES}
-            for _tecla, _codigo in t['reportes'].items():
-                filas.append((_tecla, tr('Reporte: {r}').format(
-                    r=tr(_nom.get(_codigo, _codigo)).replace('&', ''))))
-        filas += [
-            (tr('Ctrl+Inicio'),  tr('Ir a la primera partida')),
-            (tr('Ctrl+Fin'),     tr('Ir a la última partida')),
-            (tr('Doble clic'),   tr('Editar metrado inline')),
-            (tr('Clic derecho'), tr('Menú de partida')),
-        ]
-        return [f for f in filas if f[0]]
+        return _at.filas_arbol(self._perfil_atajos_aplicado)
 
     def _mostrar_atajos(self):
         """Muestra un diálogo con todos los atajos de teclado del proyecto,
@@ -7603,6 +7556,7 @@ class ProyectoView(QWidget):
                                           QDialogButtonBox, QGridLayout, QWidget,
                                           QFrame)
         from PySide6.QtGui import QPalette, QColor as _QColor
+        from core import atajos as _at
 
         dlg = QDialog()
         dlg.setWindowTitle(tr("Atajos de teclado"))
@@ -7642,18 +7596,7 @@ class ProyectoView(QWidget):
         columnas = [
             # Columna 1
             [
-                (tr('Generales'), [
-                    ('F1',                 tr('Mostrar este diálogo')),
-                    ('F5',                 tr('Recalcular precios y totales')),
-                    ('Ctrl+Z / Ctrl+Y',    tr('Deshacer / Rehacer')),
-                    ('Ctrl+H',             tr('Buscar y reemplazar')),
-                    ('Esc',                tr('Deseleccionar partida')),
-                    ('Ctrl+F',             tr('Enfocar buscador del topbar')),
-                    ('Ctrl+N',             tr('Nuevo proyecto')),
-                    ('Ctrl+O',             tr('Abrir otro proyecto')),
-                    ('Ctrl+P',             tr('Imprimir reporte')),
-                    ('Ctrl+R',             tr('Centro de Reportes')),
-                ]),
+                (tr('Generales'), _at.filas_generales()),
                 (tr('Cronograma — Gantt'), [
                     (tr('Ctrl + rueda'),       tr('Zoom horizontal (acercar/alejar)')),
                     (tr('Rueda'),              tr('Scroll vertical sincronizado')),
