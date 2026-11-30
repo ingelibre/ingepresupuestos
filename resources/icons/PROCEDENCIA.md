@@ -47,6 +47,12 @@ equivalente del upstream actual, que ya es GPL-3.0.
   disquete, y es a color; este va en un solo tono (`currentColor`) para
   colorearlo con `icon_colored`. Dibujado para el proyecto. © Marco Sumari,
   GPL-3.0-or-later.
+- `recalcular.svg`, `niveles.svg`, `ir-seleccion.svg` — Recalcular, «Mostrar
+  hasta el nivel…» e «Ir a la selección» en la barra del árbol (issue #47,
+  30 nov 2026). Eran los glifos «⟳», «≡» y «◎», que Inter no trae: cada
+  sistema los dibujaba con otra fuente o no los dibujaba. Un solo tono
+  (`currentColor`), en blanco con `icon_colored`. Dibujados para el
+  proyecto. © Marco Sumari, GPL-3.0-or-later.
 
 ## Otras carpetas
 

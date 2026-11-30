@@ -198,7 +198,9 @@ def test_el_donut_pide_el_ancho_de_su_leyenda():
     w_amt, w_pct = ch._columnas_leyenda(fm)
     fb = QFont(f); fb.setBold(True)
     minimo = 28 + QFontMetrics(fb).horizontalAdvance("Total") + 8 + w_amt + ch._GAP + w_pct + 10
-    assert ch.minimumSizeHint().width() == minimo > 160, (ch.minimumSizeHint(), minimo)
+    # «>=»: desde la issue #47 el mínimo también deja cada entrada en una
+    # línea con el cuerpo menor (tests/test_iconos_barra_arbol.py).
+    assert ch.minimumSizeHint().width() >= minimo > 160, (ch.minimumSizeHint(), minimo)
     assert ch.sizeHint().width() >= minimo
     assert ch.minimumWidth() == 0            # el hint manda, no un fijo
     # Sin moneda no hay fila Total ni columna de montos: cabe en lo de siempre.

@@ -2613,32 +2613,36 @@ class ProyectoView(QWidget):
 
         hl.addSpacing(4)
 
-        # Recalcular
-        btn_recalc = QPushButton("⟳")
-        btn_recalc.setFixedSize(26, 26)
-        btn_recalc.setToolTip(_tr_b("Recalcular"))
-        btn_recalc.setStyleSheet(
-            f"QPushButton {{ background:rgba(255,255,255,0.12); color:white; border:none;"
-            f" border-radius:4px; font-size:13px; font-weight:700; min-height:0; padding:0; }}"
-            f"QPushButton:hover {{ background:rgba(255,255,255,0.25); }}"
-        )
+        # Recalcular · Niveles · Ir a la selección: cuadrados de ICONO, no de
+        # texto. Eran «⟳», «≡» y «◎», glifos que Inter (la fuente de la app)
+        # no trae, así que cada sistema los pintaba con la fuente que le
+        # tocara: a un usuario el símbolo de uno no se le veía (issue #47).
+        # Los SVG van empaquetados y en un solo tono: se ven igual en todos.
+        def _ibtn(nombre_icono, tooltip):
+            b = QPushButton()
+            b.setFixedSize(26, 26)
+            b.setIcon(icon_colored(nombre_icono, "white"))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(tooltip)
+            b.setStyleSheet(
+                f"QPushButton {{ background:rgba(255,255,255,0.12); border:none;"
+                f" border-radius:4px; min-height:0; padding:0; }}"
+                f"QPushButton:hover {{ background:rgba(255,255,255,0.25); }}"
+                f"QPushButton::menu-indicator {{ width:0; }}"
+            )
+            return b
+
+        btn_recalc = _ibtn("recalcular", _tr_b("Recalcular"))
         btn_recalc.clicked.connect(self.recalcular)
         hl.addWidget(btn_recalc)
+        self._btn_recalcular = btn_recalc
 
         # Niveles: abre el árbol hasta el nivel elegido (Todos · Nivel 1 · 2 …).
         # El menú se arma al abrirse, porque cuántos niveles hay depende del
         # sub-presupuesto que esté a la vista.
         self._nivel_visible = None
         self._rama_visible = None      # «Expandir solo el título seleccionado»
-        self._btn_niveles = QPushButton("≡")
-        self._btn_niveles.setFixedSize(26, 26)
-        self._btn_niveles.setToolTip(_tr_b("Mostrar hasta el nivel…"))
-        self._btn_niveles.setStyleSheet(
-            f"QPushButton {{ background:rgba(255,255,255,0.12); color:white; border:none;"
-            f" border-radius:4px; font-size:14px; font-weight:700; min-height:0; padding:0; }}"
-            f"QPushButton:hover {{ background:rgba(255,255,255,0.25); }}"
-            f"QPushButton::menu-indicator {{ width:0; }}"
-        )
+        self._btn_niveles = _ibtn("niveles", _tr_b("Mostrar hasta el nivel…"))
         self._menu_niveles = QMenu(self._btn_niveles)
         self._menu_niveles.aboutToShow.connect(self._armar_menu_niveles)
         self._btn_niveles.setMenu(self._menu_niveles)
@@ -2646,16 +2650,10 @@ class ProyectoView(QWidget):
 
         # Ir a la selección (issue #15): tras desplazarse por un presupuesto
         # largo, vuelve a la partida o título seleccionado.
-        btn_ir_sel = QPushButton("◎")
-        btn_ir_sel.setFixedSize(26, 26)
-        btn_ir_sel.setToolTip(_tr_b("Ir a la selección"))
-        btn_ir_sel.setStyleSheet(
-            f"QPushButton {{ background:rgba(255,255,255,0.12); color:white; border:none;"
-            f" border-radius:4px; font-size:13px; font-weight:700; min-height:0; padding:0; }}"
-            f"QPushButton:hover {{ background:rgba(255,255,255,0.25); }}"
-        )
+        btn_ir_sel = _ibtn("ir-seleccion", _tr_b("Ir a la selección"))
         btn_ir_sel.clicked.connect(self._ir_a_seleccion)
         hl.addWidget(btn_ir_sel)
+        self._btn_ir_seleccion = btn_ir_sel
 
         self._btn_layout = QPushButton("↕")
         self._btn_layout.setFixedSize(26, 26)
@@ -3086,7 +3084,7 @@ class ProyectoView(QWidget):
         hl.addWidget(btn_add, 0, Qt.AlignVCenter)
 
         # Guardar en Biblioteca: botón cuadrado de icono, como los de la barra
-        # del árbol (⟳ ≡ ◎ ↕) pero en su versión para fondo claro. El ACU se
+        # del árbol (Recalcular, Niveles…) pero en su versión para fondo claro. El ACU se
         # guarda solo, celda a celda: el tooltip dice a qué guarda este
         # botón, porque David Ramos (16 sep 2026) lo tomó por el «Guardar»
         # del ACU.
@@ -13578,7 +13576,19 @@ class _DonutChart(QWidget):
         if self._moneda is not None:
             f_tot = QFont(f_ley); f_tot.setBold(True)
             w_tot = QFontMetrics(f_tot).horizontalAdvance(tr("Total")) + 8
-        return max(160, 28 + w_tot + w_cols + 10)
+        # Y que con el cuerpo menor cada entrada quepa en UNA línea: medido
+        # solo por la fila Total, en el ancho mínimo las cuatro entradas
+        # partían el monto a una segunda línea aunque la letra ya estuviera
+        # en 6.5 pt (issue #47). Las etiquetas son los cuatro tipos: el
+        # mínimo crece unos pocos píxeles, no con el nombre de un proyecto.
+        f_min = QFont(); f_min.setPointSizeF(self._PT_LEYENDA[-1])
+        fm_min = QFontMetrics(f_min)
+        a_min, p_min = self._columnas_leyenda(fm_min, self._PT_LEYENDA[-1])
+        w_cols_min = p_min + ((a_min + self._GAP) if a_min else 0)
+        w_lbl_min = max([fm_min.horizontalAdvance(l)
+                         for l, _m, _p in self._leyenda_textos()] or [0])
+        una_linea = 28 + w_lbl_min + 8 + w_cols_min + 10
+        return max(160, 28 + w_tot + w_cols + 10, una_linea)
 
     # Cuerpos de la leyenda, de mayor a menor: se usa el primero con el que
     # cada entrada cabe en UNA línea (issue #47). Solo si ni el menor alcanza

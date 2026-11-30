@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mira «Ir a la selección» de la barra del árbol. Dibujado para
+     IngePresupuestos. © 2026 Marco Sumari · GPL-3.0-or-later. Un tono (currentColor). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="12" r="7"/>
+  <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+  <path d="M12 1.8v3.4M12 18.8v3.4M1.8 12h3.4M18.8 12h3.4"/>
+</svg>
