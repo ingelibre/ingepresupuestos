@@ -352,3 +352,23 @@ def test_el_dialogo_explica_por_que_no_hay_modo_utilidad():
     assert dlg.btn_aplicar.isEnabled()
     assert 'Factor' in dlg.lbl_prev.text()
     dlg.deleteLater()
+
+
+def test_una_partida_vinculada_arrastra_a_su_grupo():
+    """ACU vinculado (#45): ajustar solo una partida del grupo cambia también
+    a sus compañeras (las sincroniza `_recalcular_pu`). La vista previa debe
+    contarlas o el total no llega al objetivo."""
+    from core import acu_vinculo
+    _bd()
+    sel, fuera = _ids_bajo('03')[0], _ids_bajo('01')[0]
+    conn = d.get_db()
+    acu_vinculo.vincular(conn, [sel, fuera], sel)
+    conn.commit()
+    conn.close()
+    objetivo = round(_total() + 5000, 2)
+    p, _ = _proponer_y_aplicar(objetivo, 'seleccion', [sel])
+    _cerca(p)
+    assert p.n_partidas == 2
+    _, pus = _acu()
+    assert pus[sel] == pus[fuera]
+    assert _sin_inconsistencias() == []

@@ -349,6 +349,12 @@ def proponer(conn, pid: int, objetivo: float, modo: str,
         if not ids:
             prop.motivo = SIN_SELECCION
             return prop
+        # Una partida con ACU vinculado (#45) arrastra a su grupo: al
+        # recalcularla, `_recalcular_pu` le copia el ACU escalado a las demás.
+        # Se cuentan desde la vista previa, o el total no llegaría al objetivo.
+        from core import acu_vinculo
+        ids = list(dict.fromkeys(
+            ids + [c['id'] for i in ids for c in acu_vinculo.companeras(conn, i)]))
     return _proponer_escala(conn, pid, prop, ids, tot['cd'])
 
 
