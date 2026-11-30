@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from core.prompts_ia import (formato_especificacion, formato_memoria,
-                             reglas_secuencia_obra)
+                             instrucciones_tdr, reglas_secuencia_obra)
 
 _REGLAS = (" Los números los calcula IngePresupuestos: no los inventes. Antes de "
            "escribir, usa dry_run: true (preview: true en set_formula), enséñame qué cambia y el total antes y "
@@ -105,6 +105,24 @@ PROMPTS = {
         "enséñame programmed_days y los warnings (fuera de plazo, sin "
         "duración, ciclos), y guárdalo solo cuando lo apruebe.\n\n"
         "SECUENCIA CONSTRUCTIVA:\n"),
+    "requerimiento_tdr": (
+        "Requerimiento y TDR",
+        "Arma un requerimiento de obra con los insumos del proyecto y redacta "
+        "su TDR o especificaciones técnicas.",
+        (("proyecto", "Proyecto (por nombre)", True),
+         ("pedido", "Qué se pide: una categoría, insumos o «lo pendiente de "
+                    "cemento»…; sin él, revisa uno ya creado", False)),
+        "En el proyecto «{proyecto}» (Control de Obra; debe estar «En "
+        "ejecución»), pedido: {pedido}. Mira list_requirements (categorías y "
+        "lo ya pedido). Si hay que crear uno, propón categoría y líneas: "
+        "insumos de los ACU del proyecto (resource_id, de search_resources o "
+        "get_acu) o from_balance: true para lo pendiente de la categoría; "
+        "pruébalo con create_requirement y dry_run: true, enséñamelo y créalo "
+        "cuando lo apruebe. Luego get_requirement trae las líneas con precio, "
+        "el total en letras y el desglose del acero: redacta el documento con "
+        "estas reglas y guárdalo con set_requirement_tdr (replace: true solo "
+        "si ya había uno y lo apruebo). Usa exactamente los insumos, "
+        "cantidades y precios que trae; no inventes datos de la entidad.\n\n"),
     "armar_formula": (
         "Armar la fórmula polinómica",
         "Propone los monomios con sus índices y coeficientes.",
@@ -119,10 +137,12 @@ PROMPTS = {
 #: al final del pedido, sin copiarlo aquí.
 _BASE = {"redactar_especificaciones": formato_especificacion,
          "memoria_descriptiva": formato_memoria,
-         "cronograma_obra": reglas_secuencia_obra}
+         "cronograma_obra": reglas_secuencia_obra,
+         "requerimiento_tdr": instrucciones_tdr}
 
 #: Valor de un argumento opcional que no se dio.
-_POR_DEFECTO = {"titulo": "todo el proyecto"}
+_POR_DEFECTO = {"titulo": "todo el proyecto",
+                "pedido": "ninguno nuevo (revisa los que hay)"}
 
 
 def publicos() -> list[dict]:
@@ -148,5 +168,6 @@ def obtener(nombre, argumentos) -> dict:
     return {"description": desc, "messages": [{"role": "user", "content": {
         "type": "text", "text": txt.format(**valores) + base + (
             "" if nombre in ("revisar_presupuesto", "redactar_especificaciones",
-                             "memoria_descriptiva", "cronograma_obra")
+                             "memoria_descriptiva", "cronograma_obra",
+                             "requerimiento_tdr")
             else _REGLAS)}}]}

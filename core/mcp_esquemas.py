@@ -416,6 +416,53 @@ HERRAMIENTAS: list[dict] = [
      "inputSchema": _obj({"valuation_id": _ID, "only_executed": _BOOL,
                           "offset": _DESDE, "limit": _LIMITE},
                          ("valuation_id",))},
+    {"name": "list_requirements", "lee": True,
+     "description": "Requerimientos de obra (Control de Obra) del proyecto: "
+                    "número, fecha, categoría, tipo (mat/eq/sc), estado "
+                    "(abierto/cerrado), líneas y si tiene TDR; y las categorías "
+                    "válidas para crear uno.",
+     "inputSchema": _obj({"project_id": _PID}, ("project_id",))},
+    {"name": "get_requirement", "lee": True,
+     "description": "Detalle de un requerimiento: sus líneas con P.U. del "
+                    "proyecto, parcial, lo presupuestado, lo pedido en otros "
+                    "requerimientos y el saldo; total y total en letras, el "
+                    "TDR guardado y, si pide acero, el desglose en varillas de "
+                    "9 m por diámetro. Es lo que hace falta para redactar su TDR.",
+     "inputSchema": _obj({"requirement_id": _ID}, ("requirement_id",))},
+    {"name": "create_requirement", "lee": False,
+     "description": "Crea el siguiente requerimiento (numeración correlativa) "
+                    "de una categoría de list_requirements; el tipo (mat/eq/sc) "
+                    "sale de ella. Solo con el proyecto «En ejecución». Las "
+                    "líneas: insumos de los ACU del proyecto (resource_id, del "
+                    "mismo tipo; la mano de obra no va por requerimiento) o "
+                    "extras sin resource_id con description y unit. "
+                    "`from_balance: true` las precarga como la app: lo "
+                    "presupuestado de esa categoría menos lo ya pedido en otros "
+                    "requerimientos; `lines` se suman o corrigen esa carga. "
+                    "Las unidades por pieza (bolsa, galón, varilla…) se "
+                    "redondean hacia arriba.",
+     "inputSchema": _obj({
+         "project_id": _PID,
+         "category": dict(_TXT, minLength=1),
+         "date": {"type": "string", "maxLength": 10, "description": "aaaa-mm-dd"},
+         "from_balance": _BOOL,
+         "notes": {"type": "string", "maxLength": 4000},
+         "lines": {"type": "array", "minItems": 1, "maxItems": 500,
+                   "items": _obj({"resource_id": _ID,
+                                  "description": _TXT, "unit": _TXT,
+                                  "quantity": _POS},
+                                 ("quantity",))}},
+         ("project_id", "category"))},
+    {"name": "set_requirement_tdr", "lee": False, "destruye": True,
+     "description": "Guarda el cuerpo del documento del requerimiento (TDR o "
+                    "especificaciones técnicas), en texto plano. Si la primera "
+                    "línea es «ASUNTO: …», va al encabezado. Solo abierto y con "
+                    "el proyecto «En ejecución»; no pisa un TDR sin "
+                    "`replace: true`.",
+     "inputSchema": _obj({"requirement_id": _ID,
+                          "text": {"type": "string", "minLength": 1,
+                                   "maxLength": 60000},
+                          "replace": _BOOL}, ("requirement_id", "text"))},
     {"name": "create_valuation", "lee": False,
      "description": "Crea la siguiente valorización. Solo con el proyecto «En "
                     "ejecución». Fechas aaaa-mm-dd.",
@@ -571,7 +618,7 @@ SIMULABLES = ("add_items", "set_metrado", "set_acu", "set_price", "set_schedule"
               "update_project", "set_footer", "set_specs", "set_memoria",
               "set_overhead", "set_valuation_progress", "replace_resource",
               "multiply_quantities", "set_separator", "create_subitem",
-              "purge_subitems")
+              "purge_subitems", "create_requirement", "set_requirement_tdr")
 for _h in HERRAMIENTAS:
     if _h["name"] in SIMULABLES:
         _h["inputSchema"]["properties"]["dry_run"] = {

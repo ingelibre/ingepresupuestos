@@ -56,22 +56,26 @@ def redondear_para_pedido(cantidad, unidad) -> float:
 # ── Cabecera: crear / listar / cerrar / eliminar ─────────────────────────────
 
 def crear_requerimiento(proyecto_id: int, fecha: str = '',
-                        categoria: str = '', tipo: str = '') -> int:
+                        categoria: str = '', tipo: str = '', conn=None) -> int:
     """Crea un requerimiento. El `tipo` ('mat'|'eq'|'sc') se fija aquí y NO cambia
     al renombrar la categoría (así no se pierde el detalle ya cargado). Si no se
-    pasa, se deriva de la categoría."""
+    pasa, se deriva de la categoría. Con `conn`, dentro de esa transacción y
+    sin confirmar (el MCP)."""
     tipo = (tipo or clasificador.tipo_de_categoria(categoria or '')).strip() or 'mat'
-    conn = get_db()
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         n = obra_crud.siguiente_numero(conn, 'requerimientos', proyecto_id)
         cur = conn.execute(
             "INSERT INTO requerimientos (proyecto_id, numero, fecha, categoria, tipo) "
             "VALUES (?,?,?,?,?)",
             (proyecto_id, n, fecha or '', categoria or '', tipo))
-        conn.commit()
+        if propia:
+            conn.commit()
         return cur.lastrowid
     finally:
-        conn.close()
+        if propia:
+            conn.close()
 
 
 def tipo_de_requerimiento(req: dict) -> str:
@@ -152,8 +156,9 @@ def eliminar_requerimiento(req_id: int) -> bool:
 
 # ── Detalle: insumos solicitados por tipo ────────────────────────────────────
 
-def get_detalle(req_id: int, tipo: str) -> list[dict]:
-    conn = get_db()
+def get_detalle(req_id: int, tipo: str, conn=None) -> list[dict]:
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         rows = conn.execute(
             "SELECT recurso_id, descripcion, unidad, cantidad FROM "
@@ -161,22 +166,24 @@ def get_detalle(req_id: int, tipo: str) -> list[dict]:
             "ORDER BY orden, id", (req_id, tipo)).fetchall()
         return [dict(r) for r in rows]
     finally:
-        conn.close()
+        if propia:
+            conn.close()
 
 
-def save_detalle(req_id: int, tipo: str, filas: list[dict]) -> bool:
+def save_detalle(req_id: int, tipo: str, filas: list[dict], conn=None) -> bool:
     """Reemplaza el detalle de un tipo. Devuelve False si el requerimiento está
     cerrado. Filas vacías se ignoran."""
     return obra_crud.reemplazar_detalle('requerimiento_detalle', req_id,
-                                        tipo, filas)
+                                        tipo, filas, conn=conn)
 
 
 # ── Presupuesto vs requerido ─────────────────────────────────────────────────
 
-def _insumos_presupuesto_filas(proyecto_id: int) -> list[dict]:
+def _insumos_presupuesto_filas(proyecto_id: int, conn=None) -> list[dict]:
     """Insumos presupuestados (ACU × metrados), uno por recurso, con su categoría
     (override de `recursos.categoria` o heurística del clasificador)."""
-    conn = get_db()
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         rows = conn.execute(
             "SELECT r.id AS recurso_id, r.descripcion, r.unidad, r.tipo, "
@@ -200,7 +207,8 @@ def _insumos_presupuesto_filas(proyecto_id: int) -> list[dict]:
                         'cantidad': round(r['cantidad'], 2)})
         return out
     finally:
-        conn.close()
+        if propia:
+            conn.close()
 
 
 def insumos_presupuesto(proyecto_id: int) -> dict[str, list[dict]]:
@@ -296,11 +304,12 @@ def precio_por_recurso(proyecto_id: int) -> dict[int, float]:
         conn.close()
 
 
-def guardar_tdr(req_id: int, texto: str, datos_json: str = None):
+def guardar_tdr(req_id: int, texto: str, datos_json: str = None, conn=None):
     """Persiste el TDR (cuerpo, editable). Si `datos_json` no es None, también
     guarda los datos del encabezado (JSON) que la app usa para componer el
-    encabezado SOLO en el PDF."""
-    conn = get_db()
+    encabezado SOLO en el PDF. Con `conn`, sin confirmar."""
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         if datos_json is None:
             conn.execute("UPDATE requerimientos SET tdr=? WHERE id=?",
@@ -308,9 +317,11 @@ def guardar_tdr(req_id: int, texto: str, datos_json: str = None):
         else:
             conn.execute("UPDATE requerimientos SET tdr=?, tdr_datos=? WHERE id=?",
                          (texto or '', datos_json or '', req_id))
-        conn.commit()
+        if propia:
+            conn.commit()
     finally:
-        conn.close()
+        if propia:
+            conn.close()
 
 
 # ── Fichas técnicas adjuntas (PDF) ───────────────────────────────────────────
@@ -353,10 +364,12 @@ def recursos_en_requerimientos(proyecto_id: int) -> set:
         conn.close()
 
 
-def requerido_acumulado(proyecto_id: int, excluir_req: int = None) -> dict[int, float]:
+def requerido_acumulado(proyecto_id: int, excluir_req: int = None,
+                        conn=None) -> dict[int, float]:
     """{recurso_id: Σ cantidad requerida} sumando todos los requerimientos del
     proyecto (opcionalmente excluyendo uno)."""
-    conn = get_db()
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         sql = ("SELECT rd.recurso_id, SUM(rd.cantidad) AS cant "
                "FROM requerimiento_detalle rd "
@@ -370,28 +383,18 @@ def requerido_acumulado(proyecto_id: int, excluir_req: int = None) -> dict[int, 
         rows = conn.execute(sql, params).fetchall()
         return {r['recurso_id']: (r['cant'] or 0) for r in rows}
     finally:
-        conn.close()
+        if propia:
+            conn.close()
 
 
-def precargar_saldo(req_id: int) -> bool:
-    """Llena el requerimiento con los insumos presupuestados de SU CATEGORÍA que
-    estén pendientes (saldo = presupuestado − requerido en OTROS requerimientos,
-    solo saldos > 0). Conserva las filas manuales (extras sin recurso_id). False
-    si cerrado."""
-    conn = get_db()
-    try:
-        rq = conn.execute("SELECT proyecto_id, estado, categoria, tipo FROM "
-                         "requerimientos WHERE id=?", (req_id,)).fetchone()
-        if not rq or rq['estado'] == 'cerrado':
-            return False
-        pid, categoria = rq['proyecto_id'], (rq['categoria'] or '')
-        tipo = tipo_de_requerimiento(dict(rq))
-    finally:
-        conn.close()
-    otros = requerido_acumulado(pid, excluir_req=req_id)
-    manuales = [f for f in get_detalle(req_id, tipo) if not f.get('recurso_id')]
+def saldo_de_categoria(pid: int, categoria: str, excluir_req: int = None,
+                       conn=None) -> list[dict]:
+    """Filas con lo pendiente de pedir de una categoría (todas si ''): saldo =
+    presupuestado − requerido en los OTROS requerimientos, solo saldos > 0,
+    redondeado como se pide."""
+    otros = requerido_acumulado(pid, excluir_req=excluir_req, conn=conn)
     nuevos = []
-    for x in _insumos_presupuesto_filas(pid):
+    for x in _insumos_presupuesto_filas(pid, conn=conn):
         if categoria and x['categoria'] != categoria:
             continue
         saldo = round(x['cantidad'] - otros.get(x['recurso_id'], 0), 2)
@@ -400,7 +403,29 @@ def precargar_saldo(req_id: int) -> bool:
                            'descripcion': x['descripcion'],
                            'unidad': x['unidad'],
                            'cantidad': redondear_para_pedido(saldo, x['unidad'])})
-    save_detalle(req_id, tipo, nuevos + manuales)
+    return nuevos
+
+
+def precargar_saldo(req_id: int, conn=None) -> bool:
+    """Llena el requerimiento con los insumos presupuestados de SU CATEGORÍA que
+    estén pendientes (`saldo_de_categoria`). Conserva las filas manuales
+    (extras sin recurso_id). False si cerrado. Con `conn`, sin confirmar."""
+    propia = conn is None
+    c = get_db() if propia else conn
+    try:
+        rq = c.execute("SELECT proyecto_id, estado, categoria, tipo FROM "
+                       "requerimientos WHERE id=?", (req_id,)).fetchone()
+        if not rq or rq['estado'] == 'cerrado':
+            return False
+        pid, categoria = rq['proyecto_id'], (rq['categoria'] or '')
+        tipo = tipo_de_requerimiento(dict(rq))
+    finally:
+        if propia:
+            c.close()
+    manuales = [f for f in get_detalle(req_id, tipo, conn=conn)
+                if not f.get('recurso_id')]
+    nuevos = saldo_de_categoria(pid, categoria, excluir_req=req_id, conn=conn)
+    save_detalle(req_id, tipo, nuevos + manuales, conn=conn)
     return True
 
 

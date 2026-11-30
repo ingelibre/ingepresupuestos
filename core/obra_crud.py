@@ -119,20 +119,23 @@ def set_estado(doc: str, doc_id: int, *, abierto: bool) -> None:
 # ── Detalle por categoría ────────────────────────────────────────────────────
 
 def reemplazar_detalle(detalle: str, doc_id: int, grupo: str,
-                       filas: list[dict]) -> bool:
+                       filas: list[dict], conn=None) -> bool:
     """Reemplaza entero el detalle de una categoría del documento.
 
     Devuelve False —sin tocar nada— si el documento está cerrado o no existe.
     Las filas sin descripción **y** sin cantidad se saltan; el ``orden`` se
     renumera desde 1 sobre las que sí entran, así que los huecos que deja el
     usuario en la tabla no viajan a la base.
+
+    Con ``conn`` escribe en esa transacción y no confirma (el MCP).
     """
     if detalle not in _DETALLES:
         raise ValueError(f"tabla de detalle desconocida: {detalle!r}")
     col_doc, col_grupo, doc = _DETALLES[detalle]
     cerrado = _DOCS[doc]['cerrado']
 
-    conn = get_db()
+    propia = conn is None
+    conn = get_db() if propia else conn
     try:
         r = conn.execute(f"SELECT estado FROM {doc} WHERE id=?",
                          (doc_id,)).fetchone()
@@ -152,7 +155,9 @@ def reemplazar_detalle(detalle: str, doc_id: int, grupo: str,
                 f"descripcion, unidad, cantidad, orden) VALUES (?,?,?,?,?,?,?)",
                 (doc_id, grupo, f.get('recurso_id'), desc,
                  (f.get('unidad') or ''), float(cant or 0), orden))
-        conn.commit()
+        if propia:
+            conn.commit()
         return True
     finally:
-        conn.close()
+        if propia:
+            conn.close()

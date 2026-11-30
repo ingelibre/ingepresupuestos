@@ -40,6 +40,7 @@ Al cerrar sesión se apaga.
 | `get_overhead`, `get_formula` | Detalle de gastos generales; fórmula polinómica, K e incidencia de cada índice |
 | `get_schedule`, `s_curve` | Cronograma con ruta crítica; curva S programada y real. `get_schedule` trae de cada partida su título, metrado, rendimiento y la duración calculada ⌈metrado / rendimiento⌉, y el plazo |
 | `list_valuations`, `get_valuation` | Valorizaciones de obra y su detalle |
+| `list_requirements`, `get_requirement` | Requerimientos de obra (Control de Obra): estado, categoría y tipo; el detalle con P.U., presupuestado, ya pedido y saldo, el total en letras, el TDR y el acero en varillas por diámetro |
 | `bim_models`, `bim_diff` | Modelos registrados; qué cambió en el modelo |
 | `where_used` | ¿Dónde se usa? un insumo, un CU de la biblioteca o una unidad (solo en los proyectos que ves) |
 | `list_subitems` | Sub-partidas del proyecto, su PU y qué partidas las usan |
@@ -56,6 +57,7 @@ Al cerrar sesión se apaga.
 | `set_overhead` | Detalle de gastos generales u otro rubro del pie |
 | `set_formula` | Fórmula polinómica, automática o con los grupos que se le den; los coeficientes los calcula la app. `preview: true` no guarda |
 | `create_valuation`, `set_valuation_progress` | Valorizaciones: solo «En ejecución», nunca una cerrada ni lo que sale del cuaderno de obra |
+| `create_requirement`, `set_requirement_tdr` | Requerimiento siguiente de una categoría, con insumos de los ACU del proyecto (no mano de obra: va por planilla), extras a mano o lo pendiente de la categoría (`from_balance`, como «precargar» en la app); y su TDR o especificaciones. Solo «En ejecución» y en un requerimiento abierto. Cerrar, reabrir y borrar se hacen en la app |
 | `bim_apply`, `link_elements`, `show_in_model` | Registrar o actualizar el modelo, vincular, señalar en IngeTrazo |
 | `export_report` | PDF, o Excel y Word de los reportes que los tienen, en una ruta absoluta; no sobrescribe sin `overwrite: true`. `sub_budget_id` saca un solo sub-presupuesto; `presupuesto_formula` separa por fórmula polinómica |
 | `replace_resource` | Cambia un insumo por otro en los ACU de **un** proyecto (o de algunas partidas); no toca el catálogo |
@@ -84,15 +86,16 @@ está `bim_diff`); `set_formula` usa `preview`.
 
 El cliente los ofrece en su menú: presupuestar el modelo BIM, revisar el
 presupuesto, qué cambió en el modelo, presupuesto desde una descripción, redactar
-especificaciones, redactar la memoria descriptiva, armar el cronograma de obra y
-armar la fórmula polinómica.
+especificaciones, redactar la memoria descriptiva, armar el cronograma de obra,
+armar un requerimiento con su TDR y armar la fórmula polinómica.
 
 Los que redactan documentos usan el mismo texto base que la IA de la app
 (`core/prompts_ia.py`): las especificaciones salen con las mismas siete
 secciones (descripción, materiales, equipos y herramientas, método de
 ejecución, control de calidad, método de medición y forma de pago) y la
 memoria con las mismas diez; el cronograma sigue la misma secuencia
-constructiva que «Auto-programar con IA».
+constructiva que «Auto-programar con IA», y el TDR las mismas instrucciones
+que «Generar con IA» de Control de Obra.
 
 ## Deshacer
 

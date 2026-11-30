@@ -29,7 +29,8 @@ from core.mcp_esquemas import REPORTES_DOCX, REPORTES_XLSX
 #: especificaciones, y por tanto también deshacerlas.
 NIVEL = {'set_specs': 'specs', 'set_memoria': 'specs', 'set_overhead': 'pie',
          'set_formula': 'pie', 'create_valuation': 'obra',
-         'set_valuation_progress': 'obra'}
+         'set_valuation_progress': 'obra', 'create_requirement': 'obra',
+         'set_requirement_tdr': 'obra'}
 
 _NOMBRE_NIVEL = {'specs': 'especificaciones ni memoria',
                  'pie': 'pie de presupuesto, gastos ni fórmula'}
@@ -2079,6 +2080,211 @@ class Operaciones:
                           "deviation_pct": x['desviacion']}.items()}
                          for x in r['filas']]}
 
+    # ── Requerimientos (Control de Obra) ─────────────────────────────────
+    _TIPOS_REQ = {'mat': 'materiales', 'eq': 'equipos', 'sc': 'servicios'}
+
+    def _requerimiento(self, conn, req_id) -> tuple[dict, dict]:
+        r = conn.execute("SELECT * FROM requerimientos WHERE id=?",
+                         (req_id,)).fetchone()
+        if r is not None:
+            try:
+                return dict(r), self._proyecto(conn, r['proyecto_id'])
+            except ErrorMCP:
+                pass
+        raise ErrorMCP(f"no existe el requerimiento {req_id} (usa "
+                       "list_requirements)")
+
+    @staticmethod
+    def _cabecera_req(q: dict, n_lineas: int | None = None) -> dict:
+        from core import requerimientos as REQ
+        tipo = REQ.tipo_de_requerimiento(q)
+        d = {"requirement_id": q['id'], "number": q['numero'],
+             "date": q.get('fecha') or '', "category": q.get('categoria') or '',
+             "type": tipo, "type_name": Operaciones._TIPOS_REQ.get(tipo, tipo),
+             "state": q.get('estado') or 'abierto',
+             "has_tdr": bool((q.get('tdr') or '').strip())}
+        if n_lineas is not None:
+            d["lines"] = n_lineas
+        return d
+
+    def list_requirements(self, project_id: int):
+        from core.database import get_db
+        conn = get_db()
+        try:
+            proy = self._proyecto(conn, project_id)
+            reqs = [dict(r) for r in conn.execute(
+                "SELECT * FROM requerimientos WHERE proyecto_id=? ORDER BY "
+                "numero", (project_id,))]
+            n = dict(conn.execute(
+                "SELECT d.requerimiento_id, COUNT(*) FROM requerimiento_detalle d"
+                " JOIN requerimientos r ON r.id=d.requerimiento_id WHERE "
+                "r.proyecto_id=? GROUP BY d.requerimiento_id", (project_id,)
+            ).fetchall())
+        finally:
+            conn.close()
+        from core import clasificador
+        return {"project_id": project_id,
+                "can_write": not self.usuario.es_invitado
+                and (proy.get('estado') or '') == 'ejecutado',
+                "categories": list(clasificador.CATEGORIAS),
+                "requirements": [self._cabecera_req(q, n.get(q['id'], 0))
+                                 for q in reqs]}
+
+    def get_requirement(self, requirement_id: int):
+        from core import requerimientos as REQ
+        from core.database import get_db
+        from utils.formatting import monto_en_letras
+        conn = get_db()
+        try:
+            q, proy = self._requerimiento(conn, requirement_id)
+            tipo = REQ.tipo_de_requerimiento(q)
+            filas = REQ.get_detalle(requirement_id, tipo, conn=conn)
+            pid = proy['id']
+            presup = {x['recurso_id']: x['cantidad']
+                      for x in REQ._insumos_presupuesto_filas(pid, conn=conn)}
+            otros = REQ.requerido_acumulado(pid, excluir_req=requirement_id,
+                                            conn=conn)
+        finally:
+            conn.close()
+        precios = REQ.precio_por_recurso(pid)
+        lineas, total = [], 0.0
+        for f in filas:
+            rid = f.get('recurso_id')
+            pu = precios.get(rid, 0) if rid is not None else 0
+            parcial = round((f['cantidad'] or 0) * pu, 2)
+            total += parcial
+            d = {"resource_id": rid, "description": f['descripcion'],
+                 "unit": f['unidad'] or '', "quantity": f['cantidad'] or 0,
+                 "unit_price": pu, "partial": parcial}
+            if rid is not None and rid in presup:
+                d.update(budgeted=presup[rid],
+                         required_elsewhere=round(otros.get(rid, 0), 2),
+                         balance=round(presup[rid] - otros.get(rid, 0)
+                                       - (f['cantidad'] or 0), 2))
+            lineas.append(d)
+        moneda = proy.get('moneda') or 'Soles'
+        res = dict(self._cabecera_req(q), project_id=pid,
+                   project={"name": proy['nombre'],
+                            "location": proy.get('ubicacion') or '',
+                            "modality": proy.get('modalidad') or ''},
+                   notes=q.get('notas') or '', currency=moneda, lines=lineas,
+                   total=round(total, 2),
+                   total_in_words=monto_en_letras(round(total, 2), moneda),
+                   tdr=q.get('tdr') or '')
+        if any(_es_acero(x['description']) for x in lineas):
+            res["steel_bars"] = REQ.acero_varillas_por_diametro(pid)
+        return res
+
+    def create_requirement(self, project_id: int, category: str,
+                           lines: list | None = None, date: str = "",
+                           from_balance: bool = False, notes: str = ""):
+        import datetime as dt
+        from core import clasificador
+        from core import requerimientos as REQ
+        cat = next((c for c in clasificador.CATEGORIAS
+                    if c.lower() == category.strip().lower()), None)
+        if cat is None:
+            raise ErrorMCP("categoría desconocida; las válidas: "
+                           + ", ".join(clasificador.CATEGORIAS))
+        if date:
+            try:
+                dt.date.fromisoformat(date)
+            except ValueError:
+                raise ErrorMCP("date va como aaaa-mm-dd") from None
+        if not lines and not from_balance:
+            raise ErrorMCP("da lines o from_balance: true")
+        tipo = clasificador.tipo_de_categoria(cat)
+
+        def cambio(conn, proy):
+            insumos = {r['id']: dict(r) for r in conn.execute(
+                "SELECT DISTINCT r.id, r.descripcion, r.unidad, r.tipo FROM "
+                "acu_hojas a JOIN partidas p ON p.id=a.partida_id JOIN recursos r"
+                " ON r.id=a.recurso_id WHERE p.proyecto_id=?", (project_id,))}
+            filas = []
+            if from_balance:
+                filas = REQ.saldo_de_categoria(project_id, cat, conn=conn)
+            for n, x in enumerate(lines or []):
+                rid = x.get('resource_id')
+                if not x['quantity'] > 0:
+                    raise ErrorMCP(f"lines[{n}]: la cantidad debe ser mayor que 0")
+                if rid is not None:
+                    r = insumos.get(rid)
+                    if r is None:
+                        raise ErrorMCP(f"lines[{n}]: el insumo {rid} no está en "
+                                       "los ACU de este proyecto")
+                    if r['tipo'] == 'MO':
+                        raise ErrorMCP(f"lines[{n}]: la mano de obra no va por "
+                                       "requerimiento (se lleva por planilla)")
+                    if REQ._TIPO_CLASE.get(r['tipo']) != tipo:
+                        raise ErrorMCP(
+                            f"lines[{n}]: «{r['descripcion']}» es {r['tipo']} y "
+                            f"el requerimiento es de {self._TIPOS_REQ[tipo]}")
+                    filas = [f for f in filas if f.get('recurso_id') != rid]
+                    filas.append({'recurso_id': rid,
+                                  'descripcion': r['descripcion'],
+                                  'unidad': r['unidad'] or '',
+                                  'cantidad': REQ.redondear_para_pedido(
+                                      x['quantity'], r['unidad'])})
+                else:
+                    if not (x.get('description') or '').strip():
+                        raise ErrorMCP(f"lines[{n}]: da resource_id o "
+                                       "description")
+                    filas.append({'recurso_id': None,
+                                  'descripcion': x['description'].strip(),
+                                  'unidad': (x.get('unit') or '').strip(),
+                                  'cantidad': x['quantity']})
+            if not filas:
+                raise ErrorMCP(f"no queda nada por pedir en «{cat}»: todo lo "
+                               "presupuestado ya está en otros requerimientos")
+            rid = REQ.crear_requerimiento(project_id, date, cat, tipo, conn=conn)
+            if notes.strip():
+                conn.execute("UPDATE requerimientos SET notas=? WHERE id=?",
+                             (notes.strip(), rid))
+            REQ.save_detalle(rid, tipo, filas, conn=conn)
+            q = dict(conn.execute("SELECT * FROM requerimientos WHERE id=?",
+                                  (rid,)).fetchone())
+            return dict(self._cabecera_req(q, len(filas)), lines_detail=[
+                {"resource_id": f['recurso_id'], "description": f['descripcion'],
+                 "unit": f['unidad'], "quantity": f['cantidad']}
+                for f in filas[:300]])
+        return self._escribir('create_requirement', project_id, 'obra', cambio)
+
+    def set_requirement_tdr(self, requirement_id: int, text: str,
+                            replace: bool = False):
+        import json
+        from core import requerimientos as REQ
+        from core.ai_requerimientos import _separar_asunto
+        from core.database import get_db
+        conn = get_db()
+        try:
+            q, proy = self._requerimiento(conn, requirement_id)
+        finally:
+            conn.close()
+
+        def cambio(conn, _proy):
+            r = dict(conn.execute("SELECT estado, numero, tdr, tdr_datos FROM "
+                                  "requerimientos WHERE id=?",
+                                  (requirement_id,)).fetchone())
+            if r['estado'] == 'cerrado':
+                raise ErrorMCP("el requerimiento está cerrado; el usuario puede "
+                               "reabrirlo en Control de Obra")
+            if (r['tdr'] or '').strip() and not replace:
+                raise ErrorMCP("ya tiene TDR; léelo con get_requirement y pasa "
+                               "replace: true para reemplazarlo")
+            cuerpo, asunto = _separar_asunto(text)
+            try:
+                datos = json.loads(r['tdr_datos'] or '{}') or {}
+            except ValueError:
+                datos = {}
+            if asunto:
+                datos['asunto'] = asunto
+            datos.setdefault('numero', str(r['numero']))
+            REQ.guardar_tdr(requirement_id, cuerpo,
+                            json.dumps(datos, ensure_ascii=False), conn=conn)
+            return {"requirement_id": requirement_id, "subject": asunto,
+                    "chars": len(cuerpo)}
+        return self._escribir('set_requirement_tdr', proy['id'], 'obra', cambio)
+
     # ── Valorizaciones ───────────────────────────────────────────────────
     def _valorizacion(self, conn, val_id):
         v = conn.execute("SELECT * FROM valorizaciones WHERE id=?",
@@ -2781,6 +2987,11 @@ class Operaciones:
         if not ids:
             raise ErrorMCP("la partida no tiene elementos vinculados")
         return ids
+
+
+def _es_acero(descripcion: str) -> bool:
+    from core.ai_requerimientos import _es_acero as es
+    return es(descripcion)
 
 
 def _ciclo(grafo: dict, desde) -> list | None:

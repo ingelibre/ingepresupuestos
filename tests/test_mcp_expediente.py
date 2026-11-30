@@ -323,3 +323,110 @@ def test_pedido_cronograma_comparte_la_secuencia_de_la_app(monkeypatch):
         [{"id": 1, "item": "01", "descripcion": "X", "es_titulo": 0,
           "nivel": 1, "sub_presupuesto_id": None}], {})
     assert base in vistos[0]
+
+
+# ── Requerimientos (Control de Obra) ────────────────────────────────────────
+
+OBRA = 396                     # «En ejecución» en el seed
+
+
+def _insumo(categoria, tipo='MAT'):
+    from core import requerimientos as REQ
+    return next(x for x in REQ._insumos_presupuesto_filas(OBRA)
+                if x['categoria'] == categoria and x['tipo'] == tipo)
+
+
+def test_requerimiento_crear_leer_y_deshacer(ops):
+    h0 = sql("SELECT COUNT(*) FROM requerimientos")
+    assert llamar(ops, "list_requirements", project_id=OBRA)["requirements"] == []
+    acero = _insumo("ACERO Y SOLDADURA")
+    sim = llamar(ops, "create_requirement", project_id=OBRA, dry_run=True,
+                 category="acero y soldadura",
+                 lines=[{"resource_id": acero["recurso_id"], "quantity": 10.2}])
+    assert sim["saved"] is False and sql("SELECT COUNT(*) FROM requerimientos") == h0
+    r = llamar(ops, "create_requirement", project_id=OBRA,
+               category="ACERO Y SOLDADURA", date="2026-11-29",
+               lines=[{"resource_id": acero["recurso_id"], "quantity": 10.2},
+                      {"description": "Discos de corte", "unit": "und",
+                       "quantity": 4}])
+    assert r["number"] == 1 and r["type"] == "mat" and r["state"] == "abierto"
+    r2 = llamar(ops, "create_requirement", project_id=OBRA,
+                category="ACERO Y SOLDADURA", from_balance=True)
+    assert r2["number"] == 2 and r2["lines"] > 0
+    # El saldo descuenta lo ya pedido en el N°1.
+    fila = next(x for x in r2["lines_detail"]
+                if x["resource_id"] == acero["recurso_id"])
+    assert fila["quantity"] == pytest.approx(acero["cantidad"] - 10.2, abs=1)
+    lst = llamar(ops, "list_requirements", project_id=OBRA)
+    assert [x["number"] for x in lst["requirements"]] == [1, 2] and lst["can_write"]
+    g = llamar(ops, "get_requirement", requirement_id=r["requirement_id"])
+    assert [x["description"] for x in g["lines"]][1] == "Discos de corte"
+    a = g["lines"][0]
+    assert a["budgeted"] == pytest.approx(acero["cantidad"]) and a["unit_price"] > 0
+    assert g["total"] > 0 and g["total_in_words"] and g["project"]["name"]
+    ops.undo_last()
+    ops.undo_last()
+    assert sql("SELECT COUNT(*) FROM requerimientos") == h0
+
+
+def test_requerimiento_reglas(ops):
+    eq = _insumo("EQUIPOS", "EQ")
+    with pytest.raises(ErrorMCP, match="categoría desconocida"):
+        llamar(ops, "create_requirement", project_id=OBRA, category="CEMENTOS X",
+               from_balance=True)
+    with pytest.raises(ErrorMCP, match="es EQ"):
+        llamar(ops, "create_requirement", project_id=OBRA,
+               category="ACERO Y SOLDADURA",
+               lines=[{"resource_id": eq["recurso_id"], "quantity": 1}])
+    mo = sql("SELECT r.id FROM acu_items a JOIN partidas p ON p.id=a.partida_id "
+             "JOIN recursos r ON r.id=a.recurso_id WHERE p.proyecto_id=? AND "
+             "r.tipo='MO' LIMIT 1", OBRA)[0][0]
+    with pytest.raises(ErrorMCP, match="mano de obra"):
+        llamar(ops, "create_requirement", project_id=OBRA, category="EQUIPOS",
+               lines=[{"resource_id": mo, "quantity": 1}])
+    with pytest.raises(ErrorMCP, match="no está en los ACU"):
+        llamar(ops, "create_requirement", project_id=OBRA, category="EQUIPOS",
+               lines=[{"resource_id": 999999, "quantity": 1}])
+    # Bolsas, galones…: enteros hacia arriba.
+    r = llamar(ops, "create_requirement", project_id=OBRA, category="EQUIPOS",
+               lines=[{"resource_id": eq["recurso_id"], "quantity": 2.5}])
+    assert r["type"] == "eq"
+    # Fuera de «En ejecución» no se escribe; un cerrado no recibe TDR.
+    with pytest.raises(ErrorMCP, match="En ejecución"):
+        llamar(ops, "create_requirement", project_id=PID, category="EQUIPOS",
+               from_balance=True)
+    sql("UPDATE requerimientos SET estado='cerrado' WHERE id=?", r["requirement_id"])
+    with pytest.raises(ErrorMCP, match="cerrado"):
+        llamar(ops, "set_requirement_tdr", requirement_id=r["requirement_id"],
+               text="x")
+
+
+def test_tdr_del_requerimiento_y_su_pedido(ops, monkeypatch):
+    acero = _insumo("ACERO Y SOLDADURA")
+    rid = llamar(ops, "create_requirement", project_id=OBRA,
+                 category="ACERO Y SOLDADURA",
+                 lines=[{"resource_id": acero["recurso_id"], "quantity": 50}]
+                 )["requirement_id"]
+    r = llamar(ops, "set_requirement_tdr", requirement_id=rid,
+               text="ASUNTO: ADQUISICIÓN DE ACERO\n\n1. DENOMINACIÓN\nAcero.")
+    assert r["subject"] == "ADQUISICIÓN DE ACERO"
+    g = ops.get_requirement(rid)
+    assert g["tdr"].startswith("1. DENOMINACIÓN") and g["has_tdr"]
+    import json
+    datos = json.loads(sql("SELECT tdr_datos FROM requerimientos WHERE id=?", rid)[0][0])
+    assert datos["asunto"] == "ADQUISICIÓN DE ACERO" and datos["numero"] == "1"
+    with pytest.raises(ErrorMCP, match="replace"):
+        llamar(ops, "set_requirement_tdr", requirement_id=rid, text="otro")
+    # El pedido y «Generar con IA» de la app comparten las instrucciones.
+    t = mcp_prompts.obtener("requerimiento_tdr", {"proyecto": "Llamkasun"})
+    t = t["messages"][0]["content"]["text"]
+    base = prompts_ia.instrucciones_tdr()
+    assert base in t and "create_requirement" in t and "set_requirement_tdr" in t
+    from core import ai_requerimientos
+    vistos = []
+    monkeypatch.setattr(ai_requerimientos, "get_config",
+                        lambda k, d='': {'api_key': 'k'}.get(k, d))
+    monkeypatch.setattr(ai_requerimientos, "_llamar_ia",
+                        lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])
+    ai_requerimientos.generar_tdr_ia(rid, {})
+    assert vistos[0].startswith(base)
