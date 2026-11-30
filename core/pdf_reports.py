@@ -281,6 +281,32 @@ def fuente_estrecha(formato: dict | None = None) -> bool:
     return (fmt.get('rep_fuente') or '') == 'estrecha'
 
 
+#: Rasgos OpenType que se apagan en todo lo que se escribe en un PDF.
+#: Inter cambia por `calt`/`case` el «(», «)» y «-» junto a cifras o
+#: mayúsculas por glifos alternativos («parenleft.case»…) que su cmap asigna
+#: a uso privado (U+E081, U+E082, U+E088), y `calt` también hace «->» → «→».
+#: El escritor PDF de Qt saca el texto copiable (ToUnicode) del cmap al
+#: revés: el PDF se ve bien pero al copiar o buscar «(10 %)» o «P-014» salen
+#: caracteres privados. Pasa en Windows y en Linux por igual.
+_RASGOS_APAGADOS = ('calt', 'case')
+
+
+def sin_alternativas(f: QFont) -> QFont:
+    """`f` con los rasgos de `_RASGOS_APAGADOS` en 0 (la misma, cambiada)."""
+    for tag in _RASGOS_APAGADOS:
+        f.setFeature(QFont.Tag(tag), 0)
+    return f
+
+
+def documento_pdf() -> QTextDocument:
+    """Un QTextDocument para un PDF: su fuente por defecto sin alternativas
+    (los formatos que fijan familia o peso desde el CSS la heredan; Qt no
+    entiende `font-feature-settings`). Antes de `setHtml`."""
+    doc = QTextDocument()
+    doc.setDefaultFont(sin_alternativas(doc.defaultFont()))
+    return doc
+
+
 def _familia(formato: dict | None = None) -> str:
     if formato is None:
         formato = get_formato()
@@ -937,7 +963,7 @@ def _fm_item(pt: float, bold: bool) -> QFontMetricsF:
     fam = _familia_en_curso.get() or 'Inter'
     k = (pt, bold) if fam == 'Inter' else (pt, bold, fam)
     if k not in _FM_ITEM_CACHE:
-        f = QFont(fam); f.setPointSizeF(pt); f.setBold(bold)
+        f = sin_alternativas(QFont(fam)); f.setPointSizeF(pt); f.setBold(bold)
         _FM_ITEM_CACHE[k] = QFontMetricsF(f)
     return _FM_ITEM_CACHE[k]
 
@@ -4693,6 +4719,8 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         # todas las celdas tampoco sirve: Qt baja la fila entera y luego
         # vuelve a saltar, dejando una hoja casi en blanco.)
         deshacer = [saltar_bloque(tabla.cellAt(r, 0).firstCursorPosition())]
+        filas_saltadas.add((tabla.firstPosition(), r))
+        deshacer.append(lambda: filas_saltadas.discard((tabla.firstPosition(), r)))
         for c in range(1, tabla.columns()):
             cel = tabla.cellAt(r, c)
             if cel.column() != c:           # parte de una celda combinada
@@ -4715,6 +4743,7 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
         tabla.setFormat(f)
         return lambda: tabla.setFormat(viejo)
 
+    filas_saltadas = set()      # (tabla, fila) con `saltar_fila` puesto
     juntas = set()
     elementos = []      # primer nivel en orden: ('b', bloque) | ('t', tabla)
     it = raiz.begin()
@@ -4818,10 +4847,98 @@ def _evitar_cortes(doc: QTextDocument, alto_pagina: float) -> int:
             if bot - top < lh * 0.97 and int(top // lh) != int((bot - 1) // lh):
                 R.aplicar()
                 saltos += 1
-        return saltos
-    return _decidir_cortes(doc, reglas, lh, med,
-                           sin_cabeceras if con_cabecera else None,
-                           {el.firstPosition() for el in caben}, MIN_SIGUE)
+    else:
+        saltos = _decidir_cortes(doc, reglas, lh, med,
+                                 sin_cabeceras if con_cabecera else None,
+                                 {el.firstPosition() for el in caben},
+                                 MIN_SIGUE)
+    tablas = {el.firstPosition(): el for tipo, el in elementos if tipo == 't'}
+    _bajar_celdas_rezagadas(
+        doc, lh, [(tablas[p], r) for p, r in sorted(filas_saltadas)])
+    return saltos
+
+
+def _celdas_de_fila(tabla, r):
+    for c in range(tabla.columns()):
+        cel = tabla.cellAt(r, c)
+        if cel.column() == c:           # no la parte de una celda combinada
+            yield cel
+
+
+def _primer_texto(doc, cel):
+    """El primer bloque con texto de la celda (None si no tiene)."""
+    b = doc.findBlock(cel.firstPosition())
+    while b.isValid() and b.position() <= cel.lastPosition():
+        if b.length() > 1:
+            return b
+        b = b.next()
+    return None
+
+
+def _bajar_celdas_rezagadas(doc: QTextDocument, lh: float, filas) -> int:
+    """Baja a la hoja de su primera celda (la del salto) el texto de las
+    demás celdas de cada fila de `filas` que quedó en la hoja anterior.
+    Devuelve cuántas celdas bajó (0 si no hacía falta: el documento no se
+    toca).
+
+    `saltar_fila` confía en la alineación abajo para que el monto baje con
+    el título, y así es hasta Qt 6.11. Qt 6.12 ya no corre una celda
+    alineada abajo cuando su fila cruza de hoja: el monto se quedaba solo al
+    pie de la hoja anterior (lo vio la prueba en Windows; aquí se reproduce
+    con PySide6 6.12). Lo que sí respeta Qt: un bloque cuyo margen de arriba
+    lo deja pasado el pie empieza arriba de la hoja siguiente, como el que
+    lleva el salto. Pero Qt ignora el margen del PRIMER bloque de una celda:
+    va delante un bloque vacío (sin él tampoco sirve un salto en la celda:
+    con todas las celdas empezando en la hoja siguiente, Qt baja la fila
+    entera y el salto vuelve a saltar). Con el margen justo (lo que falta
+    para llegar adonde empieza la primera celda) la celda no crece más que
+    la fila: nada de lo que sigue se mueve."""
+    from PySide6.QtGui import QTextCursor as _Cursor
+    lay = doc.documentLayout()
+    pag = lambda y: int(y // lh)                                  # noqa: E731
+    top = lambda b: lay.blockBoundingRect(b).top()                # noqa: E731
+
+    def rezagadas():
+        """[(celda, bloque de texto, dónde debe empezar)]"""
+        out = []
+        for t, r in filas:
+            cels = list(_celdas_de_fila(t, r))
+            meta = top(doc.findBlock(cels[0].firstPosition()))
+            for cel in cels[1:]:
+                b = _primer_texto(doc, cel)
+                if b is not None and pag(top(b)) < pag(meta):
+                    out.append((cel, b, meta))
+        return out
+
+    malas = rezagadas()
+    if not malas:
+        return 0
+    edicion = _Cursor(doc)
+    desde = min(cel.firstPosition() for cel, _, _ in malas)
+    edicion.beginEditBlock()
+    for cel, b, _ in malas:
+        if b.position() == cel.firstPosition():
+            cur = cel.firstCursorPosition()
+            bf = cur.blockFormat()
+            bf.setTopMargin(0)
+            cur.insertBlock(bf, cur.charFormat())
+    doc.markContentsDirty(desde, doc.characterCount() - desde)
+    edicion.endEditBlock()
+    # Ya con el bloque vacío delante (que corre el texto una línea), el
+    # margen justo de cada uno.
+    margenes = []
+    for cel, _, meta in malas:
+        b = _primer_texto(doc, cel)
+        margenes.append((b, meta - top(b)))
+    edicion.beginEditBlock()
+    for b, falta in margenes:
+        cur = _Cursor(b)
+        bf = cur.blockFormat()
+        bf.setTopMargin(bf.topMargin() + falta)
+        cur.setBlockFormat(bf)
+    doc.markContentsDirty(desde, doc.characterCount() - desde)
+    edicion.endEditBlock()
+    return len(malas)
 
 
 class _Regla:
@@ -5241,7 +5358,7 @@ class _PdfRenderer:
         return (self.proyecto.get('sub_presupuesto') or '').strip()
 
     def _qf(self, pt: int) -> QFont:
-        return QFont(self._tema.get('_familia') or 'Inter', pt)
+        return sin_alternativas(QFont(self._tema.get('_familia') or 'Inter', pt))
 
     def _texto_tema(self, seccion: str, clave: str, page_index=None,
                     page_count=None) -> str | None:
@@ -5747,6 +5864,7 @@ class _PdfRenderer:
         painter = QPainter()
         if not painter.begin(writer):
             raise RuntimeError("No se pudo iniciar QPdfWriter")
+        painter.setFont(sin_alternativas(painter.font()))
         return writer, painter
 
     def _pagina_logica(self):
@@ -5761,7 +5879,7 @@ class _PdfRenderer:
         """El cuerpo maquetado en páginas, con los montos ajustados y los
         saltos que evitan cortes. `prefijo` va delante (ver `pdf_paralelo`:
         lo que precede a un salto de página forzado)."""
-        doc = QTextDocument()
+        doc = documento_pdf()
         doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
         doc.setHtml(_marcar_cortes(self._wrap_html(prefijo + body_html)))
         lw, lh = self._pagina_logica()
@@ -5863,7 +5981,7 @@ class _PdfRenderer:
 
     def _measure_html(self, html: str, body_w: float):
         """Crea un QTextDocument para html y devuelve (doc, altura)."""
-        doc = QTextDocument()
+        doc = documento_pdf()
         doc.setDefaultStyleSheet(_base_css(self.formato).replace('<style>', '').replace('</style>', ''))
         doc.setHtml(self._wrap_html(html))
         # Setear ancho fijo; alto "infinito" para medir el contenido completo
@@ -5947,6 +6065,7 @@ class _PdfRenderer:
         painter = QPainter()
         if not painter.begin(writer):
             raise RuntimeError("No se pudo iniciar QPdfWriter")
+        painter.setFont(sin_alternativas(painter.font()))
 
         try:
             body_w = self.page_w - self.margin_x - self.margin_r

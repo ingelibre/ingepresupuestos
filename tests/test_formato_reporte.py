@@ -330,6 +330,13 @@ def test_el_esquema_cambia_el_color_del_titulo_en_el_pdf():
     """Con Monocromo, el título de nivel 1 del Presupuesto sale negro; con
     Clásico, rojo. Se lee el color de relleno de las letras con pdfplumber."""
     import pdfplumber
+    import re
+
+    def _negrita(fontname: str) -> bool:
+        # Linux: «ABCDEF+Inter-Bold». Windows nombra el subset por peso
+        # («/Inter-0-700»), sin «Bold»: vale un peso de 600 o más.
+        m = re.search(r'-(\d{3})$', fontname)
+        return 'Bold' in fontname or (m is not None and int(m.group(1)) >= 600)
 
     def _color_titulo():
         fd, path = tempfile.mkstemp(suffix='_esq.pdf')
@@ -341,7 +348,7 @@ def test_el_esquema_cambia_el_color_del_titulo_en_el_pdf():
             # La primera palabra en mayúsculas y negrita bajo la cabecera de
             # la tabla es el título de nivel 1.
             for ch in pg.chars:
-                if ch['text'].isalpha() and ch['text'].isupper() and 'Bold' in (ch.get('fontname') or '') \
+                if ch['text'].isalpha() and ch['text'].isupper() and _negrita(ch.get('fontname') or '') \
                         and ch['top'] > 120:
                     c = ch.get('non_stroking_color')
                     return tuple(round(float(x), 2) for x in (c if isinstance(c, (list, tuple)) else [c]))

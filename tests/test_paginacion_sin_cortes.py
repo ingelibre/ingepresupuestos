@@ -126,6 +126,57 @@ def test_el_titulo_empujado_se_lleva_su_monto(pid, escala, e, tipo, tmp_path):
         assert not sueltos, (tipo, e, i, sueltos)
 
 
+@pytest.mark.parametrize('fuente', ['', 'estrecha'])
+@pytest.mark.parametrize('e', ['100', '90', '75'])
+@pytest.mark.parametrize('tipo', ['presupuesto', 'presupuesto_cerrado',
+                                  'presupuesto_formula'])
+def test_cada_fila_de_titulo_en_una_sola_hoja(pid, e, tipo, fuente,
+                                              monkeypatch, tmp_path):
+    """Lo mismo que la de arriba, pero según la maquetación y no el texto del
+    PDF: toda celda con texto de una fila de título empieza en la hoja de su
+    primera celda. Qt 6.12 dejó de bajar la celda alineada abajo cuando su
+    fila cruza de hoja (el monto quedaba solo al pie de la hoja anterior, en
+    Windows a 75 %): con la maquetación se ve en cualquier plataforma."""
+    from PySide6.QtGui import QTextCursor
+    antes = pr.formato_propio()
+    docs = []
+    maquetar = pr._PdfRenderer._maquetar
+
+    def capturar(self, *a, **k):
+        doc = maquetar(self, *a, **k)
+        docs.append((doc, self._pagina_logica()[1]))
+        return doc
+    monkeypatch.setattr(pr._PdfRenderer, '_maquetar', capturar)
+    try:
+        pr.set_formato({**antes, 'rep_escala_texto': e, 'rep_fuente': fuente})
+        pr.generar_pdf_archivo(tipo, pid, str(tmp_path / 'ppto.pdf'))
+    finally:
+        pr.set_formato(antes)
+    assert docs
+    revisadas = 0
+    for doc, lh in docs:
+        lay = doc.documentLayout()
+        hoja = lambda b: int(lay.blockBoundingRect(b).top() // lh)  # noqa: E731
+        vistas = set()
+        b = doc.begin()
+        while b.isValid():
+            if pr._MARCA_TITULO in pr._anclas_del_bloque(b):
+                t = pr._tabla_de_raiz(doc, QTextCursor(b))
+                r = pr._fila_de(t, b.position()) if t is not None else None
+                if t is not None and (t.firstPosition(), r) not in vistas:
+                    vistas.add((t.firstPosition(), r))
+                    cels = list(pr._celdas_de_fila(t, r))
+                    primera = hoja(doc.findBlock(cels[0].firstPosition()))
+                    for cel in cels:
+                        tb = pr._primer_texto(doc, cel)
+                        if tb is not None:
+                            assert hoja(tb) == primera, (
+                                tipo, e, fuente, r, tb.text(), primera)
+                    revisadas += 1
+            b = b.next()
+    assert revisadas > 20
+
+
 def test_lo_que_no_cabe_en_una_hoja_se_deja_partir():
     """Un bloque más alto que la hoja no se empuja (dejaría una hoja casi en
     blanco); uno pequeño que cruzaría el corte, sí."""

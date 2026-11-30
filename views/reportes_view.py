@@ -2084,6 +2084,8 @@ class ReportesView(QWidget):
         writer.setPageLayout(layout)
         painter = QPainter(writer)
         try:
+            from core.pdf_reports import sin_alternativas
+            painter.setFont(sin_alternativas(painter.font()))
             painter.setRenderHint(QPainter.Antialiasing, True)
             dpi = writer.logicalDpiX()
             mm = lambda v: v * dpi / 25.4
