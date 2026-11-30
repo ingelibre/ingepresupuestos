@@ -811,8 +811,8 @@ def generar_word_resumen_ejecutivo(pid: int, archivo: str, sub=None) -> str:
             for c in row.cells:
                 _cell_border(c, 'bottom', sz=2, color='F1F5F9')
 
-    # Monto en letras
-    letras = _monto_en_letras(total, proy.get('moneda') or 'Soles')
+    # Monto en letras: el de la fila del total recién impresa (issue #56)
+    letras = _monto_en_letras(pie_rows[-1][1], proy.get('moneda') or 'Soles')
     p_letras = doc.add_paragraph()
     p_letras.paragraph_format.space_before = Pt(8)
     r_l = p_letras.add_run(f"Son: {letras}.")

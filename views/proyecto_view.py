@@ -5921,11 +5921,14 @@ class ProyectoView(QWidget):
         # El mismo rótulo que el «Resumen de costos» del Pie (y los reportes).
         nombre_total = tr("PRESUPUESTO TOTAL")
         try:
-            from core.pie import calcular_pie, nombre_total as _nombre_total
+            # El pie impreso (issue #56): sin pie configurado, `calcular_pie`
+            # no daba líneas y el desglose mostraba solo el costo directo
+            # sobre un total con gastos, utilidad e impuesto.
+            from core.pie import nombre_total as _nombre_total, pie_efectivo
             nombre_total = _nombre_total(self.pid, nombre_total)
             conn = get_db()
             try:
-                lineas, _t = calcular_pie(conn, self.pid, cd_all)
+                lineas, _t = pie_efectivo(conn, self.pid, cd_all)
             finally:
                 conn.close()
             for l in lineas or []:
