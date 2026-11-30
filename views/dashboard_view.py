@@ -2508,15 +2508,26 @@ class DashboardView(QWidget):
             # Persistir el lote: el caché sobrevive reinicios de la app y
             # solo se recalcula un proyecto cuando su modificado_en cambia.
             if hechos:
+                # La conexión se cierra SIEMPRE. Si un proyecto se borra
+                # mientras se calcula (p. ej. deshacer «crear proyecto» desde
+                # el MCP), su fila viola la FK; antes el `except: pass` dejaba
+                # la conexión abierta con la transacción a medias y la base
+                # quedaba bloqueada para toda escritura (29-11-2026).
+                conn = None
                 try:
                     conn = get_db()
                     conn.executemany(
                         "INSERT OR REPLACE INTO dashboard_tot_cache "
-                        "(proyecto_id, modificado_en, total) VALUES (?,?,?)", hechos)
+                        "(proyecto_id, modificado_en, total) "
+                        "SELECT ?, ?, ? WHERE EXISTS "
+                        "(SELECT 1 FROM proyectos WHERE id = ?1)", hechos)
                     conn.commit()
-                    conn.close()
                 except Exception:
-                    pass
+                    if conn is not None:
+                        conn.rollback()
+                finally:
+                    if conn is not None:
+                        conn.close()
             if cola:
                 QTimer.singleShot(0, lote)
 

@@ -305,8 +305,8 @@ class AgregarTituloDialog(QDialog):
     # ── Insertar en BD ────────────────────────────────────────────────────────
 
     def _insertar_titulo(self, desc: str):
+        conn = get_db()
         try:
-            conn   = get_db()
             codigo = self._siguiente_item(conn)
             nivel  = len(codigo.split('.'))
             conn.execute(
@@ -319,11 +319,13 @@ class AgregarTituloDialog(QDialog):
                  self._sub_ppto_id)
             )
             conn.commit()
-            conn.close()
         except Exception as e:
+            conn.rollback()
+            conn.close()     # sin cerrar, la transacción a medias bloquea la base
             lbl = self.lbl_b_error if self._stack.currentIndex() == 0 else self.lbl_n_error
             lbl.setText(tr("Error: {e}").format(e=e))
             return
+        conn.close()
         self.partidas_agregadas.emit()
         self.accept()
 

@@ -853,8 +853,8 @@ class AgregarPartidaDialog(QDialog):
         if eleccion is None:
             return
         solo_estructura = eleccion == SOLO_ESTRUCTURA
+        conn = get_db()
         try:
-            conn = get_db()
             agregados = 0
             for cu_id in sorted(self._seleccionados):
                 if insertar_desde_biblioteca(
@@ -864,11 +864,13 @@ class AgregarPartidaDialog(QDialog):
                 agregados += 1
 
             conn.commit()
-            conn.close()
         except Exception as e:
+            conn.rollback()
+            conn.close()     # sin cerrar, la transacción a medias bloquea la base
             QMessageBox.critical(self, tr("Error al agregar"),
                                  tr("No se pudo insertar la partida:\n{e}").format(e=e))
             return
+        conn.close()
 
         self._seleccionados.clear()
         self.partidas_agregadas.emit()
@@ -885,8 +887,8 @@ class AgregarPartidaDialog(QDialog):
         unidad = self.cmb_m_unidad.currentText().strip()
         grupo  = self.cmb_m_grupo.currentText().strip()
 
+        conn = get_db()
         try:
-            conn    = get_db()
             codigo  = self._siguiente_item(conn)
             nivel   = len(codigo.split('.'))
             conn.execute(
@@ -899,10 +901,12 @@ class AgregarPartidaDialog(QDialog):
                  self._sub_ppto_id)
             )
             conn.commit()
-            conn.close()
         except Exception as e:
+            conn.rollback()
+            conn.close()     # sin cerrar, la transacción a medias bloquea la base
             self.lbl_m_error.setText(tr("Error: {e}").format(e=e))
             return
+        conn.close()
 
         self.lbl_m_error.clear()
         self.partidas_agregadas.emit()

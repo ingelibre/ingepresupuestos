@@ -6600,8 +6600,8 @@ class ProyectoView(QWidget):
 
     def _guardar_precio_insumo_inline(self, recurso_id: int, nuevo_precio: float):
         """Actualiza acu_items.precio en el proyecto y recalcula partidas afectadas."""
+        conn = get_db()
         try:
-            conn = get_db()
             # sub-partidas: incluidas (no es un listado del presupuesto).
             conn.execute(
                 """UPDATE acu_items SET precio=?
@@ -6618,14 +6618,17 @@ class ProyectoView(QWidget):
             for (pid_af,) in afectadas:
                 _recalcular_pu(conn, pid_af)
             conn.commit()
-            conn.close()
-            self.recargar_partidas()
-            self.actualizar_total()
-            if self._partida_actual_id:
-                self.cargar_acu(self._partida_actual_id)
         except Exception as e:
+            conn.rollback()
             import traceback; traceback.print_exc()
             print(f"[precio_insumo] ERROR: {e}")
+            return
+        finally:
+            conn.close()     # sin cerrar, la transacción a medias bloquea la base
+        self.recargar_partidas()
+        self.actualizar_total()
+        if self._partida_actual_id:
+            self.cargar_acu(self._partida_actual_id)
 
     def _unificar_precio_insumo(self, recurso_id: int, precio: float,
                                  desc: str = ""):
@@ -13173,12 +13176,14 @@ class ProyectoView(QWidget):
         finally:
             # El proyecto intermedio era solo el vehículo para el archivo.
             if nuevo_pid is not None:
+                c = get_db()
                 try:
-                    c = get_db()
                     c.execute("DELETE FROM proyectos WHERE id=?", (nuevo_pid,))
-                    c.commit(); c.close()
+                    c.commit()
                 except Exception:
-                    pass
+                    c.rollback()
+                finally:
+                    c.close()   # sin cerrar, la transacción a medias bloquea la base
         if not n_part:
             return
         resp = QMessageBox.question(

@@ -272,9 +272,7 @@ def test_acepta_el_bom_de_powershell(tmp_path):
 def test_especificaciones_de_un_titulo_en_una_llamada(app):
     """Punta a punta con el seed: el pedido, una sola get_specs para todo el
     título 04 con sus ACU. Los avisos de set_specs se prueban en
-    test_mcp_expediente: aquí, después de los demás tests, una escritura en
-    el 397 sale «ocupado» (también set_memoria, que ya existía; sin
-    investigar)."""
+    test_mcp_expediente."""
     _base, env = app
     c = Cliente(env, [sys.executable, str(RAIZ / 'main.py'), '--mcp'])
     c.rpc("initialize", {"protocolVersion": "2025-06-18"})
@@ -290,4 +288,24 @@ def test_especificaciones_de_un_titulo_en_una_llamada(app):
         assert {"quantity", "performance"} <= set(x)
     cim = next(x for x in r["items"] if x["item"] == "04.01.01")
     assert {"HORMIGON", "GASOLINA"} <= {m["description"] for m in cim["acu"]["MAT"]}
+    c.cerrar()
+
+
+def test_despues_de_deshacer_un_proyecto_se_puede_seguir_escribiendo(app):
+    """Deshacer «crear proyecto» mientras Inicio calcula los totales dejaba
+    una conexión con la transacción a medias (la fila del caché violaba la
+    FK) y TODA escritura posterior salía «ocupado: la base de datos está en
+    uso» (29-11-2026). Va al final del archivo: necesita el estado que dejan
+    los demás."""
+    _base, env = app
+    c = Cliente(env, [sys.executable, str(RAIZ / 'main.py'), '--mcp'])
+    c.rpc("initialize", {"protocolVersion": "2025-06-18"})
+    for _ in range(2):
+        pid = c("create_project", name="Para deshacer")["project_id"]
+        assert c("undo_last")["undone"] == "create_project"
+    pid = c("create_project", name="Después del deshacer")["project_id"]
+    r = c("set_memoria", project_id=pid, text="1. GENERALIDADES\nTexto.")
+    assert "ocupado" not in json.dumps(r, ensure_ascii=False)
+    assert c("undo_last")["undone"] == "set_memoria"
+    assert c("undo_last")["undone"] == "create_project"
     c.cerrar()
