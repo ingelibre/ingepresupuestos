@@ -3405,5 +3405,10 @@
  "Sin proveedor": "Sem fornecedor",
  "Administrador de la obra": "Administrador da obra",
  "Quién administra la obra, si no es el cliente": "Quem administra a obra, se não for o cliente",
- "Sin administrador": "Sem administrador"
+ "Sin administrador": "Sem administrador",
+ "Desp. %": "Perda %",
+ "Desperdicio del material, en %. La cantidad que se compra y se cobra es la cantidad × (1 + %/100).": "Perda do material, em %. A quantidade comprada e cobrada é a quantidade × (1 + %/100).",
+ "Desperdicio": "Perda",
+ "El desperdicio va de 0 a 100 % y solo en materiales y subcontratos.": "A perda vai de 0 a 100 % e só em materiais e subempreitadas.",
+ "Cantidad con desperdicio: {cantidad}": "Quantidade com perda: {cantidad}"
 }

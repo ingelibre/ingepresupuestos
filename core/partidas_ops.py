@@ -191,6 +191,31 @@ def insertar_insumo(conn, partida_id: int, recurso_id: int, *,
         (partida_id, recurso_id, cuad, cant, precio)).lastrowid
 
 
+DESPERDICIO_MAX = 100.0
+
+
+def fijar_desperdicio(conn, acu_id: int, pct: float) -> int:
+    """Pone el % de desperdicio de una línea del ACU (issue #59) y recalcula
+    el PU. La UI y el MCP pasan por aquí: solo MAT y SC con cantidad propia
+    (`database.admite_desperdicio`), entre 0 y `DESPERDICIO_MAX`. Devuelve la
+    partida. ValueError con el motivo si no cabe."""
+    from core.database import admite_desperdicio
+    ln = conn.execute(
+        "SELECT ai.partida_id, ai.sub_partida_id, r.tipo, r.unidad"
+        " FROM acu_items ai JOIN recursos r ON r.id = ai.recurso_id"
+        " WHERE ai.id=?", (acu_id,)).fetchone()
+    if ln is None:
+        raise ValueError("no existe esa línea del ACU")
+    pct = float(pct or 0)
+    if not 0 <= pct <= DESPERDICIO_MAX:
+        raise ValueError(f"el desperdicio va de 0 a {DESPERDICIO_MAX:g} %")
+    if pct and not admite_desperdicio(ln['tipo'], ln['unidad'], ln['sub_partida_id']):
+        raise ValueError("solo los materiales y subcontratos llevan desperdicio")
+    conn.execute("UPDATE acu_items SET desperdicio=? WHERE id=?", (pct, acu_id))
+    _recalcular_pu(conn, ln['partida_id'])
+    return ln['partida_id']
+
+
 def aplicar_rendimiento(conn, partida_id: int, rend: float) -> None:
     """Graba el rendimiento y re-deriva las cantidades que salen de una
     cuadrilla. 0 = «no aplica»: se conservan las cantidades. Recalcula el PU."""

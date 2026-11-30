@@ -136,6 +136,7 @@ def crear_desde_partida(conn, proyecto_id, part_id) -> int:
         raise ValueError(tr("Elija una partida con análisis de costos."))
     items = conn.execute(
         "SELECT ai.recurso_id, ai.cuadrilla, ai.cantidad, ai.sub_partida_id,"
+        "       ai.desperdicio,"
         "       COALESCE(ai.precio, r.precio) AS precio FROM acu_items ai"
         " JOIN recursos r ON r.id = ai.recurso_id WHERE ai.partida_id=?"
         " ORDER BY ai.orden IS NULL, ai.orden, ai.id", (part_id,)).fetchall()
@@ -184,7 +185,9 @@ def enlazar(conn, part_id, sub_id, cantidad=1.0, orden=None) -> int:
 
 
 def _firma(items) -> list:
-    return sorted((i['recurso_id'], round(i['cantidad'] or 0, 6)) for i in items)
+    from core.database import _desp_item
+    return sorted((i['recurso_id'], round(i['cantidad'] or 0, 6),
+                   round(_desp_item(i), 6)) for i in items)
 
 
 def _gemela(conn, proyecto_id, descripcion, unidad, items):
@@ -192,7 +195,7 @@ def _gemela(conn, proyecto_id, descripcion, unidad, items):
     (los precios los pone el proyecto). None si no hay."""
     firma = _firma(items)
     for sid in _buscar(conn, proyecto_id, descripcion, unidad):
-        if _firma(conn.execute("SELECT recurso_id, cantidad FROM acu_items"
+        if _firma(conn.execute("SELECT recurso_id, cantidad, desperdicio FROM acu_items"
                                " WHERE partida_id=?", (sid,)).fetchall()) == firma:
             return sid
     return None

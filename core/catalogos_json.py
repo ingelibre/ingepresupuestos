@@ -201,7 +201,7 @@ def exportar_biblioteca_json(filepath: str,
         items = []
         for cu in cu_rows:
             acu_rows = conn.execute(
-                """SELECT i.cuadrilla, i.cantidad, i.precio AS bib_precio,
+                """SELECT i.cuadrilla, i.cantidad, i.precio AS bib_precio, i.desperdicio,
                           r.codigo, r.descripcion, r.tipo, r.unidad, r.precio,
                           r.indice_inei
                    FROM biblioteca_acu_items i
@@ -225,6 +225,9 @@ def exportar_biblioteca_json(filepath: str,
                     'precio':               (float(a['bib_precio'])
                                              if a['bib_precio'] is not None else None),
                 })
+                if a['desperdicio']:
+                    # Solo si lo hay (issue #59): sin él el JSON es el de siempre.
+                    acu_items[-1]['desperdicio'] = float(a['desperdicio'])
             items.append({
                 'descripcion':       cu['descripcion'] or '',
                 'unidad':            cu['unidad'] or '',
@@ -369,12 +372,13 @@ def importar_biblioteca_json(filepath: str,
                     precio = ai.get('recurso_precio')
                 conn.execute(
                     "INSERT INTO biblioteca_acu_items "
-                    "(cu_id, recurso_id, cuadrilla, cantidad, precio) "
-                    "VALUES (?,?,?,?,?)",
+                    "(cu_id, recurso_id, cuadrilla, cantidad, precio, desperdicio) "
+                    "VALUES (?,?,?,?,?,?)",
                     (cu_id, rec_id,
                      float(ai.get('cuadrilla') or 0),
                      float(ai.get('cantidad') or 0),
-                     float(precio) if precio not in (None, '') else None)
+                     float(precio) if precio not in (None, '') else None,
+                     float(ai.get('desperdicio') or 0))
                 )
 
         conn.commit()

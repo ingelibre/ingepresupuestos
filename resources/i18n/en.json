@@ -3406,5 +3406,10 @@
  "Sin proveedor": "No supplier",
  "Administrador de la obra": "Site manager",
  "Quién administra la obra, si no es el cliente": "Who manages the works, if not the client",
- "Sin administrador": "No site manager"
+ "Sin administrador": "No site manager",
+ "Desp. %": "Waste %",
+ "Desperdicio del material, en %. La cantidad que se compra y se cobra es la cantidad × (1 + %/100).": "Material waste, in %. The quantity bought and charged is quantity × (1 + %/100).",
+ "Desperdicio": "Waste",
+ "El desperdicio va de 0 a 100 % y solo en materiales y subcontratos.": "Waste goes from 0 to 100 % and only on materials and subcontracts.",
+ "Cantidad con desperdicio: {cantidad}": "Quantity with waste: {cantidad}"
 }

@@ -334,7 +334,10 @@ class Operaciones:
                      "description": i['descripcion'], "type": i['tipo'],
                      "unit": i['unidad'], "subitem_id": i['sub_partida_id'],
                      "crew": i['cuadrilla'] or 0,
-                     "quantity": i['cantidad'] or 0, "price": i['precio'] or 0,
+                     "quantity": i['cantidad_neta'] or 0,
+                     "waste_pct": i['desperdicio'] or 0,
+                     "quantity_with_waste": i['cantidad'] or 0,
+                     "price": i['precio'] or 0,
                      "partial": i['parcial']} for i in items]}
 
     @staticmethod
@@ -989,6 +992,13 @@ class Operaciones:
             for n, c in enumerate(changes or []):
                 donde = f"changes[{n}]"
                 ln = linea(c, donde)
+                if 'waste_pct' in c:
+                    try:
+                        ops.fijar_desperdicio(conn, ln['id'], c['waste_pct'])
+                    except ValueError as e:
+                        raise ErrorMCP(f"{donde}: {e}") from None
+                    if 'crew' not in c and 'quantity' not in c:
+                        continue
                 if ('crew' in c) == ('quantity' in c):
                     raise ErrorMCP(f"{donde}: da crew o quantity (una de las dos)")
                 cuad, cant = 0.0, c.get('quantity')
