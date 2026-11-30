@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from core import pdf_reports, word_reports, odt_reports, ods_reports
 from core import reporte_sub
+from core import cache_reportes
 from utils.icons import icon
 from utils.i18n import tr, N_
 
@@ -370,17 +371,14 @@ class _PdfWorker(QThread):
 
     def run(self):
         try:
-            tmp = tempfile.NamedTemporaryFile(
-                prefix=f"reporte_{self.tipo}_", suffix='.pdf', delete=False
-            )
-            tmp.close()
             # Solo el reporte completo lleva carátula principal; los demás
             # van sin portada — ahorra páginas y tinta. En completo además
             # se insertan mini-portadas para separar las secciones.
             with_cover = (self.tipo == 'completo')
-            pdf_reports.generar_pdf_archivo(self.tipo, self.pid, tmp.name,
-                                              with_cover=with_cover, sub=self.sub)
-            self.finished_ok.emit(tmp.name)
+            # Del caché si ya se generó igual (core/cache_reportes).
+            ruta = cache_reportes.pdf_simple(self.tipo, self.pid, self.sub,
+                                             with_cover)
+            self.finished_ok.emit(ruta)
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -444,10 +442,7 @@ class ReportesView(QWidget):
             return self._render_curva_s_rich_pdf()
         if tipo == 'completo':
             return self._render_completo_merged_pdf(progress=progress, rapido=rapido)
-        tmp = tempfile.NamedTemporaryFile(prefix=f"reporte_{tipo}_", suffix='.pdf', delete=False)
-        tmp.close()
-        _pr.generar_pdf_archivo(tipo, self.pid, tmp.name, with_cover=False)
-        return tmp.name
+        return cache_reportes.pdf_simple(tipo, self.pid, None, False)
 
     # ─── UI builders ─────────────────────────────────────────────────────────
 
@@ -1307,6 +1302,7 @@ class ReportesView(QWidget):
         self._worker.failed.connect(self._on_pdf_falla)
         self._worker.start()
 
+    @cache_reportes.cacheado('gantt', 'reporte_gantt_')
     @_del_proyecto
     def _render_gantt_rich_pdf(self) -> Optional[str]:
         """Renderiza el Gantt usando el pipeline rico de CronogramaView
@@ -1354,6 +1350,7 @@ class ReportesView(QWidget):
         )
         return tmp.name
 
+    @cache_reportes.cacheado('tabular', 'reporte_cronograma_')
     def _render_cronograma_tabular_pdf(self, tipo: str) -> Optional[str]:
         """Genera Cronograma Valorizado o Adquisición de Insumos en una sola
         hoja apaisada con papel auto-seleccionado. Usa el renderizador HTML
@@ -1439,6 +1436,7 @@ class ReportesView(QWidget):
         )
         return tmp.name
 
+    @cache_reportes.cacheado('curva_s', 'reporte_curva_s_')
     def _render_curva_s_rich_pdf(self) -> Optional[str]:
         """Genera la Curva S usando el renderizador pulido del CurvaSWidget
         (header + KPIs + gráfico embebido + tabla). Papel auto-seleccionado;
@@ -2124,6 +2122,7 @@ class ReportesView(QWidget):
             painter.end()
         return tmp.name
 
+    @cache_reportes.cacheado('completo', 'reporte_completo_')
     @_del_proyecto
     def _render_completo_merged_pdf(self, progress=None, rapido: bool = False) -> Optional[str]:
         """Genera el Reporte Completo como merge de varios PDFs:

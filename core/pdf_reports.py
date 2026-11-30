@@ -4389,13 +4389,18 @@ _COMPUESTO: dict | None = None
 
 class reporte_compuesto:
     """`with reporte_compuesto() as comp:` … `comp['contar'] = True` durante
-    la pasada que solo cuenta hojas. Solo vale para UNA generación: los datos
-    no cambian entre las dos pasadas, pero sí entre una vista previa y otra."""
+    la pasada que solo cuenta hojas. Lo demás (el cronograma cargado) vale
+    para UNA generación: los datos no cambian entre las dos pasadas, pero sí
+    entre una vista previa y otra."""
 
     def __enter__(self):
         global _COMPUESTO
         self._previo = _COMPUESTO
-        _COMPUESTO = {'docs': {}, 'contar': False}
+        # Los cuerpos maquetados duran la sesión (core/cache_reportes): la
+        # clave es el HTML mismo, así que el Completo siguiente reutiliza los
+        # de las secciones que no cambiaron.
+        from core.cache_reportes import maquetas
+        _COMPUESTO = {'docs': maquetas(), 'contar': False}
         return _COMPUESTO
 
     def __exit__(self, *_exc):

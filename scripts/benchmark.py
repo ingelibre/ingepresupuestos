@@ -181,6 +181,42 @@ def medir(codigo: str, seed: str, rapido: bool) -> dict:
         x.exportar_proyecto_db(PID, os.path.join(tmp, 'copia.db'))
     t('exportar_proyecto_db', exportar_db)
 
+    # La vista previa del Centro la 1.ª y la 2.ª vez (desde la 3.2.6 la 2.ª
+    # sale del caché, core/cache_reportes), y el Completo después de editar
+    # un metrado (reutiliza lo maquetado de las secciones que no cambiaron).
+    # Al final, para no mover los escenarios de arriba.
+    if not rapido:
+        from views import reportes_view as rv2
+        try:
+            wc = rv2.ReportesView(PID, 'bench', autoselect=False)
+        except TypeError:
+            wc = rv2.ReportesView(PID, 'bench')
+        ventanas.append(wc)
+
+        def vista_previa(tipo):
+            def f():
+                try:
+                    ruta = wc.generar_pdf_sincrono(tipo, rapido=False)
+                except TypeError:
+                    ruta = wc.generar_pdf_sincrono(tipo)
+                if not ruta:
+                    raise RuntimeError(f'{tipo}: no se generó')
+                os.unlink(ruta)
+            return f
+        for tipo, corto in (('completo', 'completo'), ('acus', 'acus'),
+                            ('cronograma_valorizado', 'valorizado')):
+            t(f'vista_{corto}_1a_vez', vista_previa(tipo))
+            t(f'vista_{corto}_2a_vez', vista_previa(tipo))
+
+        def editar_metrado():
+            cn = d.get_db()
+            cn.execute("UPDATE partidas SET metrado=metrado+1 WHERE id=(SELECT MIN(id)"
+                       " FROM partidas WHERE proyecto_id=? AND es_titulo=0)", (PID,))
+            cn.commit()
+            cn.close()
+        editar_metrado()
+        t('vista_completo_tras_editar', vista_previa('completo'))
+
     for w in ventanas:
         w.close()
     shutil.rmtree(tmp, ignore_errors=True)
