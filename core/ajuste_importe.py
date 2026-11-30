@@ -156,6 +156,7 @@ class _Escala:
         items: dict[int, list] = {}
         for r in conn.execute(
                 """SELECT ai.id, ai.partida_id, ai.cuadrilla, ai.cantidad,
+                          COALESCE(ai.desperdicio, 0) AS desperdicio,
                           COALESCE(ai.precio, r.precio, 0) AS precio,
                           r.unidad, r.tipo
                    FROM acu_items ai

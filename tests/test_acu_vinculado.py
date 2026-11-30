@@ -354,3 +354,20 @@ def test_duplicar_suelta_o_vinculada(monkeypatch):
     suelta = _nueva(copia)
     assert suelta and _uno("SELECT acu_vinculo FROM partidas WHERE id=?",
                            suelta)[0] is None
+
+
+def test_el_desperdicio_por_insumo_se_propaga_al_grupo():
+    """#59 × #45: el % de desperdicio viaja con el insumo, o los PU del
+    grupo diferirían."""
+    from core import partidas_ops
+    a, b, c = _grupo()
+    ai = _uno("SELECT ai.id FROM acu_items ai JOIN recursos r ON r.id=ai.recurso_id"
+              " WHERE ai.partida_id=? AND r.tipo='MAT' LIMIT 1", c)[0]
+    pu0 = _partida(a)[4]
+    _con(partidas_ops.fijar_desperdicio, ai, 12)
+    assert _partida(a)[4] > pu0
+    assert _iguales(a, b, c)
+    for i in (a, b):
+        assert _uno("SELECT COUNT(*) FROM acu_items WHERE partida_id=?"
+                    " AND desperdicio=12", i)[0] == 1
+    assert _sin_inconsistencias()

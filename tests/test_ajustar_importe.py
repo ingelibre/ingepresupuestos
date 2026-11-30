@@ -372,3 +372,26 @@ def test_una_partida_vinculada_arrastra_a_su_grupo():
     _, pus = _acu()
     assert pus[sel] == pus[fuera]
     assert _sin_inconsistencias() == []
+
+
+def test_con_desperdicio_la_vista_previa_es_lo_que_queda():
+    """Desperdicio por insumo (#59): la simulación usa la cantidad efectiva,
+    igual que `_recalcular_pu`; si no, el total aplicado no sería el previsto."""
+    from core import partidas_ops
+    _bd()
+    ids = _ids_bajo('03')
+    conn = d.get_db()
+    n = 0
+    for r in conn.execute(
+            "SELECT ai.id, ai.partida_id FROM acu_items ai JOIN recursos r"
+            " ON r.id=ai.recurso_id WHERE r.tipo='MAT' AND ai.partida_id IN"
+            f" ({','.join('?' * len(ids))})", ids).fetchall():
+        partidas_ops.fijar_desperdicio(conn, r[0], 7.5)
+        n += 1
+    conn.commit()
+    conn.close()
+    assert n
+    objetivo = round(_total() * 1.04, 2)
+    p, _ = _proponer_y_aplicar(objetivo, 'todas')
+    _cerca(p)
+    assert _sin_inconsistencias() == []
