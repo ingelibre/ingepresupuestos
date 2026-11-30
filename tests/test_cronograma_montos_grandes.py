@@ -189,3 +189,24 @@ def test_anchos_estimados_no_suponen_cabeceras_en_pt():
     x = doc.documentLayout().blockBoundingRect(
         tabla.cellAt(0, 1).firstCursorPosition().block()).x()
     assert x < 20, x
+
+
+# ── Valorización de Control de Obra (3.2.8) ──────────────────────────────────
+
+def test_valorizacion_sin_cifras_pegadas(grande, tmp_path):
+    """El «padding:4pt 3pt 4pt 8pt» de sus celdas (en pt) tampoco hacía nada:
+    el metrado contractual y el P.U. salían juntos («1,0016.440,00») aun con
+    montos normales en pesos; con montos grandes, en casi todas las filas."""
+    import core.valorizacion as val
+    vid = val.crear_valorizacion(grande, '2026-01-01', '2026-01-31')
+    conn = d.get_db()
+    partidas = conn.execute(
+        "SELECT id, metrado FROM partidas_ppto WHERE proyecto_id=? "
+        "AND COALESCE(es_titulo, 0)=0", (grande,)).fetchall()
+    conn.close()
+    for p in partidas:
+        val.set_metrado_ejecutado(vid, p['id'], (p['metrado'] or 1) * 0.37)
+    ruta = tmp_path / 'valorizacion.pdf'
+    pr.generar_valorizacion_pdf(vid, str(ruta))
+    malas = _cifras_pegadas(ruta)
+    assert not malas, malas[:6]

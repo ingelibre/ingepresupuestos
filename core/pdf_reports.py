@@ -7596,8 +7596,14 @@ def _html_valorizacion(val: dict, proy: dict, filas: list, resumen: dict) -> str
     _SUB = {'metr': 'Metr.', 'pu': 'P.U.', 'parc': 'Parcial',
             'val': 'Valor.', 'pct': '%'}
     # Ancho fijo por sub-columna (px) — QTextDocument lo respeta mejor que el
-    # padding y evita que los números adyacentes se peguen.
-    _W = {'metr': 40, 'pu': 46, 'parc': 52, 'val': 52, 'pct': 46}
+    # padding. Es un MÍNIMO: un monto más ancho ensancha su columna, y como
+    # el «padding:4pt 3pt 4pt 8pt» de las celdas (en pt) no hace nada, la
+    # cifra quedaba pegada a la de al lado («1,0016.440,00» = metrado 1,00 +
+    # P.U. 16.440,00, aun con montos normales en pesos). Por eso la celda de
+    # valor que sigue a otra (o a Und) lleva además `_HUECO_MONTO` (3.2.8), y
+    # los mínimos de Metr. y % bajaron (40→34, 46→36 px: les sobraba) para
+    # que la descripción no pierda ancho.
+    _W = {'metr': 34, 'pu': 46, 'parc': 52, 'val': 52, 'pct': 36}
     SEP_H = ('<th rowspan="2" width="2" style="background:#94A3B8;padding:0;'
              'font-size:1px"></th>')
     SEP_TD = '<td width="2" style="background:#94A3B8;padding:0;font-size:1px"></td>'
@@ -7672,11 +7678,12 @@ def _html_valorizacion(val: dict, proy: dict, filas: list, resumen: dict) -> str
             it_css = base_css; ds_css = base_css
             # En títulos, los VALORES van en negro (no el color de nivel); el
             # color de nivel queda solo en Ítem/Descripción.
-            def cell_css(grp):
+            def cell_css(grp, hueco):
                 bg = BANANA if grp == 'act' else 'white'
                 return (f'{BORDER_TD}{btop}padding:5pt 3pt 5pt 8pt;color:{SLATE_900};'
                         f'font-weight:700;font-size:7pt;background:{bg};'
-                        f'text-align:right;white-space:nowrap;')
+                        f'text-align:right;white-space:nowrap;'
+                        f'{_HUECO_MONTO if hueco else ""}')
             row_bg = 'white'
         else:
             partidas_bg = '#FBFCFD' if (partida_idx % 2) else 'white'
@@ -7685,22 +7692,27 @@ def _html_valorizacion(val: dict, proy: dict, filas: list, resumen: dict) -> str
             depth = max(0, (f.get('item') or '').count('.') - _min_dots)
             ds_inner = escape(f['descripcion'] or '')
             ds_css = it_css
-            def cell_css(grp):
+            def cell_css(grp, hueco):
                 bg = BANANA if grp == 'act' else row_bg
                 return (f'{BORDER_TD}padding:4pt 3pt 4pt 8pt;color:{SLATE_900};'
                         f'font-size:6.8pt;background:{bg};text-align:right;'
-                        f'white-space:nowrap;')
+                        f'white-space:nowrap;'
+                        f'{_HUECO_MONTO if hueco else ""}')
         # Ítem, Descripción, Und
         r = [f'<td style="{it_css}">{item}</td>',
              f'<td style="{ds_css}">{cel_desc}</td>',
              f'<td style="{it_css}text-align:center">'
              f'{"" if es_tit else escape(f.get("unidad") or "")}</td>']
+        # El hueco donde la celda de la izquierda es texto o cifra (Und, otra
+        # columna de valor); tras una divisoria de grupo la barra ya separa.
+        previa = None
         for col in layout:
             if col is SEP:
-                r.append(SEP_TD); continue
+                r.append(SEP_TD); previa = SEP; continue
             grp, fld = col
-            r.append(f'<td width="{_W[fld]}" style="{cell_css(grp)}">'
+            r.append(f'<td width="{_W[fld]}" style="{cell_css(grp, previa is not SEP)}">'
                      f'{_valor(f, grp, fld, es_tit)}</td>')
+            previa = col
         return '<tr>' + ''.join(r) + '</tr>'
 
     for f in filas:
