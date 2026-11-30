@@ -66,12 +66,21 @@ def test_lleva_los_estilos_al_tramo_siguiente():
 
 
 def _texto(ruta):
-    from pypdf import PdfReader
-    return [p.extract_text() for p in PdfReader(ruta).pages]
+    # Palabras con su posición, no extract_text() de pypdf: pypdf decide si
+    # hay espacio entre dos números contiguos según el subconjunto de la
+    # fuente, y el PDF repartido une un subconjunto por tramo (15 fuentes en
+    # vez de 3) aunque las páginas sean idénticas al píxel (minipc, 29-11).
+    import pdfplumber
+    with pdfplumber.open(ruta) as pdf:
+        return [[(w['text'], round(w['x0'], 1), round(w['top'], 1))
+                 for w in p.extract_words()] for p in pdf.pages]
 
 
 def _pdf(tmp_path, nombre, monkeypatch, *, activo=True, comando=None):
     monkeypatch.setattr(pp, 'ACTIVO', activo)
+    # Se reparte aunque no compense: en Windows (ARRANQUE 2,5 s) el
+    # Valorizado del seed (~3 s) nunca pasaría de compensa().
+    monkeypatch.setattr(pp, 'compensa', lambda partes: True)
     if comando is not None:
         monkeypatch.setattr(pp, 'comando', comando)
     usado = []
