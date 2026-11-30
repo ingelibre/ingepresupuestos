@@ -338,6 +338,36 @@ def test_agregar_titulo_en_la_raiz_sigue_diciendo_titulo(monkeypatch):
     v.deleteLater()
 
 
+@pytest.mark.parametrize('fila, slot, titulo', [
+    ('Agregar título', '_nuevo_titulo_mismo_nivel', 'Agregar título'),
+    ('Agregar subtítulo', '_nuevo_titulo', 'Agregar subtítulo (nivel 2)'),
+])
+def test_el_menu_del_arbol_separa_titulo_y_subtitulo(monkeypatch, fila, slot,
+                                                     titulo):
+    """Prueba en Windows (29-11): «Agregar título» del menú abría «Agregar
+    subtítulo (nivel 2)» y rotulaba Shift+Ins; no había fila para Ctrl+Ins.
+    Cada fila dispara el MISMO slot que su tecla (`_aplicar_perfil_atajos`)."""
+    from core import atajos
+    v = _vista()
+    tit = v._id_to_item[TITULO_01]
+    v.tree.setCurrentItem(tit)
+    tit.setSelected(True)
+    tecla = 'titulo' if slot == '_nuevo_titulo_mismo_nivel' else 'subtitulo'
+    rotulo = f'{fila}\t{_nat(atajos.teclas()[tecla][0])}'
+    from views.agregar_titulo_dialog import AgregarTituloDialog
+    vistos = []
+    monkeypatch.setattr(AgregarTituloDialog, 'exec',
+                        lambda self: vistos.append(self.windowTitle()) or 0)
+    textos = _textos_menu(v, monkeypatch, disparar=rotulo)
+    assert rotulo in textos, textos
+    assert vistos == [titulo], vistos
+    # Y es lo mismo que hace la tecla.
+    vistos.clear()
+    getattr(v, slot)()
+    assert vistos == [titulo], vistos
+    v.deleteLater()
+
+
 def test_el_subtitulo_de_nivel_3_lo_dice():
     from views.agregar_titulo_dialog import AgregarTituloDialog
     _bd_fresca()
@@ -377,11 +407,14 @@ def _nat(k):
 
 
 @pytest.mark.parametrize('perfil, teclas', [
-    ('powercost',        {'Agregar partida': 'Ins', 'Agregar título': 'Shift+Ins',
+    ('powercost',        {'Agregar partida': 'Ins', 'Agregar título': 'Ctrl+Ins',
+                          'Agregar subtítulo': 'Shift+Ins',
                           'Editar': 'Ctrl+E', 'Duplicar': 'Ctrl+D'}),
-    ('ingepresupuestos', {'Agregar partida': 'Ins', 'Agregar título': 'Shift+Ins',
+    ('ingepresupuestos', {'Agregar partida': 'Ins', 'Agregar título': 'Ctrl+Ins',
+                          'Agregar subtítulo': 'Shift+Ins',
                           'Editar': 'F2', 'Duplicar': 'Ctrl+D'}),
-    ('s10',              {'Agregar partida': 'Ins', 'Agregar título': 'Ctrl+Shift+T',
+    ('s10',              {'Agregar partida': 'Ins', 'Agregar título': 'Ctrl+T',
+                          'Agregar subtítulo': 'Ctrl+Shift+T',
                           'Editar': 'F2', 'Duplicar': 'Ctrl+D'}),
 ])
 def test_el_menu_del_arbol_muestra_las_teclas_del_perfil(monkeypatch, perfil, teclas):

@@ -7918,9 +7918,15 @@ class ProyectoView(QWidget):
         _supr = '\t' + tr("Supr")     # QShortcut «Delete» de la vista
 
         menu.addAction(tr("Agregar partida") + _k('partida'),  self._nueva_partida)
-        # Mismo slot que la tecla de «subtítulo» (Shift+Ins): dentro del
-        # título seleccionado, o en la raíz sin selección.
-        menu.addAction(tr("Agregar título") + _k('subtitulo'), self._nuevo_titulo)
+        # Cada fila con el mismo slot que su tecla en `_aplicar_perfil_atajos`
+        # (prueba en Windows, 29-11: «Agregar título» abría el subtítulo y
+        # rotulaba Shift+Ins). Título = hermano de lo seleccionado (Ctrl+Ins);
+        # subtítulo = dentro del título seleccionado, o en la raíz sin
+        # selección (Shift+Ins).
+        menu.addAction(tr("Agregar título") + _k('titulo'),
+                       self._nuevo_titulo_mismo_nivel)
+        menu.addAction(tr("Agregar subtítulo") + _k('subtitulo'),
+                       self._nuevo_titulo)
         menu.addAction(tr("Seleccionar todo") + "\tCtrl+A", self.tree.selectAll)
         menu.addAction(tr("Renumerar ítems"), self._renumerar_items)
         self._menu_esquema(menu)
