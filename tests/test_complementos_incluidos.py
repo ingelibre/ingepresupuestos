@@ -338,6 +338,16 @@ def test_datos_total_propio():
     assert doc.bloques[-1].filas[-1].celdas == ['Costo de inversión (S/)', 886.12]
 
 
+def test_datos_con_administrador_solo_si_lo_hay():
+    rep = _cargar('presupuesto-con-datos').de('reporte')[0].funcion
+    sin = rep(presupuesto_ejemplo()).bloques[1].pares
+    assert all(k != 'Administrador de la obra' for k, _v in sin)
+    con = rep(dataclasses.replace(presupuesto_ejemplo(), administrador='Ana')).bloques[1].pares
+    assert ('Administrador de la obra', 'Ana') in con
+    assert [k for k, _v in con].index('Administrador de la obra') == \
+        [k for k, _v in con].index('Cliente') + 1
+
+
 # ── zapatas (#27) ────────────────────────────────────────────────────────────
 
 Z = {'nombre': 'Z-2', 'n': 4, 'largo': 2.0, 'ancho': 1.5, 'alto': 0.5, 'prof': 1.2,

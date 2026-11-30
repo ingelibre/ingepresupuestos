@@ -212,7 +212,7 @@ class Operaciones:
         try:
             conn.create_function("_norm", 1, norm_busqueda)
             sql = (f"SELECT id, nombre, cliente, ubicacion, estado, moneda, "
-                   f"modificado_en FROM proyectos WHERE {cond}")
+                   f"modificado_en, administrador FROM proyectos WHERE {cond}")
             par = list(par)
             if query.strip():
                 sql += " AND _norm(nombre || ' ' || COALESCE(cliente,'')) LIKE ?"
@@ -226,6 +226,7 @@ class Operaciones:
         return {"total": total, "projects": [
             {"project_id": r['id'], "name": r['nombre'],
              "client": r['cliente'] or '', "location": r['ubicacion'] or '',
+             "site_manager": r['administrador'] or '',
              "state": r['estado'] or 'elaboracion',
              "currency": r['moneda'] or 'Soles',
              "modified": r['modificado_en']} for r in filas]}
@@ -248,6 +249,7 @@ class Operaciones:
         return {
             "project_id": project_id, "name": p['nombre'],
             "client": p.get('cliente') or '',
+            "site_manager": p.get('administrador') or '',
             "modality": p.get('modalidad') or '',
             "location": p.get('ubicacion') or '', "state": est,
             "cost_date": p.get('costo_al') or '', "term_days": p.get('plazo'),
@@ -1011,6 +1013,7 @@ class Operaciones:
 
     # ── Proyecto y pie ───────────────────────────────────────────────────
     _CAMPOS_PROYECTO = {'name': 'nombre', 'client': 'cliente',
+                        'site_manager': 'administrador',
                         'location': 'ubicacion', 'sub_budget': 'sub_presupuesto',
                         'cost_date': 'costo_al', 'term_days': 'plazo',
                         'total_name': 'total_nombre'}

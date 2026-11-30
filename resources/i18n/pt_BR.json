@@ -3329,5 +3329,13 @@
  "La partida ya tiene insumos.": "O serviço já tem insumos.",
  "asignar un ACU": "atribuir uma CPU",
  "{n} de las {t} partidas ya tienen insumos.": "{n} dos {t} serviços já têm insumos.",
- "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Substituir» deixa só os da CPU da biblioteca, com sua produtividade. «Adicionar» soma-os aos que já existem e mantém a produtividade do serviço."
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Substituir» deixa só os da CPU da biblioteca, com sua produtividade. «Adicionar» soma-os aos que já existem e mantém a produtividade do serviço.",
+ "Proveedor": "Fornecedor",
+ "Opcional: a quién se le compra": "Opcional: de quem se compra",
+ "Proveedor:": "Fornecedor:",
+ "Todos los proveedores": "Todos os fornecedores",
+ "Sin proveedor": "Sem fornecedor",
+ "Administrador de la obra": "Administrador da obra",
+ "Quién administra la obra, si no es el cliente": "Quem administra a obra, se não for o cliente",
+ "Sin administrador": "Sem administrador"
 }

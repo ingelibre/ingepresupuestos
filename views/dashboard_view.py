@@ -1041,6 +1041,10 @@ def _icon_colored_cached(nombre: str, color: str):
 
 # ── Controles de barra mejorados ─────────────────────────────────────────────
 
+#: Valor del filtro «Sin administrador» del Dashboard (no choca con un nombre).
+_SIN_ADMIN = "\x00sin"
+
+
 class _PillDropdown(QPushButton):
     """Botón pill que abre un QMenu. Reemplaza QComboBox con estilo moderno."""
     option_changed = Signal()
@@ -1099,6 +1103,13 @@ class _PillDropdown(QPushButton):
 
     def currentIndex(self):
         return self._idx
+
+    def set_options(self, options: list):
+        """Cambia las opciones conservando la elegida si sigue existiendo."""
+        self._options = options
+        if self._data is not None and all(d != self._data for _l, d in options):
+            self._data, self._idx = None, 0
+        self._refresh()
 
 
 class _PillOrder(QPushButton):
@@ -2034,6 +2045,15 @@ class DashboardView(QWidget):
         self.cmb_estado.option_changed.connect(self.cargar_proyectos)
         hl.addWidget(self.cmb_estado)
 
+        # Pill Administrador de la obra (issue #63): clasifica las obras por
+        # quién las administra. Solo aparece cuando algún proyecto tiene uno
+        # (ver `_recargar_admin_pill`).
+        self.cmb_admin = _PillDropdown(_tr("Administrador de la obra"), [])
+        self.cmb_admin.setFixedHeight(32)
+        self.cmb_admin.setVisible(False)
+        self.cmb_admin.option_changed.connect(self.cargar_proyectos)
+        hl.addWidget(self.cmb_admin)
+
         # Pill orden
         self.cmb_orden = _PillOrder([_tr("Más recientes"), _tr("Favoritos"), _tr("Nombre") + " A-Z", _tr("Cliente")])
         self.cmb_orden.setFixedHeight(32)
@@ -2300,6 +2320,14 @@ class DashboardView(QWidget):
             q += " AND proyectos.estado=?"
             p.append(estado)
 
+        # Filtro por administrador de la obra (#63)
+        admin = self._recargar_admin_pill()
+        if admin == _SIN_ADMIN:
+            q += " AND TRIM(COALESCE(proyectos.administrador,''))=''"
+        elif admin:
+            q += " AND TRIM(proyectos.administrador)=?"
+            p.append(admin)
+
         # Filtro por portafolio (None=todos, 0=sin clasificar, N=id)
         pf = getattr(self, '_portafolio_filter', None)
         if pf == 0:
@@ -2313,8 +2341,9 @@ class DashboardView(QWidget):
             _needs_norm = True
             like = f"%{norm_busqueda(buscar)}%"
             q += (" AND (_norm(proyectos.nombre) LIKE ? OR _norm(proyectos.cliente) LIKE ?"
-                  " OR _norm(proyectos.ubicacion) LIKE ?)")
-            p += [like, like, like]
+                  " OR _norm(proyectos.ubicacion) LIKE ?"
+                  " OR _norm(COALESCE(proyectos.administrador,'')) LIKE ?)")
+            p += [like, like, like, like]
 
         order_map = {
             0: "COALESCE(proyectos.modificado_en, proyectos.creado_en) DESC",
@@ -2353,7 +2382,7 @@ class DashboardView(QWidget):
         # hero de migración (índice 2). Si hay búsqueda/estado/portafolio sin
         # resultados, se mantiene el modo activo con su mensaje «Sin resultados».
         self._empty_hero = (not self._rows_cache and not buscar
-                            and not estado and pf is None)
+                            and not estado and pf is None and not admin)
         if self._empty_hero:
             self._stack.setCurrentIndex(2)
         else:
@@ -2362,6 +2391,31 @@ class DashboardView(QWidget):
         n = len(rows)
         self.lbl_count.setText((tr("{n} proyecto") if n == 1
                                 else tr("{n} proyectos")).format(n=n))
+
+    def _recargar_admin_pill(self) -> str:
+        """Opciones del pill «Administrador» con los que hay en la base; se
+        oculta si nadie usa el campo. Devuelve el filtro activo ('' = todos)."""
+        cmb = getattr(self, 'cmb_admin', None)
+        if cmb is None:
+            return ''
+        try:
+            conn = get_db()
+            q = ("SELECT DISTINCT TRIM(administrador) FROM proyectos "
+                 "WHERE TRIM(COALESCE(administrador,'')) != ''")
+            par = []
+            if self.usuario and not self.usuario.es_admin:
+                q += " AND (usuario_id=? OR usuario_id IS NULL)"
+                par.append(self.usuario.id)
+            admins = sorted((r[0] for r in conn.execute(q, par)), key=str.lower)
+            conn.close()
+        except Exception:
+            admins = []
+        opciones = [(a, a) for a in admins]
+        if admins:
+            opciones.append((tr("Sin administrador"), _SIN_ADMIN))
+        cmb.set_options(opciones)
+        cmb.setVisible(bool(admins))
+        return cmb.currentData()
 
     def _renderizar(self, rows: list, solo_modo: str | None = None):
         """Renderiza el modo activo (o el indicado con ``solo_modo``).

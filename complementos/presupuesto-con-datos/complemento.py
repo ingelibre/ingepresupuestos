@@ -32,7 +32,10 @@ def _texto(ajustes, clave):
 def datos(p):
     a = {c: _texto(p.ajustes, c) for c, _n in PROPIOS}
     pares = [(t("Proyecto"), p.nombre), (t("Presupuesto n.º"), a["numero"]),
-             (t("Cliente"), p.cliente), (t("Contacto"), a["contacto"]),
+             (t("Cliente"), p.cliente),
+             # API 3 (#63); con getattr sigue andando en un programa con la 2.
+             (t("Administrador de la obra"), getattr(p, "administrador", "")),
+             (t("Contacto"), a["contacto"]),
              (t("Ubicación"), p.ubicacion), (t("Fecha"), a["fecha"]),
              (t("Costos al"), p.fecha_costos),
              (t("Plazo"), t("{n} días").format(n=p.plazo_dias) if p.plazo_dias else ""),

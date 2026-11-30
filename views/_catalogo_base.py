@@ -277,3 +277,23 @@ class UnidadSuperindiceMixin:
         self.inp_unidad.blockSignals(True)
         self.inp_unidad.setText(nuevo)
         self.inp_unidad.blockSignals(False)
+
+
+def poner_completador_proveedores(inp) -> None:
+    """Autocompleta un campo «Proveedor» con los ya escritos en el catálogo
+    (issue #60): sin él, «Ferretería Sol» y «Ferreteria Sol» acaban en dos
+    grupos de compra distintos. Lo usan el formulario del Catálogo y el
+    «Editar insumo» de la pestaña Insumos del proyecto."""
+    from PySide6.QtWidgets import QCompleter
+    from core.database import get_db, proveedores_existentes
+    conn = get_db()
+    try:
+        lista = proveedores_existentes(conn)
+    finally:
+        conn.close()
+    if not lista:
+        return
+    comp = QCompleter(lista, inp)
+    comp.setCaseSensitivity(Qt.CaseInsensitive)
+    comp.setFilterMode(Qt.MatchContains)
+    inp.setCompleter(comp)

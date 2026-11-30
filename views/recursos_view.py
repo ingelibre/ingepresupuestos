@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from core.database import get_db, _siguiente_codigo_inei
-from views._catalogo_base import CatalogoTablaMixin, UnidadSuperindiceMixin
+from views._catalogo_base import (CatalogoTablaMixin, UnidadSuperindiceMixin,
+                                 poner_completador_proveedores)
 from core.config import TIPOS_RECURSO, INEI_DEFAULT
 from utils.formatting import fmt, parse_num, moneda_defecto
 from widgets.num_item import NumItem
@@ -216,6 +217,13 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
         self.inp_precio.setMaximumWidth(140)
         form.addRow(tr("Precio:"), self.inp_precio)
 
+        # Proveedor (issue #60): texto libre, autocompleta con los ya escritos
+        # para que «Ferretería Sol» no termine en tres grupos distintos.
+        self.inp_proveedor = QLineEdit()
+        self.inp_proveedor.setPlaceholderText(tr("Opcional: a quién se le compra"))
+        poner_completador_proveedores(self.inp_proveedor)
+        form.addRow(tr("Proveedor:"), self.inp_proveedor)
+
         v.addLayout(form)
 
         # Mensaje de error
@@ -316,6 +324,7 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
         self.inp_unidad.setText(r.get('unidad', '') or '')
         precio = r.get('precio', 0) or 0
         self.inp_precio.setText(f"{float(precio):.2f}")
+        self.inp_proveedor.setText(r.get('proveedor', '') or '')
 
     def _aceptar(self):
         desc = self.inp_desc.text().strip()
@@ -337,6 +346,7 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
         unidad = self.inp_unidad.text().strip()
         precio = parse_num(self.inp_precio.text())
         codigo = self.inp_codigo.text().strip()
+        proveedor = self.inp_proveedor.text().strip()
 
         conn = get_db()
         if not codigo:
@@ -350,16 +360,17 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
             if self.es_edicion:
                 conn.execute(
                     "UPDATE recursos SET codigo=?, descripcion=?, tipo=?, unidad=?, "
-                    "precio=?, indice_inei=? WHERE id=?",
-                    (codigo, desc, tipo, unidad, precio, inei, self.recurso['id'])
+                    "precio=?, indice_inei=?, proveedor=? WHERE id=?",
+                    (codigo, desc, tipo, unidad, precio, inei, proveedor,
+                     self.recurso['id'])
                 )
                 self.recurso_id = self.recurso['id']
             else:
                 cur = conn.execute(
                     "INSERT INTO recursos "
-                    "(codigo, descripcion, tipo, unidad, precio, indice_inei) "
-                    "VALUES (?,?,?,?,?,?)",
-                    (codigo, desc, tipo, unidad, precio, inei)
+                    "(codigo, descripcion, tipo, unidad, precio, indice_inei, proveedor) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (codigo, desc, tipo, unidad, precio, inei, proveedor)
                 )
                 self.recurso_id = cur.lastrowid
             conn.commit()
@@ -369,6 +380,12 @@ class RecursoFormDialog(UnidadSuperindiceMixin, QDialog):
 
 
 # ── Vista principal del catálogo ─────────────────────────────────────────────
+#: Columna del proveedor (al final; oculta si ningún insumo tiene) y valor del
+#: filtro «Sin proveedor» (no puede chocar con un nombre real).
+_COL_PROV = 7
+_SIN_PROVEEDOR = "\x00sin"
+
+
 class RecursosView(CatalogoTablaMixin, QWidget):
     """Catálogo de Insumos — lista, filtros, KPIs y CRUD completo."""
 
@@ -470,6 +487,14 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         self.cmb_uso.currentIndexChanged.connect(self.cargar)
         fl.addWidget(self.cmb_uso)
 
+        # Proveedor (issue #60): solo aparece cuando algún insumo tiene uno;
+        # quien no usa proveedores no ve ni el filtro ni la columna.
+        self.cmb_prov = QComboBox()
+        self.cmb_prov.addItem(tr("Todos los proveedores"), "")
+        self.cmb_prov.currentIndexChanged.connect(self.cargar)
+        self.cmb_prov.setVisible(False)
+        fl.addWidget(self.cmb_prov)
+
         self.btn_limpiar = self._mk_btn(tr("Limpiar"), icon_name="limpiar")
         self.btn_limpiar.clicked.connect(self._limpiar_filtros)
         fl.addWidget(self.btn_limpiar)
@@ -477,9 +502,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         layout.addWidget(filt_card)
 
         # ── Tabla ──
-        self.tbl = QTableWidget(0, 7)
+        self.tbl = QTableWidget(0, 8)
         self.tbl.setHorizontalHeaderLabels(
-            [tr("Código"), tr("Tipo"), tr("Descripción"), tr("Unidad"), tr("Precio"), "INEI", tr("Usos")]
+            [tr("Código"), tr("Tipo"), tr("Descripción"), tr("Unidad"), tr("Precio"), "INEI", tr("Usos"),
+             tr("Proveedor")]
         )
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.setAlternatingRowColors(True)
@@ -515,6 +541,9 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         h.setSectionResizeMode(5, QHeaderView.Fixed)
         h.resizeSection(5, 60)
         h.setSectionResizeMode(6, QHeaderView.Fixed)
+        h.setSectionResizeMode(_COL_PROV, QHeaderView.Interactive)
+        h.resizeSection(_COL_PROV, 160)
+        self.tbl.setColumnHidden(_COL_PROV, True)
 
         layout.addWidget(self.tbl, 1)
 
@@ -539,18 +568,20 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         tipo = self.cmb_tipo.currentData() if hasattr(self, 'cmb_tipo') else ''
         inei = self.cmb_inei.currentData() if hasattr(self, 'cmb_inei') else ''
         uso = self.cmb_uso.currentData() if hasattr(self, 'cmb_uso') else ''
+        prov = self.cmb_prov.currentData() if hasattr(self, 'cmb_prov') else ''
 
         sql = (
             "SELECT r.id, r.codigo, r.descripcion, r.tipo, r.unidad, r.precio, "
-            "       r.indice_inei, "
+            "       r.indice_inei, r.proveedor, "
             "       (SELECT COUNT(*) FROM acu_items ai WHERE ai.recurso_id=r.id) AS usos "
             "FROM recursos r WHERE COALESCE(r.codigo,'') != 'SUBPARTIDA'"
         )
         params: list = []
         if q:
-            sql += " AND (_norm(r.descripcion) LIKE ? OR _norm(r.codigo) LIKE ?)"
+            sql += (" AND (_norm(r.descripcion) LIKE ? OR _norm(r.codigo) LIKE ?"
+                    " OR _norm(COALESCE(r.proveedor,'')) LIKE ?)")
             like = f"%{q}%"
-            params += [like, like]
+            params += [like, like, like]
         if tipo:
             sql += " AND r.tipo = ?"
             params.append(tipo)
@@ -561,6 +592,11 @@ class RecursosView(CatalogoTablaMixin, QWidget):
             sql += " AND EXISTS (SELECT 1 FROM acu_items ai WHERE ai.recurso_id=r.id)"
         elif uso == 'no_usados':
             sql += " AND NOT EXISTS (SELECT 1 FROM acu_items ai WHERE ai.recurso_id=r.id)"
+        if prov == _SIN_PROVEEDOR:
+            sql += " AND TRIM(COALESCE(r.proveedor,'')) = ''"
+        elif prov:
+            sql += " AND TRIM(r.proveedor) = ?"
+            params.append(prov)
         sql += " ORDER BY r.tipo, r.codigo, r.descripcion"
 
         conn = get_db()
@@ -571,7 +607,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
             "SELECT tipo, COUNT(*) AS n, COALESCE(SUM(precio),0) AS valor "
             "FROM recursos GROUP BY tipo"
         ).fetchall()
+        from core.database import proveedores_existentes
+        proveedores = proveedores_existentes(conn)
         conn.close()
+        self._actualizar_filtro_proveedor(proveedores)
 
         # ── Llenar tabla (optimizado para 7K+ filas) ──
         # Cachear colores/fuentes una sola vez
@@ -644,6 +683,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
                     it_usos.setForeground(col_muted)
                 self.tbl.setItem(row, 6, it_usos)
 
+                it_prov = QTableWidgetItem((r['proveedor'] or '').strip())
+                it_prov.setFlags(flag_no_edit)
+                self.tbl.setItem(row, _COL_PROV, it_prov)
+
             self.tbl.setSortingEnabled(True)
         finally:
             self.tbl.blockSignals(False)
@@ -670,6 +713,28 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         else:
             self.lbl_subt.setText(
                 tr("{n} de {total} insumos").format(n=n_filt, total=n_total))
+
+    def _actualizar_filtro_proveedor(self, proveedores: list[str]):
+        """Rellena el filtro de proveedor sin perder la elección, y muestra
+        filtro y columna solo si algún insumo tiene proveedor (issue #60)."""
+        if not hasattr(self, 'cmb_prov'):
+            return
+        actual = self.cmb_prov.currentData() or ''
+        hay = bool(proveedores)
+        self.cmb_prov.blockSignals(True)
+        try:
+            self.cmb_prov.clear()
+            self.cmb_prov.addItem(tr("Todos los proveedores"), "")
+            for p in proveedores:
+                self.cmb_prov.addItem(p, p)
+            if hay:
+                self.cmb_prov.addItem(tr("Sin proveedor"), _SIN_PROVEEDOR)
+            i = self.cmb_prov.findData(actual)
+            self.cmb_prov.setCurrentIndex(i if i >= 0 else 0)
+        finally:
+            self.cmb_prov.blockSignals(False)
+        self.cmb_prov.setVisible(hay or bool(actual))
+        self.tbl.setColumnHidden(_COL_PROV, not hay)
 
     # -- helper: obtener rid robusto a sorting --------------------------------
     # -- edición inline del precio --------------------------------------------
@@ -714,8 +779,8 @@ class RecursosView(CatalogoTablaMixin, QWidget):
     def _editar_id(self, rid: int):
         conn = get_db()
         r = conn.execute(
-            "SELECT id, codigo, descripcion, tipo, unidad, precio, indice_inei "
-            "FROM recursos WHERE id=?", (rid,)
+            "SELECT id, codigo, descripcion, tipo, unidad, precio, indice_inei, "
+            "proveedor FROM recursos WHERE id=?", (rid,)
         ).fetchone()
         conn.close()
         if not r:
@@ -727,8 +792,8 @@ class RecursosView(CatalogoTablaMixin, QWidget):
     def _duplicar_id(self, rid: int):
         conn = get_db()
         r = conn.execute(
-            "SELECT codigo, descripcion, tipo, unidad, precio, indice_inei "
-            "FROM recursos WHERE id=?", (rid,)
+            "SELECT codigo, descripcion, tipo, unidad, precio, indice_inei, "
+            "proveedor FROM recursos WHERE id=?", (rid,)
         ).fetchone()
         if not r:
             conn.close()
@@ -736,10 +801,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         inei = r['indice_inei'] or (r['codigo'][:2] if r['codigo'] else '39')
         nuevo_cod = _siguiente_codigo_inei(conn, inei)
         conn.execute(
-            "INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio, indice_inei) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio, indice_inei, "
+            "proveedor) VALUES (?,?,?,?,?,?,?)",
             (nuevo_cod, r['descripcion'] + " (copia)", r['tipo'],
-             r['unidad'], r['precio'], inei)
+             r['unidad'], r['precio'], inei, r['proveedor'] or '')
         )
         conn.commit()
         conn.close()
@@ -841,6 +906,7 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         self.cmb_tipo.setCurrentIndex(0)
         self.cmb_inei.setCurrentIndex(0)
         self.cmb_uso.setCurrentIndex(0)
+        self.cmb_prov.setCurrentIndex(0)
         self.cargar()
 
     # -- import / export Excel -------------------------------------------------
@@ -876,7 +942,7 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         conn = get_db()
         placeholders = ','.join('?' * len(filas))
         rows = conn.execute(
-            f"SELECT codigo, descripcion, tipo, unidad, precio, indice_inei "
+            f"SELECT codigo, descripcion, tipo, unidad, precio, indice_inei, proveedor "
             f"FROM recursos WHERE id IN ({placeholders}) "
             f"ORDER BY tipo, codigo, descripcion",
             filas
@@ -894,6 +960,11 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         right = Alignment(horizontal="right", vertical="center")
 
         headers = ["Código", "Tipo", "Descripción", "Unidad", "Precio", "Índice INEI"]
+        # La columna Proveedor va solo si alguno tiene (issue #60); el
+        # importador de Excel la reconoce por su título.
+        con_prov = any((r['proveedor'] or '').strip() for r in rows)
+        if con_prov:
+            headers.append("Proveedor")
         for c, h in enumerate(headers, 1):
             cell = ws.cell(row=1, column=c, value=h)
             cell.fill = head_fill
@@ -917,8 +988,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
             icell = ws.cell(row=i, column=6, value=r['indice_inei'] or '')
             icell.alignment = center
             icell.border = bd
+            if con_prov:
+                ws.cell(row=i, column=7, value=(r['proveedor'] or '').strip()).border = bd
 
-        widths = [12, 8, 60, 10, 14, 12]
+        widths = [12, 8, 60, 10, 14, 12] + ([28] if con_prov else [])
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[chr(64 + i)].width = w
         ws.freeze_panes = "A2"

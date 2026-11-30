@@ -3330,5 +3330,13 @@
  "La partida ya tiene insumos.": "The item already has resources.",
  "asignar un ACU": "assign a UPA",
  "{n} de las {t} partidas ya tienen insumos.": "{n} of the {t} items already have resources.",
- "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Replace» keeps only those of the library UPA, with its output rate. «Add» appends them to the existing ones and keeps the item's output rate."
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Replace» keeps only those of the library UPA, with its output rate. «Add» appends them to the existing ones and keeps the item's output rate.",
+ "Proveedor": "Supplier",
+ "Opcional: a quién se le compra": "Optional: who you buy it from",
+ "Proveedor:": "Supplier:",
+ "Todos los proveedores": "All suppliers",
+ "Sin proveedor": "No supplier",
+ "Administrador de la obra": "Site manager",
+ "Quién administra la obra, si no es el cliente": "Who manages the works, if not the client",
+ "Sin administrador": "No site manager"
 }

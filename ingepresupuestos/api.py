@@ -30,7 +30,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
-API_VERSION = 2
+API_VERSION = 3
 
 
 class ErrorComplemento(Exception):
@@ -185,6 +185,9 @@ class Presupuesto:
     #: presupuesto: `Insumo.auxiliar_id` es el `id` de una de ellas. (API 2)
     auxiliares: tuple['Partida', ...] = ()
     nombre_total: str = ''          # el que puso el usuario, o vacío (API 2)
+    #: Quién administra la obra cuando no es el cliente; vacío si no se
+    #: indicó (issue #63). (API 3)
+    administrador: str = ''
 
     def importe(self, partida: Partida, precio_unitario: float) -> float:
         """Metrado × precio, con el mismo redondeo que el programa. (API 2)"""

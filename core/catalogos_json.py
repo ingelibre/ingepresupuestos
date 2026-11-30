@@ -42,29 +42,34 @@ def exportar_recursos_json(filepath: str,
         if filtro_ids:
             placeholders = ','.join('?' * len(filtro_ids))
             rows = conn.execute(
-                f"SELECT codigo, descripcion, tipo, unidad, precio, indice_inei "
-                f"FROM recursos WHERE id IN ({placeholders}) "
+                f"SELECT codigo, descripcion, tipo, unidad, precio, indice_inei, "
+                f"proveedor FROM recursos WHERE id IN ({placeholders}) "
                 f"ORDER BY tipo, codigo",
                 filtro_ids
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT codigo, descripcion, tipo, unidad, precio, indice_inei "
-                "FROM recursos ORDER BY tipo, codigo"
+                "SELECT codigo, descripcion, tipo, unidad, precio, indice_inei, "
+                "proveedor FROM recursos ORDER BY tipo, codigo"
             ).fetchall()
     finally:
         conn.close()
 
     items = []
     for r in rows:
-        items.append({
+        item = {
             'codigo':      r['codigo'] or '',
             'descripcion': r['descripcion'] or '',
             'tipo':        r['tipo'] or 'MAT',
             'unidad':      r['unidad'] or '',
             'precio':      float(r['precio'] or 0),
             'indice_inei': r['indice_inei'] or '',
-        })
+        }
+        # Solo si tiene (issue #60): el archivo de quien no usa proveedores
+        # sale igual que antes.
+        if (r['proveedor'] or '').strip():
+            item['proveedor'] = r['proveedor'].strip()
+        items.append(item)
 
     payload = {
         'version':      1,
@@ -120,6 +125,11 @@ def importar_recursos_json(filepath: str,
             from core.indices_inei import codigo_iu
             inei = codigo_iu(r.get('indice_inei')) if r.get('indice_inei') else ''
 
+            # Proveedor (issue #60): un JSON viejo no trae la clave y entonces
+            # NO se toca el que ya tenga el insumo.
+            trae_prov = 'proveedor' in r
+            proveedor = str(r.get('proveedor') or '').strip()
+
             existente = None
             if codigo:
                 existente = conn.execute(
@@ -135,12 +145,15 @@ def importar_recursos_json(filepath: str,
                     "precio=?, indice_inei=? WHERE id=?",
                     (desc, tipo, unidad, precio, inei, existente['id'])
                 )
+                if trae_prov:
+                    conn.execute("UPDATE recursos SET proveedor=? WHERE id=?",
+                                 (proveedor, existente['id']))
                 n_actualizados += 1
             else:
                 conn.execute(
                     "INSERT INTO recursos (codigo, descripcion, tipo, unidad, "
-                    "precio, indice_inei) VALUES (?,?,?,?,?,?)",
-                    (codigo, desc, tipo, unidad, precio, inei)
+                    "precio, indice_inei, proveedor) VALUES (?,?,?,?,?,?,?)",
+                    (codigo, desc, tipo, unidad, precio, inei, proveedor)
                 )
                 n_creados += 1
         conn.commit()

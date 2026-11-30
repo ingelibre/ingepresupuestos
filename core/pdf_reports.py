@@ -3744,7 +3744,67 @@ def _html_insumos_bloque(pid: int, proy: dict, insumos: list) -> str:
         f'{fmt_pct(100)}</td></tr>'
         '</tbody></table>'
     )
+    por_prov = _html_insumos_por_proveedor(insumos, sym, dec, _os, total_general)
+    if por_prov:
+        parts.append(por_prov)
     return "\n".join(parts)
+
+
+def _html_insumos_por_proveedor(insumos: list, sym: str, dec: int, bg_cab: str,
+                                total_general: float) -> str:
+    """Los insumos agrupados por proveedor, para separar las compras
+    (issue #60). Va al final de la Relación de Insumos y SOLO si algún insumo
+    tiene proveedor: sin ellos devuelve '' y el reporte sale como siempre.
+
+    Es una lista de compra, no otro presupuesto: código, descripción, unidad,
+    cantidad y parcial, con el subtotal de cada proveedor y su % del CD. Los
+    que no tienen proveedor van al final, en «Sin proveedor»."""
+    if not all('proveedor' in i for i in insumos):
+        from core.database import anotar_proveedores
+        conn = get_db()
+        try:
+            anotar_proveedores(conn, insumos)
+        finally:
+            conn.close()
+    if not any(i.get('proveedor') for i in insumos):
+        return ''
+    grupos: dict[str, list] = {}
+    for i in insumos:
+        grupos.setdefault(i.get('proveedor') or '', []).append(i)
+    orden = sorted((k for k in grupos if k), key=str.lower)
+    if '' in grupos:
+        orden.append('')
+    solo_monto = herramientas_solo_monto()
+    filas = []
+    for k in orden:
+        lst = grupos[k]
+        sub = sum((x.get('parcial_total') or 0) for x in lst)
+        pct = (sub / total_general * 100) if total_general else 0
+        filas.append(
+            f'<tr><td colspan="4" style="background:{bg_cab};font-weight:700;'
+            f'padding:5pt 8pt">{escape(k or "Sin proveedor")}</td>'
+            f'<td class="r" style="background:{bg_cab};font-weight:700">'
+            f'{sym} {_fmt(sub, dec)}<br/>'
+            f'<span style="font-weight:400;font-size:8pt">{fmt_pct(pct)}</span></td></tr>')
+        for j, r in enumerate(lst):
+            oculta = solo_monto and es_herramienta_pct(r.get('tipo'), r.get('unidad'))
+            filas.append(
+                f'<tr class="{"alt" if j % 2 else ""}">'
+                f'<td>{escape(r.get("codigo") or "")}</td>'
+                f'<td>{escape(r.get("descripcion") or "")}</td>'
+                f'<td class="c">{"" if oculta else escape(r.get("unidad") or "")}</td>'
+                f'<td class="r">{"" if oculta else _fmt(r.get("cantidad_total"), 4)}</td>'
+                f'<td class="r">{_fmt(r.get("parcial_total"), dec)}</td></tr>')
+    return (
+        '<p style="margin-top:28pt">&nbsp;</p>'
+        '<h3>Insumos por Proveedor</h3>'
+        '<table class="data" width="100%"><thead><tr>'
+        f'<th style="width:60pt;background:{bg_cab}">Código</th>'
+        f'<th style="background:{bg_cab}">Descripción</th>'
+        f'<th style="width:35pt;text-align:center;background:{bg_cab}">Und.</th>'
+        f'<th style="width:65pt;text-align:right;background:{bg_cab}">Cantidad</th>'
+        f'<th style="width:75pt;text-align:right;background:{bg_cab}">Parcial</th>'
+        f'</tr></thead><tbody>{"".join(filas)}</tbody></table>')
 
 
 def _png_donut_bytes(mo: float, mat: float, eq: float,
@@ -6134,6 +6194,10 @@ class _PdfRenderer:
             ("Modalidad",      proy.get('modalidad') or 'Contrata'),
             ("Monto Total",    monto_total_txt),
         ]
+        # Administrador de la obra (#63): solo si lo tiene, bajo el cliente.
+        _admin = (proy.get('administrador') or '').strip()
+        if _admin:
+            rows.insert(1, ("Administrador", _admin))
 
         f_k = self._qf(10); f_k.setItalic(True)
         f_v = self._qf(11); f_v.setBold(True)

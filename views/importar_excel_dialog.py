@@ -183,9 +183,11 @@ class ImportarExcelDialog(QDialog):
             'codigo': tr("Código"), 'descripcion': tr("Descripción *"),
             'unidad': tr("Unidad"), 'precio': tr("Precio *"),
             'tipo': tr("Tipo"), 'inei': tr("Índice INEI"),
+            'proveedor': tr("Proveedor"),
         }
         pos = {'codigo': (1, 0), 'descripcion': (1, 2), 'unidad': (1, 4),
-               'precio': (2, 0), 'tipo': (2, 2), 'inei': (2, 4)}
+               'precio': (2, 0), 'tipo': (2, 2), 'inei': (2, 4),
+               'proveedor': (3, 0)}
         for campo in imp.CAMPOS:
             r, c = pos[campo]
             lab = self._lbl(etiquetas[campo], color=C.text_secondary, size=F_PX.label)
@@ -223,7 +225,7 @@ class ImportarExcelDialog(QDialog):
         self.spin_pct.valueChanged.connect(self._recalcular)
         self.inp_pref.textChanged.connect(self._recalcular)
 
-        g.addWidget(self.chk_cant, 3, 0, 1, 6)
+        g.addWidget(self.chk_cant, 4, 0, 1, 6)
         fimp = QHBoxLayout()
         fimp.setSpacing(6)
         fimp.addWidget(self.chk_imp)
@@ -232,11 +234,11 @@ class ImportarExcelDialog(QDialog):
         fimp.addWidget(self._lbl(tr("Prefijo de código"), color=C.text_secondary,
                                  size=F_PX.label))
         fimp.addWidget(self.inp_pref)
-        g.addLayout(fimp, 4, 0, 1, 6)
-        g.addWidget(self.chk_omitir, 5, 0, 1, 6)
+        g.addLayout(fimp, 5, 0, 1, 6)
+        g.addWidget(self.chk_omitir, 6, 0, 1, 6)
         self.lbl_motivos = self._lbl('', color=C.text_secondary, size=F_PX.label)
         self.lbl_motivos.setWordWrap(True)
-        g.addWidget(self.lbl_motivos, 6, 0, 1, 6)
+        g.addWidget(self.lbl_motivos, 7, 0, 1, 6)
         cl.addWidget(caja)
 
         # Vista previa.
