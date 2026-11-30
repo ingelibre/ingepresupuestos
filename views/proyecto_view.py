@@ -3864,6 +3864,12 @@ class ProyectoView(QWidget):
         hdr_hl.addWidget(self._pie_tabs_host)
 
         hdr_hl.addStretch(1)
+        # Issue #40: ajustar el total desde el pie (abre en el modo utilidad).
+        btn_ajuste = QPushButton(tr("Ajustar a un importe…"))
+        btn_ajuste.setCursor(Qt.PointingHandCursor)
+        btn_ajuste.setStyleSheet(btn_back.styleSheet())
+        btn_ajuste.clicked.connect(lambda: self._ajustar_importe('utilidad'))
+        hdr_hl.addWidget(btn_ajuste)
         # El total ya se muestra en la barra de pestañas de proyecto (arriba).
         vl.addWidget(hdr)
 
@@ -7996,6 +8002,8 @@ class ProyectoView(QWidget):
             menu.addSeparator()
             menu.addAction(tr("Multiplicar metrado por un factor…"),
                            self._multiplicar_metrado)
+            menu.addAction(tr("Ajustar a un importe…"),
+                           lambda: self._ajustar_importe())
             menu.addAction(tr("Asignar ACU de la biblioteca…"),
                            self._asignar_acu_biblioteca)
         if item is not None and len(pids_impr) == 1 and n_sel == 1:
@@ -8083,6 +8091,41 @@ class ProyectoView(QWidget):
         if res['omitidas']:
             msg += " " + tr("{n} con planilla de acero, sin cambios.").format(
                 n=len(res['omitidas']))
+        win = self.window()
+        if hasattr(win, 'statusBar') and win.statusBar():
+            win.statusBar().showMessage(msg, 6000)
+
+    def _ajustar_importe(self, modo=None):
+        """«Ajustar a un importe…» (issue #40): llevar el PRESUPUESTO TOTAL
+        a un importe dado escalando el ACU de todas las partidas o de las
+        seleccionadas, o el % de utilidad del pie. Vista previa antes;
+        un solo Ctrl+Z (ver `core.ajuste_importe`)."""
+        if not self._require_editable(N_("ajustar el presupuesto a un importe")):
+            return
+        if not self._require_editable(N_("ajustar el presupuesto a un importe"),
+                                      'pie'):
+            return
+        ids = self._pids_imprimibles(self.tree.selectedItems())
+        # La planilla abierta se guarda antes: el total debe ser el de la BD.
+        if getattr(self, '_met_panel_pid', None) is not None \
+                and getattr(self, '_met_modo', 'met') == 'met':
+            self._metrado_guardar_silencioso()
+        from views.ajuste_importe_dialog import AjusteImporteDialog
+        dlg = AjusteImporteDialog(self.pid, ids, self._moneda, modo=modo,
+                                  parent=self)
+        if not dlg.exec() or dlg.propuesta is None:
+            return
+        p = dlg.propuesta
+        self.recargar_partidas()
+        self.actualizar_total()
+        if self._partida_actual_id in p._partidas:
+            self.cargar_acu(self._partida_actual_id)
+        if self.tabs.currentIndex() == 1:
+            self.cargar_insumos(self._ins_estado)
+        if hasattr(self, '_pie_split'):
+            self._render_pie()
+        msg = tr("Presupuesto total ajustado a {t} — Ctrl+Z lo deshace.").format(
+            t=fmt(dlg.total_final, self._moneda, get_decimales_ppto()))
         win = self.window()
         if hasattr(win, 'statusBar') and win.statusBar():
             win.statusBar().showMessage(msg, 6000)
@@ -12594,6 +12637,7 @@ class ProyectoView(QWidget):
         _a(tr("Eliminar"), self._eliminar_seleccion_arbol, tr("Supr"))
         menu.addSeparator()
         _a(tr("Multiplicar metrado por un factor…"), self._multiplicar_metrado)
+        _a(tr("Ajustar a un importe…"), lambda: self._ajustar_importe())
         _a(tr("Purgar sub-partidas no usadas…"), self._purgar_subpartidas)
         menu.addSeparator()
         _a(tr("Datos del proyecto") + "…", self._editar_proyecto)
