@@ -46,6 +46,9 @@ def medir(codigo: str, seed: str, rapido: bool) -> dict:
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     tmp = tempfile.mkdtemp(prefix='bench_')
     os.environ['XDG_DATA_HOME'] = tmp
+    # QSettings (Linux) vive en XDG_CONFIG_HOME: también temporal, para no
+    # leer ni pisar la configuración real (secciones del Completo, etc.).
+    os.environ['XDG_CONFIG_HOME'] = os.path.join(tmp, 'config')
     res: dict[str, float | None] = {}
 
     def t(nombre, fn):
@@ -121,6 +124,37 @@ def medir(codigo: str, seed: str, rapido: bool) -> dict:
         pump()
         ventanas.append(w)
     t('centro_reportes', centro_reportes)
+
+    # El Reporte Completo como lo genera la app (Centro de Reportes: sección
+    # por sección, unión con pypdf y numeración en dos pasadas), con TODAS
+    # las secciones marcadas. No es lo mismo que `pdf_completo` (el HTML
+    # único de pdf_reports), que la app no usa para la vista previa.
+    def completo_app():
+        from PySide6.QtCore import QSettings
+        from views import reportes_view as rv
+        cods = [c for c, _ in getattr(rv, '_SECCIONES_COMPLETO', [])]
+        qs = QSettings('ingePresupuestos', 'reportes')
+        qs.setValue(f'completo_secciones_{PID}', ','.join(cods))
+        qs.setValue(f'completo_sin_separadores_{PID}', False)
+        qs.sync()
+        try:
+            w = rv.ReportesView(PID, 'bench', autoselect=False)
+        except TypeError:
+            w = rv.ReportesView(PID, 'bench')
+        ventanas.append(w)
+        try:
+            ruta = w.generar_pdf_sincrono('completo', rapido=False)
+        except TypeError:
+            ruta = w.generar_pdf_sincrono('completo')
+        if not ruta:
+            raise RuntimeError('el Completo no se generó')
+        try:
+            from pypdf import PdfReader
+            res['completo_app_paginas'] = len(PdfReader(ruta).pages)
+        except Exception:                            # noqa: BLE001
+            pass
+        os.unlink(ruta)
+    t('completo_app', completo_app)
 
     # PDF: todos los tipos de esta versión (el Completo solo si no es --rapido)
     from core import pdf_reports as p
