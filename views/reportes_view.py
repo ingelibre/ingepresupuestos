@@ -2349,12 +2349,18 @@ class ReportesView(QWidget):
                              nombre=tr(nombre)))
 
         all_paths: list[str] = []
+        # Las dos pasadas maquetan lo mismo: la segunda reutiliza lo que
+        # maquetó la primera, y la primera solo cuenta hojas, no las dibuja
+        # (`pdf_reports.reporte_compuesto`).
+        compuesto = _pr.reporte_compuesto()
+        comp = compuesto.__enter__()
         try:
             # ── PASS 1: render con valores dummy (offset=0, total=1) para
             # poder contar páginas de cada pieza con pypdf. Las páginas de
             # los divisores no llevan número en su footer.
             counts: list[int] = []
             tmp_p1: list[Optional[str]] = []
+            comp['contar'] = True
             for _i, (kind, fn) in enumerate(secciones):
                 _avanzar(nombres[_i] if _i < len(nombres) else N_('sección'))
                 if kind == 'divider':
@@ -2386,6 +2392,7 @@ class ReportesView(QWidget):
                 acc += c
 
             # ── PASS 2: regenerar con offset/total para numeración continua
+            comp['contar'] = False
             for idx, (kind, fn) in enumerate(secciones):
                 _avanzar(nombres[idx] if idx < len(nombres) else N_('sección'))
                 if kind == 'divider':
@@ -2412,6 +2419,7 @@ class ReportesView(QWidget):
             writer.close()
             return out.name
         finally:
+            compuesto.__exit__(None, None, None)
             # Limpiar PDFs intermedios
             for p in all_paths:
                 try: os.unlink(p)

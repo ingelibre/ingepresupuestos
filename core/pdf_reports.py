@@ -4373,6 +4373,48 @@ def _ancla_sub(nombre: str) -> str:
     return f'<a name="{_PREFIJO_SUB}{quote(nombre or "", safe="")}"></a>'
 
 
+# ── Reporte compuesto (el Reporte Completo del Centro de Reportes) ───────────
+# El Centro de Reportes arma el Completo sección por sección y en DOS pasadas:
+# la primera solo cuenta las hojas de cada sección (para la numeración global)
+# y la segunda dibuja con «Página n de N». Maquetar es lo que cuesta, y lo que
+# se maqueta es lo mismo en las dos pasadas (el número de página lo pinta el
+# pie, no el cuerpo). Así que, mientras dura `reporte_compuesto()`, cada cuerpo
+# maquetado se guarda y la segunda pasada lo reutiliza; y con `contar` puesto
+# no se dibuja nada: sale un PDF con tantas hojas en blanco como tendría.
+_COMPUESTO: dict | None = None
+
+
+class reporte_compuesto:
+    """`with reporte_compuesto() as comp:` … `comp['contar'] = True` durante
+    la pasada que solo cuenta hojas. Solo vale para UNA generación: los datos
+    no cambian entre las dos pasadas, pero sí entre una vista previa y otra."""
+
+    def __enter__(self):
+        global _COMPUESTO
+        self._previo = _COMPUESTO
+        _COMPUESTO = {'docs': {}, 'contar': False}
+        return _COMPUESTO
+
+    def __exit__(self, *_exc):
+        global _COMPUESTO
+        _COMPUESTO = self._previo
+        return False
+
+
+def _hojas_en_blanco(out_path: str, n: int):
+    """Un PDF de `n` hojas vacías (la pasada que solo cuenta hojas)."""
+    from PySide6.QtGui import QPdfWriter
+    writer = QPdfWriter(out_path)
+    painter = QPainter()
+    if not painter.begin(writer):
+        raise RuntimeError("No se pudo iniciar QPdfWriter")
+    try:
+        for _ in range(max(1, n) - 1):
+            writer.newPage()
+    finally:
+        painter.end()
+
+
 def _subs_por_pagina(doc: QTextDocument, alto_pagina: float, n_paginas: int):
     """{página: nombre del sub-presupuesto en curso} según las anclas de
     `_ancla_sub`; {} si el cuerpo no las tiene. Una hoja muestra el
@@ -5942,20 +5984,35 @@ class _PdfRenderer:
             self._draw_footer(painter, page_idx, total_pages)
 
     def _render_to_path(self, body_html: str, out_path: str):
-        # Un cuerpo con saltos de página forzados (el Reporte Completo, el
-        # Cronograma Valorizado) se reparte en procesos (core/pdf_paralelo).
-        from core import pdf_paralelo
-        if pdf_paralelo.renderizar(self, body_html, out_path):
+        comp = _COMPUESTO
+        if comp is None:
+            # Un cuerpo con saltos de página forzados (el Reporte Completo,
+            # el Cronograma Valorizado) se reparte en procesos
+            # (core/pdf_paralelo). Dentro de un reporte compuesto no: ahí
+            # la segunda pasada reutiliza la maquetación de la primera, que
+            # tiene que estar en este proceso (ver `reporte_compuesto`).
+            from core import pdf_paralelo
+            if pdf_paralelo.renderizar(self, body_html, out_path):
+                return
+        lw, lh = self._pagina_logica()
+        maquetado = None
+        if comp is not None:
+            clave = (self._wrap_html(body_html), lw, lh)
+            maquetado = comp['docs'].get(clave)
+        if maquetado is None:
+            # ── Pre-render: paginar el cuerpo para saber total de páginas
+            doc = self._maquetar(body_html)
+            n_body_pages = max(1, doc.pageCount())
+            maquetado = (doc, n_body_pages, _subs_por_pagina(doc, lh, n_body_pages))
+            if comp is not None:
+                comp['docs'][clave] = maquetado
+        doc, n_body_pages, subs_pag = maquetado
+        total_pages = n_body_pages + (1 if self.with_cover else 0)
+        if comp is not None and comp['contar']:
+            _hojas_en_blanco(out_path, total_pages)
             return
         writer, painter = self._nuevo_writer(out_path)
         try:
-            # ── Pre-render: paginar el cuerpo para saber total de páginas
-            doc = self._maquetar(body_html)
-            lw, lh = self._pagina_logica()
-
-            n_body_pages = max(1, doc.pageCount())
-            subs_pag = _subs_por_pagina(doc, lh, n_body_pages)
-            total_pages = n_body_pages + (1 if self.with_cover else 0)
             self._dibujar_hojas(writer, painter, doc,
                                 [(i, i) for i in range(n_body_pages)],
                                 total_pages, subs_pag, self.with_cover)
@@ -6083,56 +6140,67 @@ class _PdfRenderer:
             k = self.escala_texto
             lw, lh = body_w / k, body_h / k
 
-            # Separador vertical entre chunks consecutivos en la misma página
-            sep_h = 18.0
+            comp = _COMPUESTO
+            clave = ('chunks', _base_css(self.formato), title_html, tuple(chunks),
+                     lw, lh)
+            pages = comp['docs'].get(clave) if comp is not None else None
+            if pages is None:
+                # Separador vertical entre chunks consecutivos en la misma página
+                sep_h = 18.0
 
-            # Plan: lista de páginas, cada una con bloques (doc, y_off, src_y, h_visible)
-            pages = []
-            cur_page = []
-            cur_y = 0.0
+                # Plan: lista de páginas, cada una con bloques (doc, y_off, src_y, h_visible)
+                pages = []
+                cur_page = []
+                cur_y = 0.0
 
-            for chunk_html in chunks:
-                # Medición natural (alto sin paginar)
-                nat_doc, nat_h = self._measure_html(chunk_html, lw)
+                for chunk_html in chunks:
+                    # Medición natural (alto sin paginar)
+                    nat_doc, nat_h = self._measure_html(chunk_html, lw)
 
-                if cur_y + nat_h <= lh:
-                    # Cabe entero en el espacio restante
-                    cur_page.append((nat_doc, cur_y, 0.0, nat_h))
-                    cur_y += nat_h + sep_h
-                elif nat_h <= lh:
-                    # No cabe ahora pero sí en una página completa → nueva página
-                    if cur_page:
-                        pages.append(cur_page)
-                    cur_page = [(nat_doc, 0.0, 0.0, nat_h)]
-                    cur_y = nat_h + sep_h
-                else:
-                    # Chunk más alto que una página → slicear el doc natural
-                    # por bloques (saltando gaps internos como los que
-                    # introducen las imágenes centradas)
-                    page_slices = self._find_block_break_points(nat_doc, lh)
-                    # page_slices = [(src_y, visible_h), ...]
+                    if cur_y + nat_h <= lh:
+                        # Cabe entero en el espacio restante
+                        cur_page.append((nat_doc, cur_y, 0.0, nat_h))
+                        cur_y += nat_h + sep_h
+                    elif nat_h <= lh:
+                        # No cabe ahora pero sí en una página completa → nueva página
+                        if cur_page:
+                            pages.append(cur_page)
+                        cur_page = [(nat_doc, 0.0, 0.0, nat_h)]
+                        cur_y = nat_h + sep_h
+                    else:
+                        # Chunk más alto que una página → slicear el doc natural
+                        # por bloques (saltando gaps internos como los que
+                        # introducen las imágenes centradas)
+                        page_slices = self._find_block_break_points(nat_doc, lh)
+                        # page_slices = [(src_y, visible_h), ...]
 
-                    if cur_page:
-                        pages.append(cur_page)
-                        cur_page = []
-                        cur_y = 0.0
-
-                    for i, (src_y, visible_h) in enumerate(page_slices):
-                        cur_page = [(nat_doc, 0.0, src_y, visible_h)]
-                        if i < len(page_slices) - 1:
+                        if cur_page:
                             pages.append(cur_page)
                             cur_page = []
-                    # cur_y queda en la altura ocupada por la última porción
-                    cur_y = page_slices[-1][1] + sep_h
+                            cur_y = 0.0
 
-            if cur_page:
-                pages.append(cur_page)
+                        for i, (src_y, visible_h) in enumerate(page_slices):
+                            cur_page = [(nat_doc, 0.0, src_y, visible_h)]
+                            if i < len(page_slices) - 1:
+                                pages.append(cur_page)
+                                cur_page = []
+                        # cur_y queda en la altura ocupada por la última porción
+                        cur_y = page_slices[-1][1] + sep_h
 
-            if not pages:
-                # Sin chunks — al menos una página vacía con header
-                pages = [[]]
+                if cur_page:
+                    pages.append(cur_page)
+
+                if not pages:
+                    # Sin chunks — al menos una página vacía con header
+                    pages = [[]]
+                if comp is not None:
+                    comp['docs'][clave] = pages
 
             total_pages = len(pages) + (1 if self.with_cover else 0)
+            if comp is not None and comp['contar']:
+                for _ in range(total_pages - 1):        # solo cuenta hojas
+                    writer.newPage()
+                return
             page_idx = 0
 
             # Portada
@@ -6649,7 +6717,7 @@ def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
         if prep is not None:
             renderer, title_html, chunks = prep
             return renderer.render_chunks_to_buffer(title_html, chunks)
-    if tipo in _TIPOS_GRANDES:
+    if tipo in _TIPOS_GRANDES and _COMPUESTO is None:
         from core import pdf_paralelo   # que arranquen mientras se arma el HTML
         pdf_paralelo.precalentar()
     titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
@@ -6687,7 +6755,7 @@ def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
             _anexar_fichas_especificaciones(pid, out_path, pie_offset, pie_total,
                                             solo_pids=_pids_fichas)
             return
-    if tipo in _TIPOS_GRANDES:
+    if tipo in _TIPOS_GRANDES and _COMPUESTO is None:
         from core import pdf_paralelo   # que arranquen mientras se arma el HTML
         pdf_paralelo.precalentar()
     titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
