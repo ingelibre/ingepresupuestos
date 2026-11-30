@@ -291,18 +291,32 @@ HERRAMIENTAS: list[dict] = [
     # ── Especificaciones, memoria, gastos, fórmula, obra ─────────────────
     {"name": "get_specs", "lee": True,
      "description": "Especificaciones técnicas. Sin item_ids: qué partidas "
-                    "tienen y cuáles no. Con item_ids: su texto.",
+                    "tienen y cuáles no (paginado: offset/limit, next_offset). "
+                    "Con item_ids: además su texto. title_item_id: solo las "
+                    "partidas que cuelgan de ese título. with_acu (por defecto "
+                    "sí con item_ids, only_missing o title_item_id): unidad, "
+                    "metrado, rendimiento y los insumos de su ACU por tipo "
+                    "(MO/MAT/EQ/SC, sin precios, con los de sus sub-partidas): "
+                    "todo lo necesario para redactar un título en una sola "
+                    "llamada. Con ACU, como mucho 40 por página.",
      "inputSchema": _obj({"project_id": _PID,
                           "item_ids": {"type": "array", "minItems": 1,
                                        "maxItems": 30, "items": _PART},
+                          "title_item_id": dict(_ID, description=(
+                              "Título (list_items): sus partidas, a cualquier "
+                              "profundidad.")),
+                          "with_acu": _BOOL,
                           "only_missing": _BOOL, "offset": _DESDE, "limit": _LIMITE}, ("project_id",))},
     {"name": "set_specs", "lee": False, "destruye": True,
      "description": "Escribe especificaciones técnicas en texto plano (sin "
                     "markdown; cada sección con su título en mayúsculas en una "
                     "línea: «1. DESCRIPCIÓN»; toda línea solo en mayúsculas "
-                    "sale en negrita). Lee antes get_acu: materiales y "
-                    "equipos deben ser los de la partida. No pisa un texto "
-                    "existente sin `replace: true`.",
+                    "sale en negrita; los insumos en líneas «- …»). Lee antes "
+                    "get_specs con with_acu: materiales y equipos deben ser los "
+                    "de la partida. Hasta 30 por llamada. No pisa un texto "
+                    "existente sin `replace: true`. Guarda igual, pero devuelve "
+                    "`warnings` por partida si no tiene ACU o si MATERIALES o "
+                    "EQUIPOS nombran insumos que su ACU no tiene.",
      "inputSchema": _obj({"project_id": _PID, "specs": {
          "type": "array", "minItems": 1, "maxItems": 30, "items": _obj({
              "item_id": _PART,

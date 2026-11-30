@@ -267,3 +267,27 @@ def test_acepta_el_bom_de_powershell(tmp_path):
         input=b'\xef\xbb\xbf{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
         capture_output=True, timeout=60, env=entorno)
     assert b'"result"' in r.stdout, (r.stdout, r.stderr)
+
+
+def test_especificaciones_de_un_titulo_en_una_llamada(app):
+    """Punta a punta con el seed: el pedido, una sola get_specs para todo el
+    título 04 con sus ACU. Los avisos de set_specs se prueban en
+    test_mcp_expediente: aquí, después de los demás tests, una escritura en
+    el 397 sale «ocupado» (también set_memoria, que ya existía; sin
+    investigar)."""
+    _base, env = app
+    c = Cliente(env, [sys.executable, str(RAIZ / 'main.py'), '--mcp'])
+    c.rpc("initialize", {"protocolVersion": "2025-06-18"})
+    p = c.rpc("prompts/get", {"name": "redactar_especificaciones",
+                              "arguments": {"proyecto": "Yanque"}})["result"]
+    assert "7. FORMA DE PAGO" in p["messages"][0]["content"]["text"]
+    titulo = next(x for x in c("list_items", project_id=397)["items"]
+                  if x["item"] == "04")
+    r = c("get_specs", project_id=397, title_item_id=titulo["item_id"])
+    assert r["total"] == len(r["items"]) > 1 and "next_offset" not in r
+    for x in r["items"]:
+        assert x["unit"] and "text" not in x and x["acu"]["MO"]
+        assert {"quantity", "performance"} <= set(x)
+    cim = next(x for x in r["items"] if x["item"] == "04.01.01")
+    assert {"HORMIGON", "GASOLINA"} <= {m["description"] for m in cim["acu"]["MAT"]}
+    c.cerrar()

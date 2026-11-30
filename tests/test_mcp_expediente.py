@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Marco Sumari
+# This file is part of IngePresupuestos — https://ingepresupuestos.com
+# Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
+"""MCP: redactar el expediente con el contexto en una sola llamada —
+especificaciones con su ACU, memoria, cronograma y requerimientos — y los
+pedidos que comparten el texto base con la IA de la app.
+Sobre una copia del seed (proyecto 397, Yanque)."""
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_mcp_326 import PID, huella, llamar, ops, sql     # noqa: E402,F401
+
+import core.database as d                                  # noqa: E402
+from core import ai_specs, mcp_prompts, mcp_stdio, prompts_ia  # noqa: E402
+from core.mcp_operaciones import ErrorMCP                  # noqa: E402
+from utils.formatting import norm_busqueda                 # noqa: E402
+
+CONCRETO_SIMPLE = 24290        # título 04, con 04.01 y 04.02 debajo
+CIMIENTO = 24292               # 04.01.01 CONCRETO 1:10 +30% P.G.
+
+
+def _ids(titulo):
+    return [x[0] for x in sql(
+        "SELECT id FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 AND"
+        " item LIKE (SELECT item FROM partidas WHERE id=?) || '.%' ORDER BY item",
+        PID, titulo)]
+
+
+# ── get_specs con el ACU ────────────────────────────────────────────────────
+
+def test_specs_de_un_titulo_en_una_llamada(ops):
+    hijas = _ids(CONCRETO_SIMPLE)
+    sql("UPDATE partidas SET especificaciones=NULL WHERE id IN (%s)"
+        % ",".join("?" * len(hijas)), *hijas)
+    r = llamar(ops, "get_specs", project_id=PID, title_item_id=CONCRETO_SIMPLE,
+               only_missing=True)
+    assert r["title"]["item"] == "04" and r["total"] == len(hijas)
+    assert [x["item_id"] for x in r["items"]] == hijas and "next_offset" not in r
+    c = next(x for x in r["items"] if x["item_id"] == CIMIENTO)
+    assert c["unit"] == "M3" and c["quantity"] > 0 and c["performance"] > 0
+    mat = {m["description"] for m in c["acu"]["MAT"]}
+    assert "CEMENTO PORTLAND TIPO IP (42.5KG)" in mat and "HORMIGON" in mat
+    assert {m["description"] for m in c["acu"]["MO"]} == {"OPERARIO", "OFICIAL", "PEON"}
+    assert "price" not in c["acu"]["MAT"][0] and "unit" in c["acu"]["MAT"][0]
+    # Sin with_acu no hay ACU; with_acu: false lo apaga.
+    assert "acu" not in llamar(ops, "get_specs", project_id=PID)["items"][0]
+    r = llamar(ops, "get_specs", project_id=PID, title_item_id=CONCRETO_SIMPLE,
+               with_acu=False)
+    assert "acu" not in r["items"][0]
+    # Un ítem que no es título, o una partida de fuera del título: error.
+    with pytest.raises(ErrorMCP, match="no es un título"):
+        llamar(ops, "get_specs", project_id=PID, title_item_id=CIMIENTO)
+    with pytest.raises(ErrorMCP, match="bajo ese título"):
+        llamar(ops, "get_specs", project_id=PID, title_item_id=CONCRETO_SIMPLE,
+               item_ids=[24279])
+
+
+def test_specs_con_sub_partida_abren_sus_insumos(ops):
+    cu = ops.search_library("mortero")["results"][0]["library_id"]
+    sid = llamar(ops, "create_subitem", project_id=PID, library_id=cu)["subitem_id"]
+    llamar(ops, "set_acu", item_id=CIMIENTO, mode="append",
+           resources=[{"subitem_id": sid, "quantity": 0.5}])
+    conn = d.get_db()
+    de_sub = {h["descripcion"] for h in d.get_acu_items(conn, sid)[0]}
+    conn.close()
+    r = llamar(ops, "get_specs", project_id=PID, item_ids=[CIMIENTO])
+    c = r["items"][0]
+    assert "text" in c and c["acu"]["subitems"][0]["subitem_id"] == sid
+    todos = [x for t in ("MO", "MAT", "EQ", "SC") for x in c["acu"].get(t, [])]
+    assert de_sub <= {x["description"] for x in todos}
+    assert any(x.get("subitem_id") == sid for x in todos)
+    # La línea de la sub-partida no sale como insumo: se abrió.
+    assert not any(x["description"] == c["acu"]["subitems"][0]["description"]
+                   for x in todos)
+
+
+def test_specs_paginadas_con_acu(ops):
+    r = llamar(ops, "get_specs", project_id=PID, only_missing=False,
+               with_acu=True, limit=500)
+    assert len(r["items"]) == 40 and r["next_offset"] == 40      # tope con ACU
+    r2 = llamar(ops, "get_specs", project_id=PID, with_acu=True, offset=40,
+                limit=10)
+    assert r2["offset"] == 40 and len(r2["items"]) == 10
+    assert r2["items"][0]["item_id"] not in {x["item_id"] for x in r["items"]}
+    sin = llamar(ops, "get_specs", project_id=PID, limit=500)
+    assert len(sin["items"]) == sin["total"] and "next_offset" not in sin
+
+
+# ── set_specs avisa (sin bloquear) ──────────────────────────────────────────
+
+BUENA = """1. DESCRIPCIÓN
+Cimiento corrido de concreto ciclópeo.
+
+2. MATERIALES
+- Cemento Portland tipo IP: NTP 334.090.
+- Hormigón: limpio, sin materia orgánica.
+- Piedras grandes de 8": sanas.
+- Agua: potable.
+
+3. EQUIPOS Y HERRAMIENTAS
+- Mezcladora de concreto de 9-11 p3.
+- Herramientas manuales (palas, carretillas, buggies).
+
+4. MÉTODO DE EJECUCIÓN
+Se vacía por capas alternando piedra y concreto. Se usará un vibrador si hace falta.
+"""
+
+MALA = BUENA.replace("- Agua: potable.", "- Aditivo plastificante: Sika.") \
+    .replace("- Herramientas manuales", "- Vibrador de concreto.\n- Herramientas manuales")
+
+
+def test_set_specs_avisa_insumos_fuera_del_acu(ops):
+    r = llamar(ops, "set_specs", project_id=PID, replace=True,
+               specs=[{"item_id": CIMIENTO, "text": BUENA}])
+    assert r["updated"] == [CIMIENTO] and "warnings" not in r
+    r = llamar(ops, "set_specs", project_id=PID, replace=True,
+               specs=[{"item_id": CIMIENTO, "text": MALA}])
+    assert r["updated"] == [CIMIENTO]                       # guardó igual
+    w = r["warnings"][0]
+    assert w["item_id"] == CIMIENTO
+    assert w["not_in_acu"] == ["Aditivo plastificante", "Vibrador de concreto"]
+
+
+def test_set_specs_avisa_sin_acu(ops):
+    sin_acu = sql("SELECT id FROM partidas_ppto p WHERE proyecto_id=? AND "
+                  "es_titulo=0 AND NOT EXISTS (SELECT 1 FROM acu_items a WHERE "
+                  "a.partida_id=p.id) LIMIT 1", PID)
+    pid = sin_acu[0][0] if sin_acu else None
+    if pid is None:
+        sql("DELETE FROM acu_items WHERE partida_id=24279")
+        pid = 24279
+    r = llamar(ops, "set_specs", project_id=PID, replace=True, dry_run=True,
+               specs=[{"item_id": pid, "text": BUENA}])
+    assert r["would_return"]["warnings"][0]["no_acu"] is True
+
+
+def test_insumos_nombrados_tolerante():
+    acu = ["CEMENTO PORTLAND TIPO IP (42.5KG)", "HERRAMIENTAS MANUALES",
+           "HORMIGON", "PIEDRA GRANDE DE 8\"", "MEZCLADORA DE CONCRETO 9-11P3",
+           "ACERO CORRUGADO FY=4200", "ALAMBRE NEGRO N 16"]
+    f = lambda t: prompts_ia.insumos_nombrados(t, acu, norm_busqueda)  # noqa: E731
+    texto = ("2. MATERIALES\n- CEMENTO portland\n- Agregado grueso: piedra "
+             "chancada\n- Fierro corrugado de 1/2\"\n- Alambres negros\n"
+             "- El concreto deberá cumplir con la resistencia pedida en planos y "
+             "con la norma\n- NTP 339.034\n3. EQUIPOS\n- Herramientas menores\n"
+             "- Carretilla\n4. MÉTODO DE EJECUCIÓN\n- Grúa torre\n")
+    assert f(texto) == []                  # tildes, plurales, familias, genéricas
+    assert f("2. MATERIALES\n- Clavos de 3\"\n- Ladrillo King Kong") == \
+        ["Clavos de 3\"", "Ladrillo King Kong"]
+    assert f("Sin secciones.\n- Clavos") == []
+
+
+# ── El pedido de especificaciones ───────────────────────────────────────────
+
+def test_pedido_especificaciones_comparte_el_texto_de_la_app(ops, monkeypatch):
+    g = mcp_stdio.atender({"id": 1, "method": "prompts/get", "params": {
+        "name": "redactar_especificaciones",
+        "arguments": {"proyecto": "Yanque", "titulo": "04 CONCRETO SIMPLE"}}})
+    t = g["result"]["messages"][0]["content"]["text"]
+    base = prompts_ia.formato_especificacion()
+    assert base in t and "04 CONCRETO SIMPLE" in t
+    for paso in ("get_specs", "title_item_id", "set_specs", "warnings"):
+        assert paso in t
+    for n, s in enumerate(prompts_ia.SECCIONES_SPEC, 1):
+        assert f"{n}. {s}" in base
+    sin = mcp_prompts.obtener("redactar_especificaciones", {"proyecto": "X"})
+    assert "todo el proyecto" in sin["messages"][0]["content"]["text"]
+    # La IA de la app manda el MISMO texto base.
+    vistos = []
+    monkeypatch.setattr(ai_specs, "get_config",
+                        lambda k, d='': {'api_key': 'k'}.get(k, d))
+    monkeypatch.setattr(ai_specs, "_llamar_ia",
+                        lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])
+    ai_specs.generar_spec_partida(CIMIENTO)
+    assert base in vistos[0] and "HORMIGON" in vistos[0]
+
+
+def test_los_textos_del_seed_casi_no_avisan(ops):
+    """Las 76 especificaciones del seed (escritas por una IA): solo avisan las
+    que de verdad nombran algo que su ACU no tiene. Las partidas globales
+    (kit de seguridad, servicios) y las listas de propiedades no avisan."""
+    from core.textos_spec import a_texto
+    conn = d.get_db()
+    try:
+        cache, con = {}, {}
+        for p in conn.execute("SELECT * FROM partidas_ppto WHERE proyecto_id=? "
+                              "AND es_titulo=0", (PID,)):
+            w = ops._aviso_spec(conn, dict(p), a_texto(p['especificaciones'])[0],
+                                cache)
+            if w:
+                con[p['item']] = w.get('not_in_acu')
+    finally:
+        conn.close()
+    assert con == {"03.02.01": ["Rodillo"], "10.03.01": ["Aditivos"],
+                   "15.04.01": ["Aditivos"],
+                   "14.01.02": ['Clavos con cabeza 2 1/2"',
+                                "Aceite para motor SAE-30 y Gasolina"]}

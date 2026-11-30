@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Marco Sumari
+# This file is part of IngePresupuestos — https://ingepresupuestos.com
+# Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
+"""Lo que se le pide a una IA al redactar documentos del expediente: un solo
+dueño para la IA de la app (`core.ai_specs`) y los pedidos del MCP
+(`core.mcp_prompts`).
+
+Solo biblioteca estándar: lo importa `core.mcp_stdio`, que corre sin Qt ni
+SQLite.
+"""
+from __future__ import annotations
+
+import re
+
+# ── Especificaciones técnicas ─────────────────────────────────────────────
+
+#: Secciones de una especificación, en orden. La 2 y la 3 se comparan con el
+#: ACU en `set_specs` (ver `insumos_nombrados`).
+SECCIONES_SPEC = ("DESCRIPCIÓN", "MATERIALES", "EQUIPOS Y HERRAMIENTAS",
+                  "MÉTODO DE EJECUCIÓN", "CONTROL DE CALIDAD",
+                  "MÉTODO DE MEDICIÓN", "FORMA DE PAGO")
+
+
+def formato_especificacion() -> str:
+    """Estructura y reglas de redacción de UNA especificación (formato
+    peruano de expediente técnico)."""
+    secciones = "\n".join(f"{n}. {s}" for n, s in enumerate(SECCIONES_SPEC, 1))
+    return f"""Redacta las especificaciones técnicas con estas secciones, en este orden:
+{secciones}
+
+- MATERIALES y EQUIPOS Y HERRAMIENTAS: solo los insumos del análisis de costos unitarios de la partida, con sus características; no agregues otros. Si la partida no tiene análisis, dilo en vez de inventarlos.
+- MÉTODO DE EJECUCIÓN: la secuencia de trabajo, de la preparación al acabado.
+- CONTROL DE CALIDAD: ensayos, tolerancias y criterios de aceptación propios de la partida.
+- MÉTODO DE MEDICIÓN: según la unidad de medida de la partida (m3, m2, ml, kg, und, glb…), cómo se mide lo ejecutado.
+- FORMA DE PAGO: se paga por esa misma unidad al precio unitario del contrato, que compensa materiales, mano de obra, equipos, herramientas e imprevistos.
+- Cita normas (RNE, NTP, ASTM) solo cuando apliquen de verdad a la partida y estés seguro del número.
+- Si el contexto de la obra indica condiciones especiales (gran altitud, clima frío o lluvioso, suelo agresivo o de baja capacidad, zona sísmica alta, difícil acceso, falta de servicios…), refléjalas en materiales, método de ejecución y control de calidad (curado y protección contra heladas, aditivos, tiempos de transporte…).
+- NO incluyas ningún título ni encabezado al inicio del texto: comienza directamente con "1. DESCRIPCIÓN".
+- Texto formal y técnico, ajustado a la normativa peruana. Máximo 600 palabras.
+- Sin markdown: texto plano, cada sección con su número y su título en MAYÚSCULAS en una línea propia; los insumos en líneas que empiezan con «- »."""
+
+
+# Palabras que no identifican un insumo: «herramientas manuales» es el %MO
+# de casi todos los ACU, el agua rara vez se analiza, y las normas no son
+# insumos. Mejor callar que avisar en falso.
+_GENERICAS = frozenset("""
+herramienta herramientas manual manuales menor menores equipo equipos
+material materiales insumo insumos varios otros otro diversos accesorios
+elemento elementos utiles util agua personal mano obra seguridad epp
+implementos implemento proteccion norma normas ntp astm rne aci iso
+pala palas pico picos carretilla carretillas buggy buggies barreta barretas
+comba combas martillo martillos nivel niveles wincha winchas plancha planchas
+frotacho frotachos regla reglas cordel cordeles badilejo badilejos serrucho
+serruchos cincel cinceles escalera escaleras balde baldes lampa lampas
+rastrillo rastrillos manguera mangueras andamio andamios tizador tiza
+tamano capacidad resistencia densidad dimension dimensiones color espesor
+calidad peso forma acabado durabilidad caracteristicas especificaciones
+""".split())
+
+# Una partida global (un servicio, un «kit», un subcontrato) detalla en el
+# texto lo que el ACU no abre: ahí no se compara.
+_UNIDADES_GLOBALES = frozenset("glb gbl global est serv sg lote kit".split())
+
+# Sin significado propio para decidir de qué insumo se habla.
+_VACIAS = frozenset("""
+de del la las el los y o para con sin por en a al un una unos unas tipo
+segun cada todo todos toda todas se debe deben debera deberan sera seran
+uso usar utilizar utilizara utilizaran empleo emplear empleara ser es son
+como sus su que cual
+""".split())
+
+# Familias: nombrar una cuenta como nombrar cualquiera de las otras.
+_FAMILIAS = (
+    {"agregado", "agregados", "piedra", "arena", "hormigon", "grava",
+     "confitillo", "afirmado", "chancada", "ripio", "over", "arido",
+     "aridos", "zarandeada"},
+    {"concreto", "mortero", "mezcla", "cemento", "lechada", "premezclado"},
+    {"acero", "fierro", "varilla", "varillas", "barra", "barras",
+     "corrugado", "corrugada"},
+    {"madera", "tabla", "tablas", "tablon", "triplay", "encofrado",
+     "encofrados", "listones", "liston"},
+    {"gasolina", "petroleo", "diesel", "combustible"},
+    {"ladrillo", "ladrillos", "bloque", "bloques", "bloqueta", "bloquetas"},
+    {"compactadora", "compactador", "plancha", "vibroapisonador",
+     "apisonador", "rodillo"},
+    {"pintura", "esmalte", "latex", "barniz", "imprimante"},
+    {"tuberia", "tubo", "tubos", "tuberias"},
+)
+
+
+def _raiz(t: str) -> str:
+    """Plural y género fuera: «alambres» = «alambre», «tablones» = «tablón»."""
+    if len(t) > 4 and t.endswith("s"):
+        t = t[:-1]
+    return t[:-1] if len(t) > 4 and t[-1] in "aeo" else t
+
+
+def _palabras(texto: str, norm) -> list[str]:
+    return [w for w in re.findall(r"[a-z]+", norm(texto)) if len(w) >= 3]
+
+
+_CABECERA = re.compile(r"^\s*(\d{1,2})\s*[.)]\s*([^\W\d_].*?)\s*:?\s*$")
+_VINETA = re.compile(r"^\s*(?:[-•*·–]|[a-z]\)|\d{1,2}\.\d{1,2}\.?)\s+(.+)$")
+
+
+def _secciones_insumos(texto: str, norm) -> list[str]:
+    """Líneas de viñeta dentro de MATERIALES y EQUIPOS (y HERRAMIENTAS)."""
+    out, dentro = [], False
+    for linea in texto.splitlines():
+        m = _CABECERA.match(linea)
+        if m and len(m.group(2)) <= 70 and m.group(2).upper() == m.group(2):
+            cab = norm(m.group(2))
+            dentro = cab.startswith(("materiales", "equipo", "herramienta"))
+            continue
+        if dentro:
+            v = _VINETA.match(linea)
+            if v:
+                out.append(v.group(1))
+    return out
+
+
+def _nombre_de(vineta: str) -> str | None:
+    """«Cemento Portland: debe cumplir…» → «Cemento Portland». Lo que pase
+    de seis palabras es una frase, no un nombre: se ignora."""
+    nombre = re.split(r"\s*[:(]|\s[–-]\s|,", vineta, maxsplit=1)[0]
+    nombre = nombre.strip().rstrip(".;").strip()
+    palabras = nombre.lower().split()
+    if not nombre or len(palabras) > 6 or _VERBOS & set(palabras):
+        return None
+    return nombre
+
+
+_VERBOS = frozenset("""es son será serán sera seran debe deben deberá deberán
+debera deberan tendrá tendra tiene tienen llevará llevara""".split())
+
+
+def _se_parece(a: str, conocidas: set) -> bool:
+    """Misma raíz, o un prefijo común largo («sillería» ≈ «sillar»)."""
+    if a in conocidas:
+        return True
+    for b in conocidas:
+        n = 0
+        for x, y in zip(a, b):
+            if x != y:
+                break
+            n += 1
+        if n >= 4 and n >= 0.6 * min(len(a), len(b)):
+            return True
+    return False
+
+
+def acu_global(insumos: list[tuple[str, str, str]]) -> bool:
+    """(descripción, tipo, unidad) de un ACU que no detalla sus insumos: un
+    subcontrato, un insumo por global o uno solo que es la partida entera
+    («SEGURIDAD Y SEÑALIZACIÓN EN OBRA»). Su texto no se compara."""
+    if len(insumos) == 1:
+        return True
+    for _d, tipo, und in insumos:
+        u = (und or "").strip().lower().rstrip(".")
+        if tipo == "SC" or u in _UNIDADES_GLOBALES:
+            return True
+    return False
+
+
+def insumos_nombrados(texto: str, insumos: list[str], norm) -> list[str]:
+    """Los insumos que el texto nombra en MATERIALES o EQUIPOS y que no están
+    entre `insumos` (las descripciones del ACU, con sub-partidas abiertas).
+
+    Compara la primera palabra con significado del nombre (el sustantivo:
+    «Vibrador de concreto» → vibrador), sin tildes ni mayúsculas, con plural
+    y familias tolerados. Lo genérico (herramientas manuales, agua, normas)
+    no avisa nunca."""
+    del_acu = {_raiz(w) for d in insumos for w in _palabras(d, norm)}
+    for fam in _FAMILIAS:
+        if del_acu & {_raiz(w) for w in fam}:
+            del_acu |= {_raiz(w) for w in fam}
+    faltan = []
+    for v in _secciones_insumos(texto, norm):
+        nombre = _nombre_de(v)
+        if not nombre:
+            continue
+        cabeza = next((w for w in _palabras(nombre, norm)
+                       if w not in _VACIAS), None)
+        if cabeza is None or cabeza in _GENERICAS:
+            continue
+        if not _se_parece(_raiz(cabeza), del_acu) and nombre not in faltan:
+            faltan.append(nombre)
+    return faltan

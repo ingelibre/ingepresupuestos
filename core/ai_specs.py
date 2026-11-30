@@ -721,6 +721,7 @@ def probar_conexion(api_key: str = '', ia_proveedor: str = '') -> tuple[bool, st
 
 def generar_spec_partida(partida_id: int, prompt_extra: str = None):
     """Genera especificación técnica para una partida."""
+    from core.prompts_ia import formato_especificacion
     ia_proveedor = get_config('ia_proveedor', '')
     api_key      = get_config('api_key', '')
     if not api_key and ia_proveedor != 'ollama':
@@ -731,13 +732,11 @@ def generar_spec_partida(partida_id: int, prompt_extra: str = None):
     proyecto = conn.execute(
         'SELECT * FROM proyectos WHERE id=?', (partida['proyecto_id'],)
     ).fetchone()
-    acu_items = conn.execute(
-        """SELECT ai.*, r.codigo, COALESCE((SELECT sp.descripcion FROM partidas sp WHERE sp.id=ai.sub_partida_id), r.descripcion) as rec_desc, r.tipo,
-                  r.unidad as rec_unidad, COALESCE(ai.precio, r.precio, 0) as precio
-           FROM acu_items ai JOIN recursos r ON r.id=ai.recurso_id
-           WHERE ai.partida_id=?""",
-        (partida_id,)
-    ).fetchall()
+    # Sub-partidas abiertas en sus insumos: lo mismo que ve el MCP
+    # (get_specs) y contra lo que avisa set_specs.
+    from core.database import get_acu_hojas
+    acu_items = [dict(it, rec_desc=it['descripcion'], rec_unidad=it['unidad'])
+                 for it in get_acu_hojas(conn, partida_id)]
     conn.close()
 
     mo_lines, mat_lines, eq_lines = [], [], []
@@ -803,17 +802,7 @@ PRECIO UNITARIO: S/ {(partida['precio_unitario'] or 0):.2f}
 ANÁLISIS DE COSTOS UNITARIOS (recursos utilizados):
 {acu_texto if acu_texto else 'Sin análisis de costos cargado.'}
 
-Redacta las especificaciones técnicas completas con las siguientes secciones:
-1. DESCRIPCIÓN
-2. MATERIALES (con normas técnicas NTP/ASTM aplicables)
-3. PROCESO CONSTRUCTIVO
-4. CONTROL DE CALIDAD
-5. MEDICIÓN Y FORMA DE PAGO
-
-Si el CONTEXTO DE LA OBRA indica condiciones especiales (gran altitud, clima frío/lluvioso, suelo agresivo o de baja capacidad, zona sísmica alta, difícil acceso, falta de servicios…), refléjalas concretamente en MATERIALES, PROCESO CONSTRUCTIVO y CONTROL DE CALIDAD (p. ej. curado y protección contra heladas en altura, aditivos, tiempos de transporte, etc.).
-IMPORTANTE: NO incluyas ningún título ni encabezado al inicio del texto. Comienza directamente con "1. DESCRIPCIÓN".
-El texto debe ser formal, técnico y ajustado a la normativa peruana (RNE, normas ASTM/NTP).
-Máximo 600 palabras. No uses markdown, usa texto plano con las secciones en MAYÚSCULAS.
+{formato_especificacion()}
 {f"INSTRUCCIONES ADICIONALES DEL USUARIO: {prompt_extra}" if prompt_extra and prompt_extra.strip() else ""}"""
 
     # Fichas técnicas adjuntas a la partida: sus datos reales (norma, tipo,

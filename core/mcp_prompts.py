@@ -5,6 +5,8 @@
 """Pedidos listos (prompts de MCP): el cliente los ofrece en su menú «/»."""
 from __future__ import annotations
 
+from core.prompts_ia import formato_especificacion
+
 _REGLAS = (" Los números los calcula IngePresupuestos: no los inventes. Antes de "
            "escribir, usa dry_run: true (preview: true en set_formula), enséñame qué cambia y el total antes y "
            "después, y espera mi visto bueno.")
@@ -51,17 +53,24 @@ PROMPTS = {
         "pregúntalas: no las supongas. Cuando lo apruebe: create_project, "
         "add_items, set_metrado y set_footer."),
     "redactar_especificaciones": (
-        "Redactar especificaciones técnicas",
-        "Escribe las especificaciones de las partidas que no las tienen.",
-        (("proyecto", "Proyecto (por nombre)", True),),
-        "En el proyecto «{proyecto}», mira con get_specs qué partidas no tienen "
-        "especificación. Usa project_info, get_memoria y, de cada partida, "
-        "get_acu: los materiales, equipos y mano de obra del texto deben ser los "
-        "de su análisis. Secciones: descripción, materiales, proceso "
-        "constructivo, control de calidad, medición y forma de pago. Cita solo "
-        "normas de las que estés seguro y marca las que yo deba verificar. "
-        "Enséñame tres primero; tras mi visto bueno, sigue por grupos con "
-        "set_specs. No toques las que ya tienen texto."),
+        "Especificaciones técnicas",
+        "Redacta las especificaciones de las partidas que no las tienen, con "
+        "el formato peruano de la app y los insumos de cada ACU.",
+        (("proyecto", "Proyecto (por nombre)", True),
+         ("titulo", "Título o capítulo (por nombre o ítem); sin él, todo el "
+                    "proyecto", False)),
+        "En el proyecto «{proyecto}» (alcance: {titulo}), redacta las "
+        "especificaciones técnicas de las partidas que no las tienen. Usa "
+        "project_info y get_memoria para el contexto de la obra, y list_items "
+        "para hallar el título. Luego UNA llamada a get_specs con "
+        "title_item_id (o item_ids) y only_missing: true trae, de cada "
+        "partida, su unidad, metrado, rendimiento y los insumos de su ACU por "
+        "tipo, incluidos los de sus sub-partidas; si responde next_offset, "
+        "pide la página siguiente. Los materiales y equipos del texto deben "
+        "ser los de ese ACU. Enséñame tres primero; tras mi visto bueno, "
+        "guárdalas con set_specs en lotes de hasta 30 y corrige las que "
+        "vuelvan con warnings. No toques las que ya tienen texto. Marca las "
+        "normas que yo deba verificar.\n\n"),
     "armar_formula": (
         "Armar la fórmula polinómica",
         "Propone los monomios con sus índices y coeficientes.",
@@ -70,6 +79,14 @@ PROMPTS = {
         "usa set_formula con preview: true y explícame cada monomio, sus "
         "advertencias y los insumos sin índice. Guárdala solo cuando lo apruebe."),
 }
+
+
+#: Texto base compartido con la IA de la app (`core.prompts_ia`): se añade
+#: al final del pedido, sin copiarlo aquí.
+_BASE = {"redactar_especificaciones": formato_especificacion}
+
+#: Valor de un argumento opcional que no se dio.
+_POR_DEFECTO = {"titulo": "todo el proyecto"}
 
 
 def publicos() -> list[dict]:
@@ -89,8 +106,10 @@ def obtener(nombre, argumentos) -> dict:
         v = str(dados.get(a) or '').strip()[:2000]
         if req and not v:
             raise ValueError(f"falta «{a}»")
-        valores[a] = v or "el IngeTrazo abierto (source=ingetrazo)"
+        valores[a] = v or _POR_DEFECTO.get(
+            a, "el IngeTrazo abierto (source=ingetrazo)")
+    base = _BASE[nombre]() if nombre in _BASE else ""
     return {"description": desc, "messages": [{"role": "user", "content": {
-        "type": "text", "text": txt.format(**valores) + (
+        "type": "text", "text": txt.format(**valores) + base + (
             "" if nombre in ("revisar_presupuesto", "redactar_especificaciones")
             else _REGLAS)}}]}

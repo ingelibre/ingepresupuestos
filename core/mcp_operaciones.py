@@ -1308,38 +1308,105 @@ class Operaciones:
         return r
 
     # ── Especificaciones y memoria ───────────────────────────────────────
+    #: Con el ACU cada partida pesa ~1-3 kB: menos por página.
+    LIMITE_SPECS_CON_ACU = 40
+
+    @staticmethod
+    def _acu_para_specs(conn, part_id: int, cache: dict) -> dict:
+        """Los insumos que se compran y contratan (sub-partidas abiertas),
+        agrupados por tipo, sin precios: lo que necesita quien redacta."""
+        from core.database import get_acu_hojas
+        grupos = {"MO": {}, "MAT": {}, "EQ": {}, "SC": {}}
+        subs = {}
+        for h in get_acu_hojas(conn, part_id, cache):
+            tipo = h['tipo'] if h['tipo'] in grupos else 'MAT'
+            und = h['unidad'] or ''
+            clave = (h['descripcion'], und)
+            d = grupos[tipo].get(clave)
+            if d is None:
+                d = grupos[tipo][clave] = {"description": h['descripcion'],
+                                           "unit": und, "quantity": 0.0}
+            d["quantity"] += h['cantidad'] or 0
+            sid = h.get('de_subpartida') or h.get('sub_partida_id')
+            if sid:
+                d["subitem_id"] = sid
+                subs.setdefault(sid, None)
+        for sid in subs:
+            r = conn.execute("SELECT item, descripcion, unidad FROM partidas "
+                             "WHERE id=?", (sid,)).fetchone()
+            subs[sid] = {"subitem_id": sid, "item": r['item'] if r else '',
+                         "description": r['descripcion'] if r else '',
+                         "unit": (r['unidad'] or '') if r else ''}
+        out = {t: [dict(d, quantity=round(d["quantity"], 4))
+                   for d in g.values()] for t, g in grupos.items() if g}
+        if subs:
+            out["subitems"] = list(subs.values())
+        return out
+
     def get_specs(self, project_id: int, item_ids: list | None = None,
-                  only_missing: bool = False, offset: int = 0, limit: int = 100):
+                  only_missing: bool = False, offset: int = 0, limit: int = 100,
+                  title_item_id: int | None = None, with_acu: bool | None = None):
         from core.database import get_db
         from core.textos_spec import a_texto
+        if with_acu is None:            # quien pide partidas concretas, redacta
+            with_acu = bool(item_ids or only_missing or title_item_id)
         conn = get_db()
         try:
-            self._proyecto(conn, project_id)
-            filas = [p for p in ops.partidas_en_orden(conn, project_id)
-                     if not p['es_titulo']]
+            proy = self._proyecto(conn, project_id)
+            todas = ops.partidas_en_orden(conn, project_id)
+            filas = [p for p in todas if not p['es_titulo']]
+            titulo = None
+            if title_item_id is not None:
+                titulo = next((p for p in todas if p['id'] == title_item_id), None)
+                if titulo is None or not titulo['es_titulo']:
+                    raise ErrorMCP(f"{title_item_id} no es un título de este "
+                                   "proyecto (usa list_items)")
+                debajo = set(estructura_ops.Arbol(
+                    conn, project_id, titulo['sub_presupuesto_id']
+                ).descendientes(title_item_id))
+                filas = [p for p in filas if p['id'] in debajo]
+            if item_ids:
+                por_id = {p['id']: p for p in filas}
+                malas = [i for i in item_ids if i not in por_id]
+                if malas:
+                    raise ErrorMCP("no son partidas de este proyecto"
+                                   + (" bajo ese título" if titulo else "")
+                                   + f": {malas}")
+                filas = [por_id[i] for i in dict.fromkeys(item_ids)]
+            textos = [a_texto(p['especificaciones']) for p in filas]
+            sin = sum(1 for t, n in textos if not t)
+            pares = [x for x in zip(filas, textos)
+                     if not (only_missing and x[1][0])]
+            total = len(pares)
+            if with_acu:
+                limit = min(limit, self.LIMITE_SPECS_CON_ACU)
+            pagina = pares if item_ids else pares[offset:offset + limit]
+            cache: dict = {}
+            out = []
+            for p, (t, n) in pagina:
+                d = {"item_id": p['id'], "item": p['item'],
+                     "description": p['descripcion'], "unit": p['unidad'] or '',
+                     "chars": len(t), "images": n}
+                if item_ids:
+                    d["text"] = t
+                if with_acu:
+                    d.update(quantity=p['metrado'] or 0,
+                             performance=p['rendimiento'] or 0,
+                             acu=self._acu_para_specs(conn, p['id'], cache))
+                out.append(d)
         finally:
             conn.close()
-        if item_ids:
-            por_id = {p['id']: p for p in filas}
-            malas = [i for i in item_ids if i not in por_id]
-            if malas:
-                raise ErrorMCP(f"no son partidas de este proyecto: {malas}")
-            filas = [por_id[i] for i in dict.fromkeys(item_ids)]
-        textos = [a_texto(p['especificaciones']) for p in filas]
-        sin = sum(1 for t, n in textos if not t)
-        pares = [x for x in zip(filas, textos)
-                 if not (only_missing and x[1][0])]
-        total = len(pares)
-        out = []
-        for p, (t, n) in pares[
-                0 if item_ids else offset:None if item_ids else offset + limit]:
-            d = {"item_id": p['id'], "item": p['item'],
-                 "description": p['descripcion'], "unit": p['unidad'] or '',
-                 "chars": len(t), "images": n}
-            if item_ids:
-                d["text"] = t
-            out.append(d)
-        return {"total": total, "without_spec": sin, "items": out}
+        res = {"total": total, "without_spec": sin, "items": out}
+        if titulo is not None:
+            res["title"] = {"item_id": titulo['id'], "item": titulo['item'],
+                            "description": titulo['descripcion']}
+        if with_acu:
+            res["workday_hours"] = proy.get('jornada_laboral') or 8
+        if not item_ids:
+            res["offset"] = offset
+            if offset + len(out) < total:
+                res["next_offset"] = offset + len(out)
+        return res
 
     @staticmethod
     def _cuidar_texto(donde, anterior, replace, discard_images):
@@ -1362,7 +1429,7 @@ class Operaciones:
 
         def cambio(conn, proy):
             por_id = {p['id']: p for p in ops.partidas_en_orden(conn, project_id)}
-            vistos = set()
+            vistos, avisos, cache = set(), [], {}
             for n, x in enumerate(specs):
                 p = por_id.get(x['item_id'])
                 if p is None:
@@ -1377,8 +1444,39 @@ class Operaciones:
                                    p['especificaciones'], replace, discard_images)
                 conn.execute("UPDATE partidas SET especificaciones=? WHERE id=?",
                              (a_html(x['text'].strip()), p['id']))
-            return {"updated": sorted(vistos)}
+                aviso = self._aviso_spec(conn, p, x['text'], cache)
+                if aviso:
+                    avisos.append(aviso)
+            res = {"updated": sorted(vistos)}
+            if avisos:
+                res["warnings"] = avisos
+            return res
         return self._escribir('set_specs', project_id, 'specs', cambio)
+
+    @staticmethod
+    def _aviso_spec(conn, p, texto, cache) -> dict | None:
+        """Avisa (no bloquea) si la partida no tiene ACU o si el texto nombra
+        en MATERIALES o EQUIPOS insumos que su ACU no tiene."""
+        from core.database import get_acu_hojas
+        from core.prompts_ia import acu_global, insumos_nombrados
+        from utils.formatting import norm_busqueda
+        hojas = get_acu_hojas(conn, p['id'], cache)
+        base = {"item_id": p['id'], "item": p['item']}
+        if not hojas:
+            return dict(base, no_acu=True,
+                        message="la partida no tiene ACU: no se pudo comprobar "
+                                "que los materiales y equipos sean los suyos")
+        if acu_global([(h['descripcion'], h['tipo'], h['unidad'])
+                       for h in hojas]):
+            return None
+        faltan = insumos_nombrados(texto, [h['descripcion'] or '' for h in hojas],
+                                   norm_busqueda)
+        if not faltan:
+            return None
+        return dict(base, not_in_acu=faltan,
+                    message="el texto nombra insumos que no están en su ACU "
+                            "(get_specs con with_acu los muestra): "
+                            + ", ".join(faltan))
 
     def get_memoria(self, project_id: int):
         from core.database import get_db
