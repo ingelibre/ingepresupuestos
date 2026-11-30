@@ -3,6 +3,7 @@
 # This file is part of IngePresupuestos — https://ingepresupuestos.com
 # Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
 import openpyxl
+from core.rotulos_informes_es import rotulo
 from openpyxl.styles import Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import WorksheetProperties, PageSetupProperties
@@ -881,13 +882,13 @@ def exportar_presupuesto(proyecto_id):
     hdrs_fisicos = [
         (1, 'Ítem',         'left'),
         (2, 'Descripción',  'left'),    # merge con col 3
-        (4, 'Und',          'center'),
-        (5, 'Cantidad',     'right'),
+        (4, rotulo(proyecto_id, 'Und', 'Ud.'),          'center'),
+        (5, rotulo(proyecto_id, 'Cantidad', 'Medición'),     'right'),
     ] + [
         (6 + k, dict(DESGLOSE_PU)[t], 'right') for k, t in enumerate(cols_pu)
     ] + [
-        (C_PU, 'Precio',    'right'),
-        (C_PAR, 'Parcial',  'right'),
+        (C_PU, rotulo(proyecto_id, 'Precio', 'P. unitario'),    'right'),
+        (C_PAR, rotulo(proyecto_id, 'Parcial', 'Importe'),  'right'),
     ]
     # PRE-aplicar fill a TODAS las cols (incluye col 3 que será MergedCell).
     for col_ in range(1, N + 1):
@@ -1224,14 +1225,14 @@ def exportar_acus(proyecto_id):
 
     # ── Encabezado 3 zonas + nombre proyecto en row 2 centro ────────────────
     # cols_partition=(2, 6) → Left=A+B (28) · Center=C+D+E+F (54) · Right=G+H (26).
-    r = _xlsx_header_pdf_style(ws, proyecto, 'Análisis de Costos Unitarios', N,
+    r = _xlsx_header_pdf_style(ws, proyecto, rotulo(proyecto_id, 'Análisis de Costos Unitarios', 'Cuadro de precios descompuestos'), N,
                                   cols_partition=(2, 6))
 
     # ── Título h2 — color `od` de accent_reportes (slate-900 en sobrio) ─────
     from utils.theme import accent_reportes
     _h2_color = accent_reportes()[1].lstrip('#').upper()
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=N)
-    c_h2 = ws.cell(r, 1, 'Análisis de Costos Unitarios')
+    c_h2 = ws.cell(r, 1, rotulo(proyecto_id, 'Análisis de Costos Unitarios', 'Cuadro de precios descompuestos'))
     c_h2.font      = Font(name='Inter', bold=True, size=14, color=_h2_color)
     c_h2.alignment = Alignment(horizontal='left', vertical='center')
     ws.row_dimensions[r].height = 22
@@ -1326,11 +1327,11 @@ def exportar_acus(proyecto_id):
         hdrs_fisicos = [
             (1, 'Tipo',      'left'),
             (2, 'Recurso',   'left'),    # merge con col 3
-            (4, 'Und',       'center'),
+            (4, rotulo(proyecto_id, 'Und', 'Ud.'),       'center'),
             (5, 'Cuadrilla', 'right'),
             (6, 'Cantidad',  'right'),
-            (7, 'Precio',    'right'),
-            (8, 'Parcial',   'right'),
+            (7, rotulo(proyecto_id, 'Precio', 'P. unitario'),    'right'),
+            (8, rotulo(proyecto_id, 'Parcial', 'Importe'),   'right'),
         ]
         for col_idx, h, al in hdrs_fisicos:
             cell = ws.cell(r, col_idx, h)
@@ -1574,7 +1575,7 @@ def exportar_insumos(proyecto_id, por_sub: bool = False):
 
         # ── Encabezado 3 zonas + nombre proyecto en row 2 centro ────────────────
         # cols_partition=(2, 5) → Left=A+B (30) · Center=C+D+E (43) · Right=F+G (26).
-        r = _xlsx_header_pdf_style(ws, proyecto, 'Relación de Insumos', N,
+        r = _xlsx_header_pdf_style(ws, proyecto, rotulo(proyecto_id, 'Relación de Insumos', 'Cuadro de recursos'), N,
                                       cols_partition=(2, 5))
 
         # ── Título h2 ───────────────────────────────────────────────────────────
@@ -1586,7 +1587,7 @@ def exportar_insumos(proyecto_id, por_sub: bool = False):
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=N)
         # Nombre del sub-presupuesto subrayado (mismo criterio que el PDF y
         # que los títulos N1 del Presupuesto); sin él, título normal.
-        c_h2 = ws.cell(r, 1, _nom_sub or 'Relación de Insumos')
+        c_h2 = ws.cell(r, 1, _nom_sub or rotulo(proyecto_id, 'Relación de Insumos', 'Cuadro de recursos'))
         c_h2.font      = Font(name='Inter', bold=True, size=14, color=_h2_color,
                               underline=('single' if _nom_sub else None))
         c_h2.alignment = Alignment(horizontal='left', vertical='center')
@@ -1614,10 +1615,10 @@ def exportar_insumos(proyecto_id, por_sub: bool = False):
         hdrs_fisicos = [
             (1, 'Código',      'left'),
             (2, 'Descripción', 'left'),    # merge con col 3
-            (4, 'Und',         'center'),
+            (4, rotulo(proyecto_id, 'Und', 'Ud.'),         'center'),
             (5, 'Cantidad',    'right'),
-            (6, 'Precio',      'right'),
-            (7, 'Parcial',     'right'),
+            (6, rotulo(proyecto_id, 'Precio', 'P. unitario'),      'right'),
+            (7, rotulo(proyecto_id, 'Parcial', 'Importe'),     'right'),
         ]
         # PRE-aplicar fill a TODAS las cols (incluye col 3 que será MergedCell).
         for col_ in range(1, N + 1):
@@ -1825,7 +1826,7 @@ def _hoja_metrados(wb, proyecto_id):
     # Col A "Descripción" es ancha → cabe holgado "ingePresupuestos" y el
     # subtítulo. El centro (B-F) toma 5 cols numéricas estrechas que juntas
     # dan espacio holgado para el nombre del proyecto.
-    r = _xlsx_header_pdf_style(ws, proyecto, 'Hoja de Metrados', N,
+    r = _xlsx_header_pdf_style(ws, proyecto, rotulo(proyecto_id, 'Hoja de Metrados', 'Mediciones'), N,
                                   cols_partition=(1, 6))
 
     # ── Título h2 — color `od` de accent_reportes (slate-900 en sobrio) ─────
@@ -1835,7 +1836,7 @@ def _hoja_metrados(wb, proyecto_id):
     C_SLATE_300 = 'CBD5E1'
     _h2_color = accent_reportes()[1].lstrip('#').upper()
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=N)
-    c_h2 = ws.cell(r, 1, 'Hoja de Metrados')
+    c_h2 = ws.cell(r, 1, rotulo(proyecto_id, 'Hoja de Metrados', 'Mediciones'))
     c_h2.font      = Font(name='Inter', bold=True, size=14, color=_h2_color)
     c_h2.alignment = Alignment(horizontal='left', vertical='center')
     ws.row_dimensions[r].height = 22
@@ -2069,14 +2070,14 @@ def _hoja_acero_metrados(wb, proyecto_id):
     # ── Encabezado 3 zonas + nombre proyecto en row 2 centro ────────────────
     # cols_partition=(1, 5) → Left=A (28) · Center=B-E (37) · Right=F-G (23).
     # Col A "Descripción" ya es ancha (28) → suficiente para "ingePresupuestos".
-    r = _xlsx_header_pdf_style(ws, proyecto, 'Hoja de Metrados de Acero', N,
+    r = _xlsx_header_pdf_style(ws, proyecto, rotulo(proyecto_id, 'Hoja de Metrados de Acero', 'Mediciones de armaduras'), N,
                                   cols_partition=(1, 5))
 
     # ── Título h2 ───────────────────────────────────────────────────────────
     from utils.theme import accent_reportes
     _h2_color = accent_reportes()[1].lstrip('#').upper()
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=N)
-    c_h2 = ws.cell(r, 1, 'Hoja de Metrados de Acero')
+    c_h2 = ws.cell(r, 1, rotulo(proyecto_id, 'Hoja de Metrados de Acero', 'Mediciones de armaduras'))
     c_h2.font      = Font(name='Inter', bold=True, size=14, color=_h2_color)
     c_h2.alignment = Alignment(horizontal='left', vertical='center')
     ws.row_dimensions[r].height = 22
@@ -2436,7 +2437,7 @@ def exportar_valorizacion(val_id):
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     N = 18
     GHBG = 'F1F5F9'; BANANA = 'FFF9CC'; ACCENT = 'F37329'
-    r = _xlsx_header_pdf_style(ws, proyecto, f"Valorización N° {val['numero']}", N)
+    r = _xlsx_header_pdf_style(ws, proyecto, f"{rotulo(val['proyecto_id'], 'Valorización N°', 'Certificación n.º')} {val['numero']}", N)
 
     def _fch(iso):
         p = str(iso or '').split('-')
@@ -2454,14 +2455,14 @@ def exportar_valorizacion(val_id):
 
     # ── Cabecera de 2 niveles ────────────────────────────────────────────────
     # Columnas: 1 Ítem · 2 Descripción · 3 Und · grupos de 3 (Metrado/Valor./%).
-    groups = [('Contractual (Base)', ['Metrado', 'P.U.', 'Parcial'], False),
-              ('Anterior', ['Metrado', 'Valorizado', '%'], False),
-              ('Actual', ['Metrado', 'Valorizado', '%'], True),
-              ('Acumulado', ['Metrado', 'Valorizado', '%'], False),
-              ('Saldo', ['Metrado', 'Valorizado', '%'], False)]
+    groups = [('Contractual (Base)', [rotulo(val['proyecto_id'], 'Metrado', 'Medición'), 'P.U.', rotulo(val['proyecto_id'], 'Parcial', 'Importe')], False),
+              ('Anterior', [rotulo(val['proyecto_id'], 'Metrado', 'Medición'), rotulo(val['proyecto_id'], 'Valorizado', 'Valorado'), '%'], False),
+              ('Actual', [rotulo(val['proyecto_id'], 'Metrado', 'Medición'), rotulo(val['proyecto_id'], 'Valorizado', 'Valorado'), '%'], True),
+              ('Acumulado', [rotulo(val['proyecto_id'], 'Metrado', 'Medición'), rotulo(val['proyecto_id'], 'Valorizado', 'Valorado'), '%'], False),
+              ('Saldo', [rotulo(val['proyecto_id'], 'Metrado', 'Medición'), rotulo(val['proyecto_id'], 'Valorizado', 'Valorado'), '%'], False)]
     r_grp, r_sub = r, r + 1
     bot = Border(bottom=Side(style='medium', color=ACCENT))
-    for c, h in ((1, 'Ítem'), (2, 'Descripción'), (3, 'Und')):
+    for c, h in ((1, 'Ítem'), (2, 'Descripción'), (3, rotulo(val['proyecto_id'], 'Und', 'Ud.'))):
         ws.merge_cells(start_row=r_grp, start_column=c, end_row=r_sub, end_column=c)
         cell = ws.cell(r_grp, c, h)
         cell.font = Font(name='Inter', size=9, bold=True, color='1F2A38')
@@ -2616,7 +2617,7 @@ def exportar_reporte_completo(proyecto_id):
     N = 9
     r  = _xlsx_encabezado(ws_p, proyecto, 'PRESUPUESTO', N)
 
-    hdrs_p = ['Ítem', 'Descripción', '', 'Und', 'Metrado', 'Precio', 'Parcial', 'Subtotal', 'Total']
+    hdrs_p = ['Ítem', 'Descripción', '', rotulo(proyecto_id, 'Und', 'Ud.'), rotulo(proyecto_id, 'Metrado', 'Medición'), rotulo(proyecto_id, 'Precio', 'P. unitario'), rotulo(proyecto_id, 'Parcial', 'Importe'), 'Subtotal', 'Total']
     for c, h in enumerate(hdrs_p, 1):
         cell = ws_p.cell(r, c, h)
         cell.font      = Font(name='Inter',bold=True, italic=True, size=11)
@@ -2701,7 +2702,7 @@ def exportar_reporte_completo(proyecto_id):
     ws_a = wb.create_sheet("ACUs")
     ws_a.page_setup.paperSize = ws_a.PAPERSIZE_A4
     Na = 10
-    ra = _xlsx_encabezado(ws_a, proyecto, 'ANÁLISIS DE COSTOS UNITARIOS', Na)
+    ra = _xlsx_encabezado(ws_a, proyecto, rotulo(proyecto_id, 'ANÁLISIS DE COSTOS UNITARIOS', 'CUADRO DE PRECIOS DESCOMPUESTOS'), Na)
 
     partidas_hoja = conn.execute(
         "SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 ORDER BY item",
@@ -2739,7 +2740,7 @@ def exportar_reporte_completo(proyecto_id):
             ws_a.cell(ra, c).border = _borde_titulo()
         ra += 1
 
-        hdrs_a = ['Código', 'Descripción Insumo', '', 'Unidad', 'Cuadrilla', 'Cantidad', 'Precio', '', 'Parcial', '']
+        hdrs_a = ['Código', rotulo(proyecto_id, 'Descripción Insumo', 'Descripción recurso'), '', 'Unidad', 'Cuadrilla', 'Cantidad', rotulo(proyecto_id, 'Precio', 'P. unitario'), '', rotulo(proyecto_id, 'Parcial', 'Importe'), '']
         for c, h in enumerate(hdrs_a, 1):
             cell = ws_a.cell(ra, c, h)
             cell.font      = Font(name='Inter',bold=True, italic=True, size=11)
@@ -2802,7 +2803,7 @@ def exportar_reporte_completo(proyecto_id):
     # ── 3. Insumos ────────────────────────────────────────────────────────────
     ws_i = wb.create_sheet("Insumos")
     Ni = 8
-    ri = _xlsx_encabezado(ws_i, proyecto, 'LISTADO TOTAL DE INSUMOS', Ni)
+    ri = _xlsx_encabezado(ws_i, proyecto, rotulo(proyecto_id, 'LISTADO TOTAL DE INSUMOS', 'CUADRO TOTAL DE RECURSOS'), Ni)
     insumos = conn.execute(
         """SELECT r.codigo, r.descripcion, r.tipo, r.unidad,
                   AVG(COALESCE(ai.precio, r.precio, 0)) as precio,
@@ -2818,7 +2819,7 @@ def exportar_reporte_completo(proyecto_id):
         (proyecto_id,)
     ).fetchall()
 
-    hdrs_i = ['IU  Código', 'Descripción', '', 'Unidad', 'Cantidad', 'Precio', 'Parcial', '']
+    hdrs_i = ['IU  Código', 'Descripción', '', 'Unidad', 'Cantidad', rotulo(proyecto_id, 'Precio', 'P. unitario'), rotulo(proyecto_id, 'Parcial', 'Importe'), '']
     for c, h in enumerate(hdrs_i, 1):
         cell = ws_i.cell(ri, c, h)
         cell.font      = Font(name='Inter',bold=True, italic=True, size=11)
