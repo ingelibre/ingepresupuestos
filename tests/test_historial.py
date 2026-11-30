@@ -419,7 +419,7 @@ def test_metrados_borrar_filas_y_botones(vista, cual):
     f = limpio()
     dueno = v._metrados_view if cual == 'hoja' else v
     des, reh = [next(b for b in dueno.findChildren(QPushButton) if b.text() == x
-                     and b.isVisibleTo(dueno) is not None) for x in '↶↷']
+                     and b.isVisibleTo(dueno) is not None) for x in '↺↻']
     assert not des.isEnabled() and not reh.isEnabled()
     if cual == 'hoja':
         v._metrados_view._eliminar_filas([fila, fila + 1])

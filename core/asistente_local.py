@@ -107,7 +107,7 @@ TIPS = [
     "Ctrl+clic agrega varias flechas a la selección; pulsa Supr y las elimina todas en bloque.",
     "Clic sobre una barra del Gantt → se resaltan en azul sus predecesoras y sucesoras, para ver de un vistazo qué depende de qué.",
     "Activa «⏳ Holgura» en la toolbar del Gantt para ver gráficamente cuántos días puede atrasarse cada tarea no crítica.",
-    "El botón «⤢ Ajustar» del Gantt calcula el zoom para que tu proyecto completo entre en una sola pantalla.",
+    "El botón «Ajustar» del Gantt calcula el zoom para que tu proyecto completo entre en una sola pantalla.",
     "Cuando divides una tarea, los segmentos quedan unidos por una línea entrecortada — indica que pertenecen a la misma partida.",
     "Las descripciones largas de partidas se ven en doble fila en la tabla del Gantt sin perder la sincronización con las barras.",
     "Auto-programar → Local agrupa partidas por fase constructiva (preliminares, estructuras, instalaciones, acabados) respetando paralelismos.",
@@ -1250,7 +1250,7 @@ MANUAL = [
         'respuesta':
             "Tres maneras:\n"
             "  • Clic sobre la flecha → tecla Supr.\n"
-            "  • Clic derecho → «✕ Eliminar dependencia».\n"
+            "  • Clic derecho → «× Eliminar dependencia».\n"
             "  • Ctrl+clic agrega varias flechas a la selección; Supr "
             "las elimina todas en un solo paso."
     },
@@ -1297,7 +1297,7 @@ MANUAL = [
         'respuesta':
             "En la toolbar del Gantt:\n"
             "  • Slider naranja entre [−] y [+]: zoom continuo.\n"
-            "  • «⤢ Ajustar»: calcula el zoom para que el proyecto "
+            "  • «Ajustar»: calcula el zoom para que el proyecto "
             "entero entre en pantalla.\n"
             "  • «100%»: vuelve al tamaño normal (16 px/día).\n"
             "  • Ctrl + rueda del mouse sobre el Gantt: también hace zoom.\n"

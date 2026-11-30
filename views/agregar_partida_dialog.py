@@ -206,7 +206,7 @@ class AgregarPartidaDialog(QDialog):
         self._build_ui()
         self._cargar_grupos()
         self._tabs.select(tab_inicial)
-        # Enter no debe «pulsar» el primer botón que encuentre Qt (✕, una
+        # Enter no debe «pulsar» el primer botón que encuentre Qt (×, una
         # pestaña…), que cerraba la ventana sin agregar nada: lo decide
         # keyPressEvent según la pestaña.
         for _b in self.findChildren(QPushButton):
@@ -255,10 +255,10 @@ class AgregarPartidaDialog(QDialog):
         lbl.setStyleSheet("color:white; font-size:13px; font-weight:700; border:none;")
         hl.addWidget(lbl)
         hl.addStretch()
-        btn_x = QPushButton("✕")
+        btn_x = QPushButton("×")
         btn_x.setFixedSize(28, 28)
         btn_x.setStyleSheet(
-            "QPushButton { background:transparent; color:#95A3AB; border:none; font-size:14px; }"
+            "QPushButton { background:transparent; color:#95A3AB; border:none; font-size:18px; }"
             "QPushButton:hover { color:white; }"
         )
         btn_x.clicked.connect(self.reject)

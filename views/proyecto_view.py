@@ -62,6 +62,14 @@ from utils import partidas_clipboard as _pclip
 from utils.theme import C as _C, nivel_fg as _nivel_fg, nivel_bg as _nivel_bg, NIVEL_MAX as _NIVEL_MAX
 from utils.formatting import ITEM_TRAMOS_POR_LINEA, separadores as _separadores
 
+# Botones de alineación de Especificaciones y Memoria: (icono, tooltip, Qt).
+_ALINEACIONES_TEXTO = (
+    ('format-justify-left',   N_("Alinear izquierda"), Qt.AlignLeft),
+    ('format-justify-center', N_("Centrar"),           Qt.AlignHCenter),
+    ('format-justify-right',  N_("Alinear derecha"),   Qt.AlignRight),
+    ('format-justify-fill',   N_("Justificar"),        Qt.AlignJustify),
+)
+
 BLUE_500  = _C.brand            # naranja marca (legacy name)
 BLUE_700  = _C.brand_hover
 SLATE_700 = _C.text
@@ -3472,8 +3480,8 @@ class ProyectoView(QWidget):
         _TOGGLE_OFF = (f"background:{SILVER_100}; color:{SLATE_500};"
                        f" border:1px solid {SILVER_300}; border-radius:4px;"
                        f" padding:0 10px; font-size:10px; {_QSS_ALTO_CAB_BORDE}")
-        self.btn_modo_met   = QPushButton(tr("⊞ Metrados"))
-        self.btn_modo_acero = QPushButton(tr("⊞ Acero"))
+        self.btn_modo_met   = QPushButton(tr("Metrados"))
+        self.btn_modo_acero = QPushButton(tr("Acero"))
         self.btn_modo_met.setFixedHeight(24)
         self.btn_modo_acero.setFixedHeight(24)
         self.btn_modo_met.setStyleSheet(_TOGGLE_ON)
@@ -3777,15 +3785,13 @@ class ProyectoView(QWidget):
         ht.addWidget(self.btn_underline)
         ht.addWidget(_sep())
 
-        # Alineación
-        for icono, tooltip, alin in [
-            ("≡←", tr("Alinear izquierda"),  Qt.AlignLeft),
-            ("≡≡", tr("Centrar"),            Qt.AlignHCenter),
-            ("≡→", tr("Alinear derecha"),    Qt.AlignRight),
-            ("≡≡", tr("Justificar"),         Qt.AlignJustify),
-        ]:
+        # Alineación — iconos de elementary: los glifos «≡←», «≡→» y «≣»
+        # no están en Inter y cada sistema los dibujaba a su manera (3.2.8).
+        for icono, tooltip, alin in _ALINEACIONES_TEXTO:
             alin_val = alin
-            b = _fmt_btn(icono, tooltip, lambda _ch, a=alin_val: self._spec_align(a))
+            b = _fmt_btn("", tr(tooltip), lambda _ch, a=alin_val: self._spec_align(a))
+            b.setIcon(icon_colored(icono, SLATE_700))
+            b.setIconSize(QSize(16, 16))
             ht.addWidget(b)
         ht.addWidget(_sep())
 
@@ -4333,11 +4339,11 @@ class ProyectoView(QWidget):
             RDONLY = {5}                # Total (calculado)
 
             def _del_btn_for(rid):
-                b = QPushButton("✕")
+                b = QPushButton("×")
                 b.setFixedSize(18, 18)
                 b.setStyleSheet(
                     f"QPushButton {{ color:{SLATE_100}; border:none; background:none;"
-                    f" font-size:12px; padding:0; }}"
+                    f" font-size:16px; padding:0; }}"
                     f"QPushButton:hover {{ color:{RED_500}; }}"
                 )
                 b.clicked.connect(lambda _, r=rid: self._gg_del_item(r))
@@ -5157,15 +5163,15 @@ class ProyectoView(QWidget):
                     row_hl.addWidget(sp)
 
                 # Botón eliminar. El índice va ATADO en la lambda: con
-                # `lambda: _del_row()` todas las ✕ resolvían el `_del_row`
+                # `lambda: _del_row()` todas las × resolvían el `_del_row`
                 # de la última vuelta del bucle y borraban siempre la última
                 # línea (David Ramos, 16 sep 2026).
-                btn_x = QPushButton("✕")
+                btn_x = QPushButton("×")
                 btn_x.setFixedSize(20, 20)
                 btn_x.setCursor(Qt.PointingHandCursor)
                 btn_x.setStyleSheet(
                     f"QPushButton {{ color:{SLATE_300}; border:none; background:transparent;"
-                    f" font-size:15px; font-weight:400;"
+                    f" font-size:19px; font-weight:400;"
                     f" padding:0px; min-height:0px; min-width:0px; }}"
                     f"QPushButton:hover {{ color:{RED_500}; background:transparent; border:none;"
                     f" padding:0px; min-height:0px; min-width:0px; }}"
@@ -5405,11 +5411,11 @@ class ProyectoView(QWidget):
         htb.addWidget(self.btn_mem_italic)
         htb.addWidget(self.btn_mem_underline)
         htb.addWidget(_msep())
-        for icono, tip, alin in [("≡←", tr("Alinear izquierda"), Qt.AlignLeft),
-                                 ("≡≡", tr("Centrar"), Qt.AlignHCenter),
-                                 ("≡→", tr("Alinear derecha"), Qt.AlignRight),
-                                 ("≣", tr("Justificar"), Qt.AlignJustify)]:
-            htb.addWidget(_mfmt(icono, tip, lambda _c, a=alin: self._mem_align(a)))
+        for icono, tip, alin in _ALINEACIONES_TEXTO:
+            b = _mfmt("", tr(tip), lambda _c, a=alin: self._mem_align(a))
+            b.setIcon(icon_colored(icono, SLATE_700))
+            b.setIconSize(QSize(16, 16))
+            htb.addWidget(b)
         htb.addWidget(_msep())
         htb.addWidget(_mfmt(tr("•  Lista"), tr("Viñetas"), self._mem_bullet_list))
         htb.addWidget(_mfmt(tr("1. Lista"), tr("Lista numerada"), self._mem_numbered_list))
@@ -14931,14 +14937,14 @@ class _ChatACU(QWidget):
         hl_hdr.addWidget(btn_limpiar)
 
         # Botón "minimizar" — devuelve el chat a estado plegado (Tuxia bubble)
-        self.btn_minimizar = QPushButton("⨉")
+        self.btn_minimizar = QPushButton("×")
         self.btn_minimizar.setFixedHeight(20)
         self.btn_minimizar.setFixedWidth(28)
         self.btn_minimizar.setCursor(Qt.PointingHandCursor)
         self.btn_minimizar.setStyleSheet(
             f"QPushButton {{ background:transparent; color:{self._TERM_DIM};"
             f" border:none; border-radius:10px;"
-            f" font-size:13px; padding:0; font-weight:700;"
+            f" font-size:17px; padding:0; font-weight:700;"
             f" font-family:{self._FONT_MONO}; }}"
             f"QPushButton:hover {{ color:#FFFFFF;"
             f" background:{self._TERM_ERR}; }}"
@@ -15915,12 +15921,12 @@ class _TuxiaSpeechBubble(QFrame):
         )
         hl_top.addWidget(self.lbl_titulo)
         hl_top.addStretch()
-        self.btn_x = QPushButton("✕")
+        self.btn_x = QPushButton("×")
         self.btn_x.setFixedSize(18, 18)
         self.btn_x.setCursor(Qt.PointingHandCursor)
         self.btn_x.setStyleSheet(
             "QPushButton { background:transparent; color:#94A3B8;"
-            " border:none; font-size:13px; }"
+            " border:none; font-size:17px; }"
             "QPushButton:hover { color:#475569; }"
         )
         self.btn_x.clicked.connect(self.cerrado.emit)

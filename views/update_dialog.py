@@ -139,7 +139,7 @@ class UpdateDialog(QDialog):
         btn_later.clicked.connect(self.reject)
         ftr.addWidget(btn_later)
 
-        btn_dl = QPushButton("⬇  " + tr("Descargar ahora"))
+        btn_dl = QPushButton("↓  " + tr("Descargar ahora"))
         btn_dl.setCursor(Qt.PointingHandCursor)
         from utils.theme import BTN_PRIMARY_SS
         btn_dl.setStyleSheet(BTN_PRIMARY_SS)

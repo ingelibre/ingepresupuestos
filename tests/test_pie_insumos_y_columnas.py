@@ -7,7 +7,7 @@
 Corre con:  QT_QPA_PLATFORM=offscreen venv/bin/python3 tests/test_pie_insumos_y_columnas.py
 
 Bugs:
-- La ✕ de una línea del pie de presupuesto borraba SIEMPRE la última.
+- La × de una línea del pie de presupuesto borraba SIEMPRE la última.
 - El Resumen no seguía al sub-presupuesto al cambiar de pestaña.
 - El donut se encogía hasta 160 px y «Total» se pisaba con el monto.
 - En la pestaña Insumos los subcontratos salían mezclados con materiales.
@@ -128,7 +128,7 @@ def test_la_x_borra_la_linea_de_su_fila():
     assert len(antes) >= 3, antes
     lista = _lista_pie(v)
     fila = lista.itemWidget(lista.item(1))
-    x = [b for b in fila.findChildren(QPushButton) if b.text() == "✕"][0]
+    x = [b for b in fila.findChildren(QPushButton) if b.text() == "×"][0]
     x.click()
     despues = _nombres_pie(v)
     assert despues == antes[:1] + antes[2:], (antes, despues)   # se fue la 2ª, no la última

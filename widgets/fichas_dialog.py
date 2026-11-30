@@ -62,7 +62,7 @@ class FichasDialog(QDialog):
         v.addWidget(self.lista, 1)
 
         fila = QHBoxLayout(); fila.setSpacing(6)
-        b_add = QPushButton(tr("＋ Agregar PDF…"))
+        b_add = QPushButton(tr("+ Agregar PDF…"))
         b_add.setStyleSheet(
             f"QPushButton {{ background:{_ORANGE}; color:white; border:none;"
             f" border-radius:6px; padding:6px 14px; font-weight:600; }}")

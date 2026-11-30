@@ -123,10 +123,10 @@ class AgregarTituloDialog(QDialog):
         lbl = QLabel(self.texto_titulo())
         lbl.setStyleSheet("color:white; font-size:15px; font-weight:700; border:none;")
         hl.addWidget(lbl, stretch=1)
-        btn_x = QPushButton("✕")
+        btn_x = QPushButton("×")
         btn_x.setFixedSize(28, 28)
         btn_x.setStyleSheet(
-            "QPushButton { background:transparent; color:white; border:none; font-size:16px; }"
+            "QPushButton { background:transparent; color:white; border:none; font-size:20px; }"
             "QPushButton:hover { color:#ffcdd2; }"
         )
         btn_x.clicked.connect(self.reject)
