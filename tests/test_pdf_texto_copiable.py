@@ -113,3 +113,75 @@ def test_el_texto_del_pdf_no_trae_uso_privado(inter, pid, tipo, tmp_path):
     plano = re.sub(r'\s+', ' ', texto)
     for frase in ('(10 %)', 'P-014', '(S/)', '1:10', '+30%', "F'C=175"):
         assert frase in plano, (frase, plano[:600])
+
+
+# ── Curva S ──────────────────────────────────────────────────────────────────
+# Su PDF (pestaña Curva S y Reporte Completo) dibuja la escena del gráfico con
+# `scene.render`: los textos de la escena llevan su propia fuente (la de la
+# app, Inter, como en `main.py`), no la del painter, y salían
+# «CURVA S  Avance financiero acumulado» y «Avance del período % Acumulado %».
+
+@pytest.fixture(scope='module')
+def curva(inter):
+    from views.cronograma_view import CronogramaView
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, moneda, plazo, "
+                       "fecha_inicio) VALUES ('CURVA (S-1)', 'Soles', 60, "
+                       "'2026-06-01')").lastrowid
+    rec = conn.execute("SELECT id FROM recursos WHERE tipo='MAT' LIMIT 1"
+                       ).fetchone()['id']
+    for i, (ini, dur) in enumerate(((1, 20), (15, 45)), 1):
+        p = conn.execute("INSERT INTO partidas (proyecto_id,item,descripcion,"
+                         "unidad,metrado,precio_unitario,nivel,es_titulo) "
+                         "VALUES (?,?,?,'m2',10,?,1,0)",
+                         (pid, f'{i:02d}', f'P-{i}', 100.0 * i)).lastrowid
+        conn.execute("INSERT INTO acu_items (partida_id,recurso_id,cantidad,"
+                     "precio) VALUES (?,?,1,?)", (p, rec, 100.0 * i))
+        conn.execute("INSERT INTO cronograma_partidas (partida_id,inicio_dia,"
+                     "duracion) VALUES (?,?,?)", (p, ini, dur))
+    conn.commit()
+    proy = dict(conn.execute("SELECT * FROM proyectos WHERE id=?",
+                             (pid,)).fetchone())
+    conn.close()
+    fuente_app = QApplication.font()
+    QApplication.setFont(QFont('Inter', 10))          # como main.py
+    v = CronogramaView(pid, proy, on_back=lambda: None)
+    v.cargar()
+    v._curva_w.cargar()
+    assert (v._curva_w._last_data or {}).get('total_general', 0) > 0
+    yield v._curva_w
+    v.hide()
+    v.deleteLater()
+    QApplication.setFont(fuente_app)
+
+
+def test_la_escena_de_la_curva_s_apaga_las_alternativas(curva):
+    from PySide6.QtWidgets import QGraphicsTextItem
+    curva._dibujar_chart(traducir=False)
+    textos = [it for it in curva.scene.items()
+              if isinstance(it, QGraphicsTextItem)]
+    assert any('CURVA S' in it.toPlainText() for it in textos)
+    for it in textos:
+        f = it.font()
+        for tag in ('calt', 'case'):            # sin fijar, featureValue da 0
+            assert f.isFeatureSet(QFont.Tag(tag)), (it.toPlainText(), tag)
+            assert f.featureValue(QFont.Tag(tag)) == 0, (it.toPlainText(), tag)
+
+
+def test_el_pdf_de_la_curva_s_no_trae_uso_privado(curva, tmp_path):
+    from pypdf import PdfReader
+    ruta = tmp_path / 'curva_s.pdf'
+    curva._render_pdf(str(ruta), paper='A4', orient='portrait')
+    lector = PdfReader(str(ruta))
+    fuentes, texto = set(), ''
+    for p in lector.pages:
+        texto += (p.extract_text() or '') + '\n'
+        for f in (p.get('/Resources', {}).get('/Font') or {}).values():
+            fuentes.add(str(f.get_object().get('/BaseFont')))
+    assert any('Inter' in f for f in fuentes), fuentes
+    privados = sorted({hex(ord(c)) for c in PUA.findall(texto)})
+    assert not privados, (privados, texto[:600])
+    plano = re.sub(r'\s+', ' ', texto)
+    for frase in ('CURVA S — Avance financiero acumulado',
+                  'Avance del período (%)', 'Acumulado (%)'):
+        assert frase in plano, (frase, plano[:900])
