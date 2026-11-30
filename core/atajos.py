@@ -59,11 +59,6 @@ PERFILES: dict[str, dict] = {
         'titulo':       ['Ctrl+Ins'],
         'subtitulo':    ['Shift+Ins'],
         'editar':       ['Ctrl+E', 'F2'],
-        'buscar':       ['Ctrl+B'],
-        # Menú Imprimir de PowerCost → códigos de REPORT_TYPES.
-        'reportes': {'F6': 'resumen', 'F7': 'presupuesto', 'F8': 'acus',
-                     'F9': 'insumos', 'F10': 'insumos_sub',
-                     'F11': 'gastos_generales'},
         'duplicar':     ['Ctrl+D'],
         'mover_arriba': ['Alt+Up'],
         'mover_abajo':  ['Alt+Down'],
@@ -91,6 +86,17 @@ PERFILES: dict[str, dict] = {
     },
 }
 
+# Teclas de TODOS los perfiles (Marco, 30-11-2026): buscar con Ctrl+B y los
+# reportes con F6–F11 (el orden del menú Imprimir de PowerCost). Solo actúan
+# dentro del árbol, así que Ctrl+B no choca con la negrita de Especificaciones
+# y Memoria. Un perfil puede pisarlas definiendo la suya.
+COMUNES = {
+    'buscar':   ['Ctrl+B'],
+    'reportes': {'F6': 'resumen', 'F7': 'presupuesto', 'F8': 'acus',
+                 'F9': 'insumos', 'F10': 'insumos_sub',
+                 'F11': 'gastos_generales'},
+}
+
 ACCIONES = ('partida', 'titulo', 'subtitulo', 'editar', 'duplicar',
             'mover_arriba', 'mover_abajo', 'mover_tope', 'mover_fondo',
             'bajar_nivel', 'subir_nivel', 'buscar')
@@ -108,7 +114,8 @@ def set_perfil(clave: str) -> None:
 
 
 def teclas(perfil: str | None = None) -> dict:
-    t = dict(PERFILES.get(perfil or perfil_activo(), PERFILES[PREDETERMINADO]))
+    t = {**COMUNES,
+         **PERFILES.get(perfil or perfil_activo(), PERFILES[PREDETERMINADO])}
     for a in ACCIONES:
         t.setdefault(a, [])
     t.setdefault('reportes', {})

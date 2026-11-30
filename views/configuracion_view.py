@@ -1183,10 +1183,10 @@ class ConfiguracionView(QWidget):
         self.cmb_perfil_atajos.currentIndexChanged.connect(
             lambda _i: _at.set_perfil(self.cmb_perfil_atajos.currentData()))
         self.cmb_perfil_atajos.setToolTip(tr(
-            "Teclas del árbol de partidas. «Clásico A»: Ctrl+Ins agrega un título, "
-            "Ctrl+E edita, Ctrl+B busca y F6–F11 abren los reportes. «Clásico B»: "
-            "Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. "
-            "F1 en el proyecto muestra las del perfil elegido."))
+            "Teclas del árbol de partidas. En todos los perfiles Ctrl+B busca y "
+            "F6–F11 abren los reportes. «Clásico A»: Ctrl+Ins agrega un título y "
+            "Ctrl+E edita. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas "
+            "mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido."))
         hl_at.addWidget(self.cmb_perfil_atajos)
         hl_at.addStretch()
         vl.addLayout(hl_at)

@@ -437,8 +437,20 @@ def test_perfil_powercost_con_las_teclas_reales_de_su_ejecutable():
     # Ni Imprimir (Ctrl+P) ni Guardar (Ctrl+S) se pisan, ni F1/F5 globales.
     usadas = atajos.teclas_usadas('powercost')
     assert not usadas & {'Ctrl+P', 'Ctrl+S', 'F1', 'F5'}
-    # Los otros perfiles no ganan reportes por la puerta de atrás.
-    assert atajos.teclas('ingepresupuestos')['reportes'] == {}
+
+
+def test_ctrl_b_y_f6_a_f11_valen_en_todos_los_perfiles():
+    """Marco, 30-11-2026: buscar y abrir reportes con las mismas teclas en
+    los tres perfiles, sin pisar Imprimir, Guardar, F1 ni F5."""
+    from core import atajos
+    for clave in atajos.PERFILES:
+        t = atajos.teclas(clave)
+        assert t['buscar'] == ['Ctrl+B'], clave
+        assert set(t['reportes']) == {'F6', 'F7', 'F8', 'F9', 'F10', 'F11'}, clave
+        assert not atajos.teclas_usadas(clave) & {'Ctrl+P', 'Ctrl+S', 'F1', 'F5'}, clave
+        # Ninguna tecla del perfil hace dos cosas a la vez.
+        todas = [k for a in atajos.ACCIONES for k in t[a]] + list(t['reportes'])
+        assert len(todas) == len(set(todas)), clave
 
 
 # ── Alt+Inicio / Alt+Fin: «Subir todo / Bajar todo» de PowerCost ─────────────
