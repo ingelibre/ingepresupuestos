@@ -24,19 +24,25 @@ def preparar_qpa(env=os.environ, plataforma=sys.platform):
     una base de fuentes propia que solo mira `QT_QPA_FONTDIR` (y si no, una
     carpeta `lib/fonts` que PySide no trae). Sin ella no hay NINGUNA fuente:
     los PDF salen sin texto, 57 pruebas fallaban y otras (como
-    test_paginacion_velocidad) pasaban sin medir nada. Se decidió apuntarla a
-    `%WINDIR%\\Fonts`, que es lo que el usuario tiene (Arial, Segoe, las de
-    reserva para símbolos), y si no existiera a `resources/fonts` (Inter y
-    Roboto Condensed, las de los reportes). No se usa la plataforma
-    `windows`: abriría ventanas de verdad y cambiaría el comportamiento de
-    las pruebas respecto de Linux. Si ya viene `QT_QPA_FONTDIR` se respeta.
+    test_paginacion_velocidad) pasaban sin medir nada.
+
+    Se apunta a `resources/fonts` del repo (Inter y Roboto Condensed), que es
+    exactamente con lo que se dibujan los PDF. Antes se apuntaba a
+    `%WINDIR%\\Fonts`, pero ahí no está Inter cuando se instaló «solo para
+    este usuario» (va a `%LOCALAPPDATA%\\Microsoft\\Windows\\Fonts`, como en
+    la minipc): offscreen caía en una fuente de reserva sin negrita real, la
+    negrita SINTÉTICA dibuja cada glifo dos veces, y el texto extraído salía
+    duplicado («IInngePresupuestgePresupuestooss»): 9 archivos de pruebas
+    fallaban por la máquina, no por el código. Con las fuentes del repo el
+    resultado no depende de qué tenga instalado cada equipo.
+
+    No se usa la plataforma `windows`: abriría ventanas de verdad y cambiaría
+    el comportamiento de las pruebas respecto de Linux. Si ya viene
+    `QT_QPA_FONTDIR` se respeta (así se puede probar contra otra carpeta).
     """
     env.setdefault('QT_QPA_PLATFORM', 'offscreen')
     if plataforma == 'win32' and env['QT_QPA_PLATFORM'].startswith('offscreen'):
-        windir = env.get('WINDIR') or env.get('SystemRoot') or r'C:\Windows'
-        sistema = Path(windir) / 'Fonts'
-        env.setdefault('QT_QPA_FONTDIR',
-                       str(sistema if sistema.is_dir() else _FUENTES_APP))
+        env.setdefault('QT_QPA_FONTDIR', str(_FUENTES_APP))
 
 
 preparar_qpa()

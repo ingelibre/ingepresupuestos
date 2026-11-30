@@ -15,19 +15,18 @@ sys.path.insert(0, os.path.dirname(__file__))
 from conftest import _FUENTES_APP, preparar_qpa  # noqa: E402
 
 
-def test_windows_offscreen_usa_las_fuentes_del_sistema(tmp_path):
+def test_windows_offscreen_usa_las_fuentes_de_la_app(tmp_path):
+    """Las del repo, aunque haya `%WINDIR%\\Fonts`: Inter instalada solo para
+    el usuario no está ahí, y la negrita sintética de reserva duplicaba el
+    texto extraído de los PDF (ver `preparar_qpa`)."""
     (tmp_path / 'Fonts').mkdir()
     env = {'WINDIR': str(tmp_path)}
     preparar_qpa(env, 'win32')
     assert env == {'WINDIR': str(tmp_path), 'QT_QPA_PLATFORM': 'offscreen',
-                   'QT_QPA_FONTDIR': str(tmp_path / 'Fonts')}
-
-
-def test_windows_sin_carpeta_de_sistema_usa_las_de_la_app(tmp_path):
-    env = {'WINDIR': str(tmp_path / 'no')}
-    preparar_qpa(env, 'win32')
-    assert env['QT_QPA_FONTDIR'] == str(_FUENTES_APP)
-    assert (_FUENTES_APP / 'Inter.ttf').is_file()
+                   'QT_QPA_FONTDIR': str(_FUENTES_APP)}
+    for f in ('Inter.ttf', 'Inter-Bold.ttf', 'RobotoCondensed-Regular.ttf',
+              'RobotoCondensed-Bold.ttf'):
+        assert (_FUENTES_APP / f).is_file(), f
 
 
 def test_lo_que_viene_del_entorno_se_respeta(tmp_path):
