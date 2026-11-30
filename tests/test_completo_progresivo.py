@@ -331,3 +331,31 @@ def test_cerrar_a_mitad_no_deja_nada_corriendo(monkeypatch):
     assert trabajo._hechos == hechos
     assert pr._COMPUESTO is None
     v.deleteLater()
+
+
+def test_volver_al_completo_con_cache_muestra_la_vista_previa(monkeypatch):
+    """Con el caché encendido: la 2.ª vez el Completo sale del caché, y la
+    vista previa debe mostrarse. Se quedaba en «Generando vista previa…» para
+    siempre porque `_parcial_t` de la 1.ª generación seguía puesto (ronda de
+    Windows, 30-11-2026)."""
+    from core import cache_reportes
+    v = _vista(monkeypatch)
+    monkeypatch.delenv('INGEPPTO_PDF_SIN_CACHE', raising=False)
+    cache_reportes.limpiar() if hasattr(cache_reportes, 'limpiar') else None
+    try:
+        v._on_card_clicked('completo')
+        _esperar(lambda: v._trabajo is None and v._btn_pdf.isEnabled())
+        assert v._preview_stack.currentIndex() == 1
+        v._on_card_clicked('presupuesto')
+        _esperar(lambda: v._btn_pdf.isEnabled() and v._preview_stack.currentIndex() == 1)
+        aciertos = cache_reportes.estadisticas['aciertos']
+        v._on_card_clicked('completo')
+        _esperar(lambda: v._btn_pdf.isEnabled(), segundos=20)
+        for _ in range(10):
+            QApplication.processEvents()
+        assert cache_reportes.estadisticas['aciertos'] > aciertos   # salió del caché
+        assert v._preview_stack.currentIndex() == 1, "la vista previa quedó en «Generando…»"
+        assert v._pdf_doc.pageCount() > 0
+    finally:
+        v.close()
+        v.deleteLater()

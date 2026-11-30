@@ -1785,6 +1785,12 @@ class ReportesView(QWidget):
         ruta, self._ficha_cache = cache_reportes.buscar_centro(
             self, 'completo', 'reporte_completo_', rapido=False)
         if ruta:
+            # Lo de una generación anterior no vale aquí: con `_parcial_t`
+            # viejo, `_on_completo_listo` creía que ya se veía la provisional
+            # y la vista previa se quedaba en «Generando…» para siempre
+            # (ronda de Windows, 30-11-2026).
+            self._parcial_t = None
+            self._parcial_w = None
             self._on_completo_listo(ruta)
             return
         piezas = self._plan_completo(rapido=False)
@@ -1980,6 +1986,7 @@ class ReportesView(QWidget):
         self._tmp_pdf = path
         self._cargar_conservando_vista(path)
         self._parcial_w = None
+        self._parcial_t = None      # terminada: la próxima vez no hay provisional
         self._borrar_parciales()
         for b in (self._btn_pdf, self._btn_print):
             b.setEnabled(True)
