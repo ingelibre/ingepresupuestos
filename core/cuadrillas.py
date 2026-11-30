@@ -81,7 +81,22 @@ def parametros(conn, proyecto_id) -> F.ParametrosFSR:
         datos = json.loads(r[0]) if r else {}
     except (TypeError, ValueError):
         datos = {}
+    if r is None and _metodo_por_pais(conn, proyecto_id) == F.METODO_INCIDENCIAS:
+        datos = {'metodo': F.METODO_INCIDENCIAS}
     return F.ParametrosFSR.de_dict(datos)
+
+
+def _metodo_por_pais(conn, proyecto_id) -> str:
+    """Método de fábrica de un proyecto que nunca guardó parámetros: en
+    Argentina, las cargas sociales UOCRA. Solo si aún no tiene categorías:
+    las que ya existen se calcularon con el de México y no deben moverse
+    solas."""
+    from core import paises
+    if paises.pais_actual() != 'AR':
+        return F.METODO_MX
+    hay = conn.execute("SELECT 1 FROM mo_categorias WHERE proyecto_id=? LIMIT 1",
+                       (proyecto_id,)).fetchone()
+    return F.METODO_MX if hay else F.METODO_INCIDENCIAS
 
 
 def guardar_parametros(conn, proyecto_id, p: F.ParametrosFSR) -> list[int]:
@@ -198,6 +213,11 @@ def crear_categoria(conn, proyecto_id, descripcion, salario_nominal,
                     fsr_manual=None, procedencia='') -> int:
     d = _desc_libre(conn, proyecto_id, descripcion)
     _validar_categoria(salario_nominal, fsr_manual)
+    # Fija el método de fábrica antes de la primera categoría: después ya
+    # no se deduciría por país (ver `_metodo_por_pais`).
+    conn.execute("INSERT OR IGNORE INTO fsr_parametros (proyecto_id, datos)"
+                 " VALUES (?,?)", (proyecto_id,
+                                   json.dumps(parametros(conn, proyecto_id).a_dict())))
     cid = conn.execute(
         "INSERT INTO mo_categorias (proyecto_id, descripcion, salario_nominal,"
         " fsr_manual, procedencia) VALUES (?,?,?,?,?)",

@@ -338,3 +338,82 @@ def test_importar_db_copia_cuadrillas(conn, tmp_path):
     exportar_proyecto_db(x['pid'], ruta)
     nuevo = importar_proyecto_db_directo(ruta, x['pid'])
     _comprobar_copia(conn, x, nuevo)
+
+
+# ── Argentina: cargas sociales en % (Sergio, 30-11-2026) ─────────────────────
+# La planilla UOCRA (CCT 76/75) que mandó: 100 % + cargas = 235,64 %.
+TOTAL_UOCRA = 235.64
+
+
+def test_incidencias_uocra_dan_235_64():
+    p = F.ParametrosFSR(metodo=F.METODO_INCIDENCIAS)
+    assert 100 + F.total_incidencias(p) == pytest.approx(TOTAL_UOCRA)
+    r = F.calcular(10000, p)
+    assert r['fsr'] == pytest.approx(2.3564)
+    assert r['salario_real'] == pytest.approx(23564)
+    assert r['total_pct'] == pytest.approx(TOTAL_UOCRA)
+    assert [round(x, 2) for _n, x, _v in r['cargas']] == [
+        18.00, 16.14, 3.63, 11.41, 16.82, 40.17, 9.47, 20.00]
+    assert F.salario_real(10000, p) == (pytest.approx(2.3564), pytest.approx(23564))
+
+
+def test_incidencias_editables_y_validadas():
+    p = F.ParametrosFSR.de_dict({'metodo': F.METODO_INCIDENCIAS,
+                                 'incidencias': [['Cargas', 80], ['Seguro', 5.5]]})
+    assert F.calcular(1000, p)['fsr'] == pytest.approx(1.855)
+    with pytest.raises(ValueError):
+        F.calcular(1000, F.ParametrosFSR.de_dict(
+            {'metodo': F.METODO_INCIDENCIAS, 'incidencias': [['X', -5]]}))
+    # Un método desconocido no cambia nada: queda el de México.
+    assert F.ParametrosFSR.de_dict({'metodo': 'zz'}).metodo == F.METODO_MX
+    # Lo de México sigue igual aunque el JSON traiga incidencias.
+    q = F.ParametrosFSR.de_dict({'incidencias': [['X', 50]]})
+    assert F.calcular(600, q)['fsr'] == pytest.approx(EJEMPLO_FSR[600][5])
+
+
+def test_en_argentina_un_proyecto_nuevo_arranca_con_uocra(conn, monkeypatch):
+    from core import paises
+    monkeypatch.setattr(paises, 'pais_actual', lambda: 'AR')
+    pid = conn.execute("INSERT INTO proyectos (nombre, jornada_laboral, plazo, moneda)"
+                       " VALUES ('ZZ AR', 8, 60, 'Pesos Argentinos')").lastrowid
+    assert CQ.parametros(conn, pid).metodo == F.METODO_INCIDENCIAS
+    cat = CQ.crear_categoria(conn, pid, 'ZZ OFICIAL', 80000)
+    fila = conn.execute("SELECT fsr, salario_real FROM mo_categorias WHERE id=?",
+                        (cat,)).fetchone()
+    assert fila['fsr'] == pytest.approx(2.3564)
+    assert fila['salario_real'] == pytest.approx(80000 * 2.3564)
+    # Ya con categorías, el método queda fijado: no vuelve a México.
+    assert CQ.parametros(conn, pid).metodo == F.METODO_INCIDENCIAS
+    # Cambiar un porcentaje recalcula la categoría.
+    p = CQ.parametros(conn, pid)
+    p.incidencias = [['Todo', 100]]
+    CQ.guardar_parametros(conn, pid, p)
+    assert conn.execute("SELECT salario_real FROM mo_categorias WHERE id=?",
+                        (cat,)).fetchone()[0] == pytest.approx(160000)
+
+
+def test_fuera_de_argentina_sigue_mexico(conn, monkeypatch):
+    from core import paises
+    monkeypatch.setattr(paises, 'pais_actual', lambda: 'MX')
+    pid = conn.execute("INSERT INTO proyectos (nombre, jornada_laboral, plazo, moneda)"
+                       " VALUES ('ZZ MX', 8, 60, 'MXN')").lastrowid
+    assert CQ.parametros(conn, pid).metodo == F.METODO_MX
+
+
+def test_dialogo_de_parametros_guarda_las_incidencias(conn, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    from views import cuadrillas_tab as CT
+    x = _ejemplo(conn)
+    dlg = CT.ParametrosFSRDialog(x['pid'])
+    assert dlg.cmb_metodo.currentData() == F.METODO_MX        # el que tenía
+    dlg.cmb_metodo.setCurrentIndex(dlg.cmb_metodo.findData(F.METODO_INCIDENCIAS))
+    dlg._uocra()
+    assert '235.64' in dlg.lbl_total_inc.text() and '2.3564' in dlg.lbl_total_inc.text()
+    p = dlg.parametros()
+    assert p.metodo == F.METODO_INCIDENCIAS
+    assert 100 + F.total_incidencias(p) == pytest.approx(TOTAL_UOCRA)
+    assert p.riesgo_trabajo == F.ParametrosFSR().riesgo_trabajo   # México intacto
+    # Y el texto del desglose lo cuenta.
+    texto = CT.texto_desglose(F.calcular(1000, p), 'ZZ', 1000)
+    assert '235.64 %' in texto and 'Viáticos' in texto

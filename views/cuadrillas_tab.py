@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+    QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from core import cuadrillas as CQ
@@ -78,7 +78,23 @@ class ParametrosFSRDialog(QDialog):
         conn = get_db()
         p = CQ.parametros(conn, proyecto_id)
         conn.close()
+        self._p0 = p
         vl = QVBoxLayout(self)
+        fila = QHBoxLayout()
+        fila.addWidget(QLabel(tr("Método:")))
+        self.cmb_metodo = QComboBox()
+        self.cmb_metodo.addItem(tr("Cargas sociales en % (Argentina y otros)"),
+                                F.METODO_INCIDENCIAS)
+        self.cmb_metodo.addItem(tr("México (LOPSRM, IMSS e INFONAVIT)"), F.METODO_MX)
+        fila.addWidget(self.cmb_metodo, 1)
+        vl.addLayout(fila)
+        self.stack = QStackedWidget()
+        vl.addWidget(self.stack, 1)
+        self.stack.addWidget(self._pagina_incidencias(p))
+        pag_mx = QWidget()
+        self.stack.addWidget(pag_mx)
+        vl_externo, vl = vl, QVBoxLayout(pag_mx)
+        vl.setContentsMargins(0, 0, 0, 0)
         nota = QLabel(tr("Estimación anualizada según el Reglamento de la LOPSRM, "
                          "arts. 190 y 191. Los valores de fábrica son los de 2026 y la "
                          "prima de riesgo es ilustrativa: ponga la de su registro patronal."))
@@ -108,6 +124,12 @@ class ParametrosFSRDialog(QDialog):
         sc.setWidgetResizable(True)
         sc.setWidget(cuerpo)
         vl.addWidget(sc, 1)
+        vl = vl_externo
+        self.cmb_metodo.currentIndexChanged.connect(self.stack.setCurrentIndex)
+        self.cmb_metodo.setCurrentIndex(
+            self.cmb_metodo.findData(p.metodo) if self.cmb_metodo.findData(p.metodo) >= 0
+            else 1)
+        self.stack.setCurrentIndex(self.cmb_metodo.currentIndex())
         self.lbl_error = QLabel("")
         self.lbl_error.setWordWrap(True)
         self.lbl_error.setStyleSheet(_ROJO)
@@ -116,8 +138,104 @@ class ParametrosFSRDialog(QDialog):
         bb.accepted.connect(self._guardar)
         vl.addWidget(bb)
 
+    # ── Método «cargas sociales en %» ────────────────────────────────────────
+
+    def _pagina_incidencias(self, p: F.ParametrosFSR) -> QWidget:
+        w = QWidget()
+        vl = QVBoxLayout(w)
+        vl.setContentsMargins(0, 0, 0, 0)
+        nota = QLabel(tr("Cargas sociales en % sobre el salario por tiempo efectivamente "
+                         "trabajado (100 %), que se suman: FSR = (100 % + cargas) / 100. "
+                         "Los de fábrica son los del CCT UOCRA 76/75 de Argentina: ponga "
+                         "los de su estudio de incidencias. El salario nominal de cada "
+                         "categoría es el de la jornada (valor hora × horas)."))
+        nota.setWordWrap(True)
+        nota.setStyleSheet(_GRIS)
+        vl.addWidget(nota)
+        self.tbl_inc = QTableWidget(0, 2)
+        self.tbl_inc.setHorizontalHeaderLabels([tr("Concepto"), tr("%")])
+        self.tbl_inc.verticalHeader().hide()
+        self.tbl_inc.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_inc.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self._llenar_incidencias(p.incidencias)
+        self.tbl_inc.itemChanged.connect(lambda _i: self._total_incidencias())
+        vl.addWidget(self.tbl_inc, 1)
+        hl = QHBoxLayout()
+        for texto, f in ((tr("Agregar fila"), self._fila_incidencia),
+                         (tr("Quitar fila"), self._quitar_incidencia),
+                         (tr("Valores UOCRA (Argentina)"), self._uocra)):
+            b = QPushButton(texto)
+            b.clicked.connect(f)
+            hl.addWidget(b)
+        hl.addStretch()
+        self.lbl_total_inc = QLabel("")
+        self.lbl_total_inc.setStyleSheet("font-weight:600;")
+        hl.addWidget(self.lbl_total_inc)
+        vl.addLayout(hl)
+        self._total_incidencias()
+        return w
+
+    def _llenar_incidencias(self, lista):
+        self.tbl_inc.blockSignals(True)
+        self.tbl_inc.setRowCount(0)
+        for n, x in lista:
+            r = self.tbl_inc.rowCount()
+            self.tbl_inc.insertRow(r)
+            self.tbl_inc.setItem(r, 0, QTableWidgetItem(tr(n)))
+            it = QTableWidgetItem(_num(x, 4))
+            it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.tbl_inc.setItem(r, 1, it)
+        self.tbl_inc.blockSignals(False)
+        if hasattr(self, 'lbl_total_inc'):
+            self._total_incidencias()
+
+    def _fila_incidencia(self):
+        r = self.tbl_inc.rowCount()
+        self.tbl_inc.insertRow(r)
+        self.tbl_inc.setItem(r, 0, QTableWidgetItem(""))
+        self.tbl_inc.setItem(r, 1, QTableWidgetItem("0"))
+        self.tbl_inc.editItem(self.tbl_inc.item(r, 0))
+
+    def _quitar_incidencia(self):
+        r = self.tbl_inc.currentRow()
+        if r >= 0:
+            self.tbl_inc.removeRow(r)
+            self._total_incidencias()
+
+    def _uocra(self):
+        self._llenar_incidencias(F.INCIDENCIAS_UOCRA)
+
+    def _leer_incidencias(self) -> list:
+        lista = []
+        for r in range(self.tbl_inc.rowCount()):
+            a, b = self.tbl_inc.item(r, 0), self.tbl_inc.item(r, 1)
+            nombre = (a.text() if a else '').strip()
+            x = parse_num_opt(b.text() if b else '')
+            if not nombre and x is None:
+                continue
+            if not nombre or x is None:
+                raise ValueError(tr("Revise la fila {n} de las cargas sociales: necesita "
+                                    "un concepto y un porcentaje.").format(n=r + 1))
+            lista.append([nombre, x])
+        return lista
+
+    def _total_incidencias(self):
+        try:
+            total = 100 + sum(x for _n, x in self._leer_incidencias())
+        except ValueError:
+            self.lbl_total_inc.setText("")
+            return
+        self.lbl_total_inc.setText(tr("Total {t} % · FSR {f}").format(
+            t=_num(total, 2), f=_num(total / 100, 4)))
+
     def parametros(self) -> F.ParametrosFSR:
-        datos = {}
+        if self.cmb_metodo.currentData() == F.METODO_INCIDENCIAS:
+            datos = self._p0.a_dict()     # conserva lo de México
+            datos['metodo'] = F.METODO_INCIDENCIAS
+            datos['incidencias'] = self._leer_incidencias()
+            return F.ParametrosFSR.de_dict(datos)
+        datos = {'metodo': F.METODO_MX,
+                 'incidencias': self._leer_incidencias_o_vacias()}
         for clave, (inp, pct) in self._inp.items():
             v = parse_num_opt(inp.text())
             if v is None:
@@ -139,6 +257,12 @@ class ParametrosFSRDialog(QDialog):
             raise ValueError(tr("La tabla de CEAV necesita al menos un tramo."))
         datos['ceav'] = tramos
         return F.ParametrosFSR.de_dict(datos)
+
+    def _leer_incidencias_o_vacias(self) -> list:
+        try:
+            return self._leer_incidencias()
+        except ValueError:
+            return [list(t) for t in F.INCIDENCIAS_UOCRA]
 
     def _guardar(self):
         conn = get_db()
@@ -329,6 +453,17 @@ class CuadrillaDialog(QDialog):
 
 def texto_desglose(r: dict, descripcion: str, salario_nominal: float) -> str:
     """El cálculo del FSR de una categoría, para leerlo o copiarlo."""
+    if r.get('metodo') == F.METODO_INCIDENCIAS:
+        lineas = [descripcion, '',
+                  tr("Salario nominal (Sn): {v}").format(v=f"{salario_nominal:,.2f}"),
+                  '', tr("Cargas sociales sobre el salario por tiempo trabajado:"),
+                  f"  {tr('Salarios por tiempo efectivamente trabajado')}: 100 %"]
+        lineas += [f"  {tr(n)}: {_num(x, 4)} % = {v:,.4f}" for n, x, v in r['cargas']]
+        lineas += ['',
+                   tr("Total: {v} %").format(v=_num(r['total_pct'], 4)),
+                   tr("FSR = total / 100 = {v}").format(v=f"{r['fsr']:.8f}"),
+                   tr("Salario real = Sn × FSR = {v}").format(v=f"{r['salario_real']:,.6f}")]
+        return '\n'.join(lineas)
     lineas = [descripcion, '',
               tr("Salario nominal (Sn): {v}").format(v=f"{salario_nominal:,.2f}"),
               tr("Días pagados (Tp): {v}").format(v=_num(r['tp'], 4)),
@@ -360,8 +495,8 @@ class CuadrillasTab(QWidget):
         vl = QVBoxLayout(self)
         vl.setContentsMargins(8, 8, 8, 8)
         vl.setSpacing(6)
-        hint = QLabel(tr("Categorías de mano de obra con factor de salario real (México) y "
-                         "cuadrillas que las combinan. Entran al ACU como mano de obra por "
+        hint = QLabel(tr("Categorías de mano de obra con factor de salario real (México, o "
+                         "cargas sociales en % como en Argentina) y cuadrillas que las combinan. Entran al ACU como mano de obra por "
                          "jornada: cantidad = cuadrilla / rendimiento. Si cambia un salario "
                          "o el FSR, se recalculan las cuadrillas y los ACU que las usan."))
         hint.setWordWrap(True)

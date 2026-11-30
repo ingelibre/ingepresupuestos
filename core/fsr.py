@@ -20,6 +20,12 @@ Es una estimación anualizada con prestaciones mínimas, no una liquidación
 SUA. Los parámetros de fábrica son los de 2026 y la prima de riesgo es una
 ilustrativa: cada empresa pone la de su registro patronal.
 
+Segundo método, «incidencias» (Sergio, Argentina, 30-11-2026): una lista
+de cargas sociales en % sobre el salario por tiempo efectivamente trabajado,
+que se SUMAN: FSR = 1 + Σ %/100 (la planilla UOCRA del CCT 76/75 da 235,64 %,
+FSR 2,3564). Sirve para cualquier país que lo calcule así; la de fábrica es
+la de Sergio (`INCIDENCIAS_UOCRA`) y cada empresa pone las suyas.
+
 Supuestos que salen de la hoja del usuario y no del reglamento (ver el
 informe de la #76): la cuota anual es la diaria por los días del año; la
 tasa CEAV se elige por SBC/UMA con límites superiores inclusivos, salvo SBC
@@ -48,6 +54,25 @@ RAMOS_SBC = (
 )
 
 
+# Cargas sociales sobre la mano de obra de la construcción en Argentina
+# (CCT UOCRA 76/75), tal como las mandó Sergio el 30-11-2026: (concepto, %).
+# El 100 % del salario por tiempo efectivamente trabajado es la base y no va
+# en la lista.
+INCIDENCIAS_UOCRA = (
+    (N_("Asistencia perfecta"), 18.00),
+    (N_("Salarios pagados por tiempo no trabajado"), 16.14),
+    (N_("Asignación por vestimenta"), 3.63),
+    (N_("Sueldo anual complementario (SAC)"), 11.41),
+    (N_("Fondo de cese laboral e indemnización por fallecimiento"), 16.82),
+    (N_("Contribuciones patronales y seguro de vida colectivo obligatorio"), 40.17),
+    (N_("A.R.T. Aseguradora de Riesgos del Trabajo"), 9.47),
+    (N_("Viáticos"), 20.00),
+)
+
+METODO_MX = 'mx'
+METODO_INCIDENCIAS = 'incidencias'
+
+
 @dataclass
 class ParametrosFSR:
     """Lo que entra en el FSR y es igual para todas las categorías de un
@@ -74,6 +99,10 @@ class ParametrosFSR:
     infonavit: float = 0.05
     ceav_un_sm: float = 0.0315          # SBC igual a un salario mínimo
     ceav: list = field(default_factory=lambda: [list(t) for t in CEAV_2026])
+    metodo: str = METODO_MX
+    # [[concepto, %]] del método «incidencias»; % en puntos (18.0 = 18 %).
+    incidencias: list = field(default_factory=lambda: [
+        [n, v] for n, v in INCIDENCIAS_UOCRA])
 
     def a_dict(self) -> dict:
         return asdict(self)
@@ -84,6 +113,16 @@ class ParametrosFSR:
         p = cls()
         for f in fields(cls):
             v = (datos or {}).get(f.name)
+            if f.name == 'metodo':
+                if v in (METODO_MX, METODO_INCIDENCIAS):
+                    p.metodo = v
+                continue
+            if f.name == 'incidencias':
+                try:
+                    p.incidencias = [[str(n), float(x)] for n, x in v]
+                except (TypeError, ValueError):
+                    pass
+                continue
             if f.name == 'ceav':
                 try:
                     tramos = [[float(a), float(b)] for a, b in v]
@@ -122,7 +161,17 @@ def tasa_ceav(sbc: float, p: ParametrosFSR) -> float:
                         "de {v} veces la UMA.").format(v=f"{veces:.4f}"))
 
 
+def total_incidencias(p: ParametrosFSR) -> float:
+    """Σ de las cargas sociales en % (sin el 100 % de la base)."""
+    return sum(x for _n, x in p.incidencias)
+
+
 def validar(p: ParametrosFSR):
+    if p.metodo == METODO_INCIDENCIAS:
+        if any(x < 0 for _n, x in p.incidencias):
+            raise ValueError(tr("Los porcentajes de las cargas sociales no pueden "
+                                "ser negativos."))
+        return
     if p.dias_anio <= 0:
         raise ValueError(tr("Los días del año deben ser mayores que cero."))
     if min(p.aguinaldo, p.vacaciones, p.prima_vacacional, p.descansos,
@@ -146,6 +195,8 @@ def calcular(salario_nominal: float, p: ParametrosFSR | None = None) -> dict:
     sn = float(salario_nominal or 0)
     if sn <= 0:
         raise ValueError(tr("El salario nominal debe ser mayor que cero."))
+    if p.metodo == METODO_INCIDENCIAS:
+        return calcular_incidencias(sn, p)
     tp, tl = dias_pagados(p), dias_laborados(p)
     sbc = min(sn * tp / p.dias_anio, p.tope_sbc_uma * p.uma)
     if sbc < p.salario_minimo:
@@ -168,6 +219,17 @@ def calcular(salario_nominal: float, p: ParametrosFSR | None = None) -> dict:
     return {'tp': tp, 'tl': tl, 'sbc': sbc, 'cuotas': cuotas,
             'cuota_diaria': diaria, 'cuota_anual': anual, 'ps': ps,
             'tasa_ceav': ceav, 'fsr': fsr, 'salario_real': sn * fsr}
+
+
+def calcular_incidencias(sn: float, p: ParametrosFSR) -> dict:
+    """Método «incidencias»: FSR = 1 + Σ %/100. Devuelve {metodo, cargas:
+    [(concepto, %, importe)], total_pct (con la base de 100), fsr,
+    salario_real}."""
+    cargas = [(n, x, sn * x / 100) for n, x in p.incidencias]
+    total = 100 + total_incidencias(p)
+    fsr = total / 100
+    return {'metodo': METODO_INCIDENCIAS, 'cargas': cargas, 'total_pct': total,
+            'fsr': fsr, 'salario_real': sn * fsr}
 
 
 def salario_real(salario_nominal: float, p: ParametrosFSR | None = None,
