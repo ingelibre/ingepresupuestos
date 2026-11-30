@@ -213,6 +213,8 @@ def _calcular_rubros_pie(conn, proyecto_id, cd):
     # —la de Insumos saltaba utilidad e impuesto y el informe PDF rotulaba
     # «IGV» en cualquier país— (issue #56). []: pie sin rubros activos.
     # El cálculo vive en `core.pie` (issue #3: estaba copiado cinco veces).
+    # Para un proyecto que existe NUNCA es None (`pie_efectivo` cae al pie
+    # simple), así que los generadores ya no llevan rama «sin pie» (3.2.8).
     from core.pie import pie_efectivo
     return pie_efectivo(conn, proyecto_id, cd)
 
@@ -2732,27 +2734,16 @@ def exportar_reporte_completo(proyecto_id):
         r += 1
 
     from core.pie import nombre_total
-    if rubros_pie is not None:
-        _fila_p('COSTO DIRECTO', totales['cd'])
-        for rub in rubros_pie:
-            is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
-            _fila_p(rub['nombre'].upper(), rub['valor'], bold=is_b)
-        # El total siempre, como el PDF (`_build_pie_rows`): el pie no trae
-        # una línea de total y sin ella la hoja terminaba en el impuesto
-        # mientras el «Son:» decía el total (issue #56).
-        _fila_p(nombre_total(proyecto), total_final)
-    else:
-        for lb, v in [
-            ('COSTO DIRECTO', totales['cd']),
-            (f"GASTOS GENERALES ({proyecto['gf_pct']}%)", totales['gf']),
-            (f"UTILIDAD ({proyecto['utilidad_pct']}%)", totales['utilidad']),
-            ('SUB TOTAL', totales['subtotal']),
-            (f"IGV ({proyecto['igv_pct']}%)", totales['igv']),
-            (nombre_total(proyecto), totales['total']),
-        ]:
-            _fila_p(lb, v)
+    _fila_p('COSTO DIRECTO', totales['cd'])
+    for rub in rubros_pie:
+        is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
+        _fila_p(rub['nombre'].upper(), rub['valor'], bold=is_b)
+    # El total siempre, como el PDF (`_build_pie_rows`): el pie no trae
+    # una línea de total y sin ella la hoja terminaba en el impuesto
+    # mientras el «Son:» decía el total (issue #56).
+    _fila_p(nombre_total(proyecto), total_final)
 
-    monto_final = totales['total'] if rubros_pie is None else total_final
+    monto_final = total_final
     ws_p.merge_cells(start_row=r + 1, start_column=1, end_row=r + 1, end_column=N)
     ws_p.cell(r + 1, 1, f"Son :   {monto_en_letras(monto_final, proyecto['moneda'])}").font = Font(name='Inter',bold=True, italic=True, size=11)
     _escribir_pie(ws_p, r + 2, pie)
@@ -2943,18 +2934,12 @@ def exportar_reporte_completo(proyecto_id):
             ws_i.cell(ri, c).border = _borde_total()
         ri += 1
 
-    if rubros_pie is not None:
-        _fila_i('COSTO DIRECTO', totales['cd'])
-        for rub in rubros_pie:
-            is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
-            _fila_i(rub['nombre'].upper(), rub['valor'], bold=is_b)
-        from core.pie import nombre_total
-        _fila_i(nombre_total(proyecto), total_final)
-    else:
-        for lb, v in [('COSTO DIRECTO', totales['cd']),
-                      (f"GG ({proyecto['gf_pct']}%)", totales['gf']),
-                      ('TOTAL', totales['total'])]:
-            _fila_i(lb, v)
+    _fila_i('COSTO DIRECTO', totales['cd'])
+    for rub in rubros_pie:
+        is_b = rub['tipo'] == 'subtotal' or rub['nombre'].upper().startswith('TOTAL')
+        _fila_i(rub['nombre'].upper(), rub['valor'], bold=is_b)
+    from core.pie import nombre_total
+    _fila_i(nombre_total(proyecto), total_final)
 
     ws_i.merge_cells(start_row=ri + 1, start_column=1, end_row=ri + 1, end_column=Ni)
     ws_i.cell(ri + 1, 1, f"Son :   {monto_en_letras(monto_final, proyecto['moneda'])}").font = Font(name='Inter',bold=True, italic=True, size=11)
@@ -3196,20 +3181,10 @@ def exportar_pdf(proyecto_id):
     col_t2 = [sum(col_p[:-1]), col_p[-1]]
 
     from core.pie import nombre_total
-    if rubros_pie is not None:
-        tot_rows = [['COSTO DIRECTO', _fmt(totales['cd'])]]
-        for rub in rubros_pie:
-            tot_rows.append([rub['nombre'].upper(), _fmt(rub['valor'])])
-        tot_rows.append([nombre_total(proyecto), _fmt(total_final)])
-    else:
-        tot_rows = [
-            ['COSTO DIRECTO',                             _fmt(totales['cd'])],
-            [f"GASTOS GENERALES ({proyecto['gf_pct']}%)", _fmt(totales['gf'])],
-            [f"UTILIDAD ({proyecto['utilidad_pct']}%)",   _fmt(totales['utilidad'])],
-            ['SUB TOTAL',                                 _fmt(totales['subtotal'])],
-            [f"IGV ({proyecto['igv_pct']}%)",             _fmt(totales['igv'])],
-            [nombre_total(proyecto),                      _fmt(totales['total'])],
-        ]
+    tot_rows = [['COSTO DIRECTO', _fmt(totales['cd'])]]
+    for rub in rubros_pie:
+        tot_rows.append([rub['nombre'].upper(), _fmt(rub['valor'])])
+    tot_rows.append([nombre_total(proyecto), _fmt(total_final)])
 
     t_tot = Table(tot_rows, colWidths=col_t2)
     ts_tot = TableStyle([
@@ -3231,7 +3206,7 @@ def exportar_pdf(proyecto_id):
     t_tot.setStyle(ts_tot)
     story.append(t_tot)
 
-    monto_final = totales['total'] if rubros_pie is None else total_final
+    monto_final = total_final
     story.append(Spacer(1, 0.2*cm))
     story.append(Paragraph(f"<b>Son :</b>   {monto_en_letras(monto_final, proyecto['moneda'])}", st_letras))
 
@@ -3416,18 +3391,11 @@ def exportar_pdf(proyecto_id):
     story.append(t_ins)
 
     story.append(Spacer(1, 0.1*cm))
-    if rubros_pie is not None:
-        tot_ins = [['COSTO DIRECTO', _fmt(totales['cd'])]]
-        for rub in rubros_pie:
-            tot_ins.append([rub['nombre'].upper(), _fmt(rub['valor'])])
-        from core.pie import nombre_total
-        tot_ins.append([nombre_total(proyecto), _fmt(total_final)])
-    else:
-        tot_ins = [
-            ['COSTO DIRECTO', _fmt(totales['cd'])],
-            [f"GG ({proyecto['gf_pct']}%)", _fmt(totales['gf'])],
-            ['TOTAL', _fmt(totales['total'])],
-        ]
+    tot_ins = [['COSTO DIRECTO', _fmt(totales['cd'])]]
+    for rub in rubros_pie:
+        tot_ins.append([rub['nombre'].upper(), _fmt(rub['valor'])])
+    from core.pie import nombre_total
+    tot_ins.append([nombre_total(proyecto), _fmt(total_final)])
 
     col_ti = [sum(col_ins[:-1]), col_ins[-1]]
     t_ti = Table(tot_ins, colWidths=col_ti)
@@ -3558,125 +3526,103 @@ def exportar_pdf(proyecto_id):
     # Columnas: Descripción · Unidad · % Participación · Cantidad · Precio · Total
     col_gg = [6.0*cm, 1.4*cm, 2.6*cm, 1.8*cm, 2.0*cm, 2.6*cm]
 
-    if rubros_pie is not None:
-        for rub in rubros_pie:
-            if rub['tipo'] in ('subtotal', 'pct_cd', 'pct_sub', 'pct_util'):
-                is_bold = rub['tipo'] == 'subtotal' or 'TOTAL' in rub['nombre'].upper()
-                resumen = [[rub['nombre'].upper(), _fmt(rub['valor'])]]
-                t_r = Table(resumen, colWidths=col_gg2)
-                t_r.setStyle(TableStyle([
-                    ('FONTNAME',      (0, 0), (-1, -1), 'Inter-Bold' if is_bold else 'Inter'),
-                    ('FONTSIZE',      (0, 0), (-1, -1), 9),
-                    ('GRID',          (0, 0), (-1, -1), 0.3, C_GREY),
-                    ('LINEABOVE',     (0, 0), (-1, 0), 0.5, C_BLACK),
-                    ('ALIGN',         (0, 0), (0, -1), 'RIGHT'),
-                    ('ALIGN',         (1, 0), (1, -1), 'RIGHT'),
-                    ('TOPPADDING',    (0, 0), (-1, -1), 3),
-                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-                ]))
-                story.append(t_r)
-                story.append(Spacer(1, 0.1*cm))
-                continue
-
-            gg_items = conn.execute(
-                "SELECT * FROM gastos_generales WHERE proyecto_id=? AND rubro=? ORDER BY orden",
-                (proyecto_id, rub['codigo'])
-            ).fetchall()
-
-            gg_data = []
-            gg_data.append([rub['nombre'].upper(), '', '', '', '', ''])
-            if gg_items:
-                gg_data.append(['Descripción', 'Unidad', '% Participación',
-                                'Cantidad', 'Precio', 'Total'])
-                grupo_rows = []
-                for item in gg_items:
-                    if item['tipo'] not in ('grupo', 'item'):
-                        continue   # filas 'manual' no se listan en el detalle
-                    if item['tipo'] == 'grupo':
-                        grupo_rows.append(len(gg_data))
-                        gg_data.append([item['descripcion'], '', '', '', '', ''])
-                    else:
-                        pctp = item['pct_participacion'] if item['pct_participacion'] is not None else 100
-                        cant = item['cantidad'] or 0
-                        pr_  = item['precio']   or 0
-                        total = cant * (pctp / 100) * pr_
-                        gg_data.append([
-                            item['descripcion'] or '',
-                            item['unidad'] or '',
-                            _fmt(pctp),
-                            _fmt(cant) if cant else '',
-                            _fmt(pr_),
-                            _fmt(total)
-                        ])
-            else:
-                gg_data.append(['(sin detalle — valor calculado)', '', '', '', '', _fmt(rub['valor'])])
-                grupo_rows = []
-
-            subtot_gg_idx = len(gg_data)
-            gg_data.append([rub['nombre'].upper(), '', '', '', '', _fmt(rub['valor'])])
-
-            t_gg = Table(gg_data, colWidths=col_gg)
-            ts_gg = TableStyle([
+    for rub in rubros_pie:
+        if rub['tipo'] in ('subtotal', 'pct_cd', 'pct_sub', 'pct_util'):
+            is_bold = rub['tipo'] == 'subtotal' or 'TOTAL' in rub['nombre'].upper()
+            resumen = [[rub['nombre'].upper(), _fmt(rub['valor'])]]
+            t_r = Table(resumen, colWidths=col_gg2)
+            t_r.setStyle(TableStyle([
+                ('FONTNAME',      (0, 0), (-1, -1), 'Inter-Bold' if is_bold else 'Inter'),
                 ('FONTSIZE',      (0, 0), (-1, -1), 9),
-                ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING',    (0, 0), (-1, -1), 1),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
-                ('ALIGN',         (2, 1), (-1, -1), 'RIGHT'),
-                ('ALIGN',         (1, 1), (1, -1),  'CENTER'),
-                ('LEFTPADDING',   (0, 0), (0, -1),  3),
-                # Fila 0: encabezado rubro
-                ('FONTNAME',      (0, 0), (-1, 0), 'Inter-Bold'),
-                ('LINEABOVE',     (0, 0), (-1, 0), 1,   C_BLACK),
-                ('LINEBELOW',     (0, 0), (-1, 0), 0.5, C_BLACK),
-                ('SPAN',          (0, 0), (-1, 0)),
-                # Fila 1: cabecera columnas
-                ('FONTNAME',      (0, 1), (-1, 1), 'Inter-BoldItalic'),
-                ('LINEBELOW',     (0, 1), (-1, 1), 1, C_BLACK),
-                ('GRID',          (0, 1), (-1, -2), 0.3, C_GREY),
-                # Última fila: subtotal
-                ('FONTNAME',      (0, subtot_gg_idx), (-1, subtot_gg_idx), 'Inter-Bold'),
-                ('LINEABOVE',     (0, subtot_gg_idx), (-1, subtot_gg_idx), 0.5, C_BLACK),
-                ('LINEBELOW',     (0, subtot_gg_idx), (-1, subtot_gg_idx), 1,   C_BLACK),
-                ('SPAN',          (0, subtot_gg_idx), (-2, subtot_gg_idx)),
-                ('ALIGN',         (0, subtot_gg_idx), (-2, subtot_gg_idx), 'RIGHT'),
-                ('GRID',          (0, subtot_gg_idx), (-1, subtot_gg_idx), 0.3, C_GREY),
-                ('BOX',           (0, 0), (-1, -1), 0.5, C_BLACK),
-            ])
-            for gidx in (grupo_rows if gg_items else []):
-                ts_gg.add('FONTNAME',  (0, gidx), (0, gidx), 'Inter-Bold')
-                ts_gg.add('LINEABOVE', (0, gidx), (-1, gidx), 0.3, C_GREY)
-                ts_gg.add('SPAN',      (0, gidx), (-1, gidx))
-            t_gg.setStyle(ts_gg)
-            story.append(t_gg)
-            story.append(Spacer(1, 0.3*cm))
-    else:
-        gg_simple = [
-            [f"GASTOS GENERALES ({proyecto['gf_pct']}% del CD)", '', '', '', '', _fmt(totales['gf'])],
-            [f"UTILIDAD ({proyecto['utilidad_pct']}% del CD)",   '', '', '', '', _fmt(totales['utilidad'])],
-        ]
-        t_ggs = Table(gg_simple, colWidths=col_gg)
-        t_ggs.setStyle(TableStyle([
-            ('FONTSIZE', (0, 0), (-1, -1), 9),
-            ('GRID',     (0, 0), (-1, -1), 0.3, C_GREY),
-            ('SPAN',     (0, 0), (-2, 0)),
-            ('SPAN',     (0, 1), (-2, 1)),
-            ('ALIGN',    (-1, 0), (-1, -1),  'RIGHT'),
-        ]))
-        story.append(t_ggs)
+                ('GRID',          (0, 0), (-1, -1), 0.3, C_GREY),
+                ('LINEABOVE',     (0, 0), (-1, 0), 0.5, C_BLACK),
+                ('ALIGN',         (0, 0), (0, -1), 'RIGHT'),
+                ('ALIGN',         (1, 0), (1, -1), 'RIGHT'),
+                ('TOPPADDING',    (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]))
+            story.append(t_r)
+            story.append(Spacer(1, 0.1*cm))
+            continue
+
+        gg_items = conn.execute(
+            "SELECT * FROM gastos_generales WHERE proyecto_id=? AND rubro=? ORDER BY orden",
+            (proyecto_id, rub['codigo'])
+        ).fetchall()
+
+        gg_data = []
+        gg_data.append([rub['nombre'].upper(), '', '', '', '', ''])
+        if gg_items:
+            gg_data.append(['Descripción', 'Unidad', '% Participación',
+                            'Cantidad', 'Precio', 'Total'])
+            grupo_rows = []
+            for item in gg_items:
+                if item['tipo'] not in ('grupo', 'item'):
+                    continue   # filas 'manual' no se listan en el detalle
+                if item['tipo'] == 'grupo':
+                    grupo_rows.append(len(gg_data))
+                    gg_data.append([item['descripcion'], '', '', '', '', ''])
+                else:
+                    pctp = item['pct_participacion'] if item['pct_participacion'] is not None else 100
+                    cant = item['cantidad'] or 0
+                    pr_  = item['precio']   or 0
+                    total = cant * (pctp / 100) * pr_
+                    gg_data.append([
+                        item['descripcion'] or '',
+                        item['unidad'] or '',
+                        _fmt(pctp),
+                        _fmt(cant) if cant else '',
+                        _fmt(pr_),
+                        _fmt(total)
+                    ])
+        else:
+            gg_data.append(['(sin detalle — valor calculado)', '', '', '', '', _fmt(rub['valor'])])
+            grupo_rows = []
+
+        subtot_gg_idx = len(gg_data)
+        gg_data.append([rub['nombre'].upper(), '', '', '', '', _fmt(rub['valor'])])
+
+        t_gg = Table(gg_data, colWidths=col_gg)
+        ts_gg = TableStyle([
+            ('FONTSIZE',      (0, 0), (-1, -1), 9),
+            ('VALIGN',        (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING',    (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+            ('ALIGN',         (2, 1), (-1, -1), 'RIGHT'),
+            ('ALIGN',         (1, 1), (1, -1),  'CENTER'),
+            ('LEFTPADDING',   (0, 0), (0, -1),  3),
+            # Fila 0: encabezado rubro
+            ('FONTNAME',      (0, 0), (-1, 0), 'Inter-Bold'),
+            ('LINEABOVE',     (0, 0), (-1, 0), 1,   C_BLACK),
+            ('LINEBELOW',     (0, 0), (-1, 0), 0.5, C_BLACK),
+            ('SPAN',          (0, 0), (-1, 0)),
+            # Fila 1: cabecera columnas
+            ('FONTNAME',      (0, 1), (-1, 1), 'Inter-BoldItalic'),
+            ('LINEBELOW',     (0, 1), (-1, 1), 1, C_BLACK),
+            ('GRID',          (0, 1), (-1, -2), 0.3, C_GREY),
+            # Última fila: subtotal
+            ('FONTNAME',      (0, subtot_gg_idx), (-1, subtot_gg_idx), 'Inter-Bold'),
+            ('LINEABOVE',     (0, subtot_gg_idx), (-1, subtot_gg_idx), 0.5, C_BLACK),
+            ('LINEBELOW',     (0, subtot_gg_idx), (-1, subtot_gg_idx), 1,   C_BLACK),
+            ('SPAN',          (0, subtot_gg_idx), (-2, subtot_gg_idx)),
+            ('ALIGN',         (0, subtot_gg_idx), (-2, subtot_gg_idx), 'RIGHT'),
+            ('GRID',          (0, subtot_gg_idx), (-1, subtot_gg_idx), 0.3, C_GREY),
+            ('BOX',           (0, 0), (-1, -1), 0.5, C_BLACK),
+        ])
+        for gidx in (grupo_rows if gg_items else []):
+            ts_gg.add('FONTNAME',  (0, gidx), (0, gidx), 'Inter-Bold')
+            ts_gg.add('LINEABOVE', (0, gidx), (-1, gidx), 0.3, C_GREY)
+            ts_gg.add('SPAN',      (0, gidx), (-1, gidx))
+        t_gg.setStyle(ts_gg)
+        story.append(t_gg)
+        story.append(Spacer(1, 0.3*cm))
 
     story.append(Spacer(1, 0.3*cm))
-    if rubros_pie is not None:
-        res_gg = [['TOTAL COSTO DIRECTO', _fmt(totales['cd'])]]
-        for rub in rubros_pie:
-            if rub['tipo'] == 'subtotal':
-                res_gg.append([rub['nombre'].upper(), _fmt(rub['valor'])])
-        res_gg.append([nombre_total(proyecto, 'MONTO TOTAL PRESUPUESTO'), _fmt(monto_final)])
-    else:
-        res_gg = [
-            ['TOTAL COSTO DIRECTO',       _fmt(totales['cd'])],
-            ['TOTAL COSTOS INDIRECTOS',   _fmt(totales['total'] - totales['cd'])],
-            [nombre_total(proyecto, 'MONTO TOTAL PRESUPUESTO'), _fmt(totales['total'])],
-        ]
+    res_gg = [['TOTAL COSTO DIRECTO', _fmt(totales['cd'])]]
+    for rub in rubros_pie:
+        if rub['tipo'] == 'subtotal':
+            res_gg.append([rub['nombre'].upper(), _fmt(rub['valor'])])
+    res_gg.append([nombre_total(proyecto, 'MONTO TOTAL PRESUPUESTO'), _fmt(monto_final)])
     t_res = Table(res_gg, colWidths=col_gg2)
     ts_res = TableStyle([
         ('FONTNAME',      (0, 0), (-1, -1), 'Inter-Bold'),

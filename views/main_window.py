@@ -323,7 +323,7 @@ class _CustomTitleBar(QFrame):
             if is_close:
                 b.setStyleSheet(
                     "QToolButton { background:#3C4A5E; color:#E8EBF0;"
-                    " border:none; border-radius:12px; font-size:11px;"
+                    " border:none; border-radius:12px; font-size:15px;"
                     " font-weight:700; padding:0; margin:0; }"
                     "QToolButton:hover { background:#C6262E; color:white; }"
                 )
@@ -338,7 +338,7 @@ class _CustomTitleBar(QFrame):
             return b
         mn  = _gnome("—")
         mx  = _gnome("□")
-        cls = _gnome("✕", is_close=True)
+        cls = _gnome("×", is_close=True)
         return mn, mx, cls
 
     def _buttons_win(self):
@@ -351,7 +351,7 @@ class _CustomTitleBar(QFrame):
             if is_close:
                 b.setStyleSheet(
                     "QToolButton { background:transparent; color:#E8EBF0;"
-                    " border:none; font-size:13px; padding:0; margin:0; }"
+                    " border:none; font-size:17px; padding:0; margin:0; }"
                     f"QToolButton:hover {{ background:{hover_bg}; color:white; }}"
                 )
             else:
@@ -363,7 +363,7 @@ class _CustomTitleBar(QFrame):
             return b
         mn  = _win("—", "#3C4A5E")
         mx  = _win("□", "#3C4A5E")
-        cls = _win("✕", "#C6262E", is_close=True)
+        cls = _win("×", "#C6262E", is_close=True)
         return mn, mx, cls
 
     def actualizar_titulo(self):

@@ -5,7 +5,7 @@
 """Enter en «Agregar partida» agrega la partida en vez de cerrar la ventana.
 
 Un usuario (29-11-2026): «si presiono enter, la ventana se cierra y no queda
-agregada la partida». Enter pulsaba el primer botón «autoDefault» (✕ o una
+agregada la partida». Enter pulsaba el primer botón «autoDefault» (× o una
 pestaña). Usa una COPIA temporal del seed, en `offscreen`.
 """
 import os

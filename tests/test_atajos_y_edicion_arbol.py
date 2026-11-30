@@ -279,6 +279,48 @@ def test_configuracion_elige_el_perfil():
     c.deleteLater()
 
 
+def test_configuracion_muestra_los_atajos_del_perfil_elegido():
+    """Configuración ▸ Atajos sigue al combo y sale de core/atajos.py (3.2.8)."""
+    from PySide6.QtWidgets import QLabel
+    from views.configuracion_view import ConfiguracionView
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    c = ConfiguracionView()
+
+    def _filas():
+        teclas = [l.text() for l in c._atajos_cuerpo.findChildren(QLabel, 'atajo_tecla')]
+        descs = [l.text() for l in c._atajos_cuerpo.findChildren(QLabel, 'atajo_desc')]
+        return list(zip(teclas, descs))
+
+    esperado = atajos.filas_generales() + atajos.filas_arbol(atajos.PREDETERMINADO)
+    assert _filas() == esperado
+    # Comunes a todos los perfiles: Ctrl+B y F6–F11.
+    assert dict(_filas())['Ctrl+B'] == 'Buscar en el presupuesto'
+    assert all(f'F{n}' in dict(_filas()) for n in range(6, 12))
+    cmb = c.cmb_perfil_atajos
+    cmb.setCurrentIndex(cmb.findData('s10'))
+    QApplication.processEvents()
+    filas = dict(_filas())
+    assert filas['Ctrl+T'] == 'Insertar título al mismo nivel'
+    assert 'Ctrl+Ins' not in filas and 'Ctrl+Insert' not in filas
+    assert _filas() == atajos.filas_generales() + atajos.filas_arbol('s10')
+    perfil = c._atajos_cuerpo.findChildren(QLabel, 'perfil_atajos')
+    assert perfil and 'Clásico B' in perfil[0].text()
+    cmb.setCurrentIndex(cmb.findData('powercost'))
+    QApplication.processEvents()
+    assert 'Ctrl+E / F2' in dict(_filas())
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    c.deleteLater()
+
+
+def test_f1_y_configuracion_usan_las_mismas_filas():
+    v = _vista()
+    atajos.set_perfil('s10')
+    v._aplicar_perfil_atajos()
+    assert v._atajos_arbol_filas() == atajos.filas_arbol('s10')
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    v._aplicar_perfil_atajos()
+
+
 def test_titulo_al_mismo_nivel_y_subtitulo():
     v = _vista()
     _seleccionar(v, _id_de('02.01'))           # subtítulo dentro de 02

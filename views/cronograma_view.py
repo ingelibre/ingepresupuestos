@@ -198,7 +198,7 @@ class CronogramaView(QWidget):
         self._lbl_plazo.setToolTip(_tip_plazo)
         bar_hl.addWidget(self._lbl_plazo)
         if self._on_editar is not None:
-            btn_edit_plazo = QPushButton(tr("✏ Editar plazo"))
+            btn_edit_plazo = QPushButton(tr("Editar plazo"))
             btn_edit_plazo.setCursor(Qt.PointingHandCursor)
             btn_edit_plazo.setToolTip(_tip_plazo)
             btn_edit_plazo.setStyleSheet(
@@ -522,7 +522,7 @@ class CronogramaView(QWidget):
         elif pre <= plazo:
             cuerpo = (extra + tr("\n\nDuración programada: {post} días\n"
                                 "Plazo del proyecto: {plazo} días\n"
-                                "✔ Encaja dentro del plazo (no se ajustó).").format(post=post, plazo=plazo))
+                                "✓ Encaja dentro del plazo (no se ajustó).").format(post=post, plazo=plazo))
         else:
             pct = round((1 - factor) * 100, 1)
             cuerpo = (extra + tr("\n\nLa ruta crítica original ocupaba {pre} días, "
@@ -1707,7 +1707,7 @@ class GanttWidget(QWidget):
         tb_hl.addWidget(self._lbl_zoom)
 
         # Botón "Ajustar" — calcula DAY_W para que el proyecto entero quepa
-        btn_fit = QPushButton(tr("⤢ Ajustar"))
+        btn_fit = QPushButton(tr("Ajustar"))
         btn_fit.setFixedHeight(22)
         btn_fit.setCursor(Qt.PointingHandCursor)
         _set_tt(btn_fit, tr("Calcular zoom para que el proyecto completo entre en pantalla"))
@@ -2817,7 +2817,7 @@ class GanttWidget(QWidget):
         act_col = menu.addAction(tr("🎨 Color de barra…") + marca)
         act_col.triggered.connect(lambda: self._elegir_color_barra(pid))
         if cur_color:
-            act_clr = menu.addAction(tr("✕ Quitar color personalizado"))
+            act_clr = menu.addAction(tr("× Quitar color personalizado"))
             act_clr.triggered.connect(lambda: self._set_color_barra(pid, ''))
         menu.exec(global_pos)
 
@@ -5888,7 +5888,7 @@ class GanttWidget(QWidget):
                                         lag=0, pct=0, tgt_pct=0)
             )
         menu.addSeparator()
-        act_del = menu.addAction(tr("✕ Eliminar dependencia"))
+        act_del = menu.addAction(tr("× Eliminar dependencia"))
         act_del.triggered.connect(lambda: self._remove_dep(source_pid, target_pid))
         menu.exec(global_pos)
 

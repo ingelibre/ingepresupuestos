@@ -117,6 +117,76 @@ def test_en_el_ancho_minimo_del_donut_cada_monto_va_en_una_linea():
     assert W < 260
 
 
+# ── Glifos de botones fuera de la barra (3.2.8) ─────────────────────────────
+# Emojis: los dibuja la fuente de color del sistema, no Inter; quedan fuera
+# de esta vigilancia (son otra discusión). «▾» sigue en los menús del topbar
+# a la espera de que Marco decida su reemplazo (⌄ U+2304 sí está en Inter).
+_EMOJI_BMP = set('✨⏳⤴\ufe0f')
+_TOLERADOS = {'▾'}
+
+
+def _glifo_ajeno(ch: str, inter) -> bool:
+    if ch.isspace() or ord(ch) >= 0x1F000 or ch in _EMOJI_BMP or ch in _TOLERADOS:
+        return False
+    return any(r.glyphIndexesForString(ch) == [0] for r in inter)
+
+
+def test_ningun_boton_de_las_vistas_usa_un_glifo_ajeno_a_inter():
+    """Lectura estática de views/ y widgets/: el texto literal de cada
+    QPushButton/QToolButton solo lleva caracteres que Inter dibuja."""
+    import ast
+    import glob
+    inter = _inter()
+    malos = []
+    for f in sorted(glob.glob(os.path.join(RAIZ, 'views', '*.py'))
+                    + glob.glob(os.path.join(RAIZ, 'widgets', '*.py'))):
+        arbol = ast.parse(open(f, encoding='utf-8').read())
+        for n in ast.walk(arbol):
+            if not (isinstance(n, ast.Call) and n.args):
+                continue
+            fn = n.func
+            nombre = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, 'id', '')
+            if nombre not in ('QPushButton', 'QToolButton'):
+                continue
+            for c in ast.walk(n.args[0]):
+                if isinstance(c, ast.Constant) and isinstance(c.value, str):
+                    feos = {ch for ch in c.value if _glifo_ajeno(ch, inter)}
+                    if feos:
+                        malos.append(f"{os.path.basename(f)}:{n.lineno} {''.join(feos)}")
+    assert not malos, malos
+
+
+def test_los_botones_del_proyecto_dibujan_con_inter():
+    """En vivo: todos los botones de la vista de proyecto (pie, Especificaciones,
+    Memoria, panel de IA, deshacer/rehacer, globo de Tuxia)."""
+    v = _vista()
+    v.cargar_pie()
+    inter = _inter()
+    malos = {b.text() for b in v.findChildren(QAbstractButton)
+             if any(_glifo_ajeno(ch, inter) for ch in b.text())}
+    assert not malos, malos
+    # Deshacer / Rehacer: ↺ ↻ (Inter), no ↶ ↷.
+    textos = {b.text() for b in v.findChildren(QAbstractButton)}
+    assert {'↺', '↻'} <= textos, textos
+    # La línea del pie se borra con «×».
+    assert '×' in textos
+
+
+def test_alineacion_de_especificaciones_y_memoria_con_iconos():
+    from views.proyecto_view import _ALINEACIONES_TEXTO
+    v = _vista()
+    tips = {tr_ for _i, tr_, _a in _ALINEACIONES_TEXTO}
+    botones = [b for b in v.findChildren(QAbstractButton) if b.toolTip() in tips]
+    # Cuatro en Especificaciones y cuatro en Memoria descriptiva.
+    assert len(botones) == 8, [b.toolTip() for b in botones]
+    for b in botones:
+        assert b.text() == '' and not b.icon().isNull(), b.toolTip()
+        img = b.icon().pixmap(16, 16).toImage()
+        tinta = sum(1 for x in range(img.width()) for y in range(img.height())
+                    if img.pixelColor(x, y).alpha() > 100)
+        assert tinta >= 20, (b.toolTip(), tinta)
+
+
 def teardown_module(_m):
     try:
         os.remove(_tmpdb)

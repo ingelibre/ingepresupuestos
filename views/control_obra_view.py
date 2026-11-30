@@ -3760,7 +3760,7 @@ class _AlmacenPanel(QWidget):
         co = _co_editable(self._proy)
         m = QMenu(self)
         # Registrar una nueva entrada (cantidad + fecha) desde el clic derecho.
-        a_new = m.addAction(tr("＋ Registrar ingreso…"))
+        a_new = m.addAction(tr("+ Registrar ingreso…"))
         a_new.setEnabled(self._rid_sel is not None and co)
         a_ed = a_del = a_go = None
         if ing_id and co:
@@ -4438,7 +4438,7 @@ class _CurvaSRealPanel(QWidget):
         self.tbl.show(); self.tbl_total.show(); self.lbl_vacio.hide()
         for f in filas:
             self._fila_curva(f)
-        self._fila_curva(None, idx=len(filas) + 1)    # «＋ nuevo período» al final
+        self._fila_curva(None, idx=len(filas) + 1)    # «+ nuevo período» al final
         self._fila_total(filas)                       # sumatoria CONGELADA abajo
         self._loading = False
         self._ajustar_columnas()
@@ -4473,7 +4473,7 @@ class _CurvaSRealPanel(QWidget):
         nuevo = r is None
         idx = idx if nuevo else r['idx']
         if nuevo:
-            cells = [(CC_NUM, str(idx)), (CC_PER, tr("＋ nuevo período"))]
+            cells = [(CC_NUM, str(idx)), (CC_PER, tr("+ nuevo período"))]
             cells += [(c, "") for c in range(CC_P_MON, CC_DESV + 1)]
             desv = None
         else:
@@ -4643,7 +4643,7 @@ class _RequerimientosPanel(QWidget):
             " background:transparent; border:none;")
         selrow.addWidget(ll)
         # Pista de la acción, en la misma fila (antes de «Agrupar»).
-        hint_top = QLabel(tr("⇢ arrástralo al requerimiento o doble clic"))
+        hint_top = QLabel(tr("→ arrástralo al requerimiento o doble clic"))
         hint_top.setStyleSheet(
             f"color:{ORANGE}; font-size:10px; font-weight:600; padding:2px 7px;"
             f" background:{SELECT_BG}; border:1px solid {ORANGE}; border-radius:5px;")

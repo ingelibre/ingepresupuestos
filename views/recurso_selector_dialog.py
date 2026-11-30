@@ -123,7 +123,7 @@ class RecursoSelectorDialog(QDialog):
         btn_can.clicked.connect(self.reject)
         btns.addWidget(btn_can)
 
-        self.btn_agregar = QPushButton(tr("✚  Agregar al ACU"))
+        self.btn_agregar = QPushButton(tr("+  Agregar al ACU"))
         self.btn_agregar.setFixedHeight(32)
         self.btn_agregar.setStyleSheet(
             "background:#485a6c; color:white; border:none;"
@@ -158,13 +158,13 @@ class RecursoSelectorDialog(QDialog):
 
         # Sin ancho fijo: con 70/80 px y el padding del QSS global el texto
         # salía entrecortado (Marco, 8 sep 2026). Alto del combo de al lado.
-        btn_all = QPushButton(tr("☑ Todos"))
+        btn_all = QPushButton(tr("Todos"))
         btn_all.setFixedHeight(32)
         btn_all.setStyleSheet("QPushButton { font-size:11px; padding:0 10px; min-height:0; }")
         btn_all.clicked.connect(self._marcar_todos)
         hl.addWidget(btn_all)
 
-        btn_none = QPushButton(tr("☐ Ninguno"))
+        btn_none = QPushButton(tr("Ninguno"))
         btn_none.setFixedHeight(32)
         btn_none.setStyleSheet("QPushButton { font-size:11px; padding:0 10px; min-height:0; }")
         btn_none.clicked.connect(self._desmarcar_todos)
@@ -561,8 +561,8 @@ class RecursoSelectorDialog(QDialog):
                 " background:#E9ECEF; border-radius:4px; padding:2px 10px;"
             )
         else:
-            self.lbl_sel.setText(tr("✔  {n} recursos seleccionados").format(n=n) if n > 1
-                                 else tr("✔  {n} recurso seleccionado").format(n=n))
+            self.lbl_sel.setText(tr("✓  {n} recursos seleccionados").format(n=n) if n > 1
+                                 else tr("✓  {n} recurso seleccionado").format(n=n))
             self.lbl_sel.setStyleSheet(
                 "color:#0F5132; font-size:11px; font-weight:600;"
                 " background:#D1E7DD; border-radius:4px; padding:2px 10px;"

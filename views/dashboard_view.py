@@ -1061,7 +1061,7 @@ class _PillDropdown(QPushButton):
     def _refresh(self):
         if self._data:
             label = next((l for l, d in self._options if d == self._data), self._placeholder)
-            self.setText(f"  {label}  ✕  ")
+            self.setText(f"  {label}  ×  ")
             self.setStyleSheet(
                 f"QPushButton {{ border:1.5px solid {BLUE_500}; color:{BLUE_700};"
                 f" border-radius:14px; font-size:11px; font-weight:600;"
@@ -1164,8 +1164,8 @@ class _SegmentedToggle(QFrame):
         hl.setSpacing(0)
 
         from utils.i18n import tr as _tr
-        self._btn_m = QPushButton("⊞  " + _tr("Mosaico"))
-        self._btn_l = QPushButton("☰  " + _tr("Lista"))
+        self._btn_m = QPushButton(_tr("Mosaico"))
+        self._btn_l = QPushButton(_tr("Lista"))
         for btn in (self._btn_m, self._btn_l):
             btn.setFixedHeight(32)
             btn.setCheckable(True)

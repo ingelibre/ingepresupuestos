@@ -911,65 +911,86 @@ class ConfiguracionView(QWidget):
         nota.setStyleSheet(_NOTE_SS)
         vl.addWidget(nota)
 
-        _ATAJOS = [
-            ("Ctrl+N", tr("Nuevo Proyecto")),
-            ("Ctrl+O", tr("Abrir")),
-            ("Ctrl+P", tr("Imprimir")),
-            ("Ctrl+S", tr("Guardar (notas/memoria)")),
-            ("Ctrl+F", tr("Buscar partida")),
-            ("Ctrl+Z", tr("Deshacer")),
-            ("Ctrl+Y", tr("Rehacer")),
-            ("Ctrl+H", tr("Buscar y reemplazar")),
-            ("Ctrl+R", tr("Centro de Reportes")),
-            ("F5", tr("Recalcular")),
-            ("F2", tr("Editar partida")),
-            ("F1", tr("Atajos de teclado")),
-            ("Ins", tr("Agregar partida")),
-            ("Ctrl+Ins", tr("Agregar título")),
-            ("Ctrl+D", tr("Duplicar")),
-            ("Del", tr("Eliminar")),
-            ("Ctrl+C", tr("Copiar")),
-            ("Ctrl+V", tr("Pegar")),
-            ("Ctrl+X", tr("Cortar")),
-            ("Alt+Up", tr("Subir")),
-            ("Alt+Down", tr("Bajar")),
-            ("Alt+Right", tr("Bajar nivel")),
-            ("Alt+Left", tr("Subir nivel")),
-            ("Ctrl+Home", tr("Ir a primera partida")),
-            ("Ctrl+End", tr("Ir a última partida")),
-            ("Esc", tr("Deseleccionar")),
+        # Las filas salen de core/atajos.py — la misma fuente que F1 — y se
+        # rehacen al cambiar el perfil en Apariencia (antes era una lista fija).
+        self._atajos_cuerpo = QWidget()
+        self._atajos_cuerpo.setStyleSheet("background:transparent;")
+        self._atajos_cuerpo_vl = QVBoxLayout(self._atajos_cuerpo)
+        self._atajos_cuerpo_vl.setContentsMargins(0, 0, 0, 0)
+        self._atajos_cuerpo_vl.setSpacing(8)
+        vl.addWidget(self._atajos_cuerpo)
+        cmb = getattr(self, 'cmb_perfil_atajos', None)
+        if cmb is not None:
+            cmb.currentIndexChanged.connect(
+                lambda _i: self._refrescar_atajos(cmb.currentData()))
+            self._refrescar_atajos(cmb.currentData())
+        else:
+            self._refrescar_atajos(None)
+        return card
+
+    def _refrescar_atajos(self, perfil: str | None) -> None:
+        """Rehace la lista de atajos de la tarjeta con `perfil`."""
+        from core import atajos as _at
+        lay = self._atajos_cuerpo_vl
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        self._atajos_perfil_mostrado = perfil
+        lbl_p = QLabel(tr("Perfil de atajos: <b>{perfil}</b> — se cambia en "
+                          "Configuración ▸ Apariencia.").format(
+            perfil=_at.nombre(perfil)))
+        lbl_p.setObjectName("perfil_atajos")
+        lbl_p.setWordWrap(True)
+        lbl_p.setStyleSheet(f"color:{SLATE_700}; font-size:11px;"
+                            f" background:transparent; border:none;")
+        lay.addWidget(lbl_p)
+        secciones = [
+            (tr('Generales'), _at.filas_generales()),
+            (tr('Árbol de partidas — perfil {perfil}').format(
+                perfil=_at.nombre(perfil)), _at.filas_arbol(perfil)),
         ]
-
-        grid = QHBoxLayout()
-        grid.setSpacing(24)
-
-        col_size = 8
-        for col_start in range(0, len(_ATAJOS), col_size):
-            col_vl = QVBoxLayout()
+        cols = QWidget()
+        cols.setStyleSheet("background:transparent;")
+        hl = QHBoxLayout(cols)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(24)
+        for seccion, filas in secciones:
+            col = QWidget()
+            col.setStyleSheet("background:transparent;")
+            col_vl = QVBoxLayout(col)
+            col_vl.setContentsMargins(0, 0, 0, 0)
             col_vl.setSpacing(4)
-            for key, desc in _ATAJOS[col_start:col_start + col_size]:
+            lbl_s = QLabel(seccion)
+            lbl_s.setWordWrap(True)
+            lbl_s.setStyleSheet(f"color:{SLATE_700}; font-size:12px; font-weight:700;"
+                                f" background:transparent; border:none;")
+            col_vl.addWidget(lbl_s)
+            for key, desc in filas:
                 row_hl = QHBoxLayout()
                 row_hl.setSpacing(8)
                 lbl_key = QLabel(key)
-                lbl_key.setFixedWidth(80)
+                lbl_key.setObjectName("atajo_tecla")
+                lbl_key.setMinimumWidth(110)
                 lbl_key.setStyleSheet(
                     f"color:{SLATE_700}; font-size:11px; font-weight:700;"
                     f" font-family:monospace; background:transparent; border:none;"
                 )
                 lbl_desc = QLabel(desc)
+                lbl_desc.setObjectName("atajo_desc")
+                lbl_desc.setWordWrap(True)
                 lbl_desc.setStyleSheet(
                     f"color:{SLATE_500}; font-size:11px;"
                     f" background:transparent; border:none;"
                 )
                 row_hl.addWidget(lbl_key)
-                row_hl.addWidget(lbl_desc)
-                row_hl.addStretch()
+                row_hl.addWidget(lbl_desc, 1)
                 col_vl.addLayout(row_hl)
-            grid.addLayout(col_vl)
-
-        grid.addStretch()
-        vl.addLayout(grid)
-        return card
+            col_vl.addStretch()
+            hl.addWidget(col, 1, Qt.AlignTop)
+        lay.addWidget(cols)
 
     # ── Card decimales ────────────────────────────────────────────────────
 

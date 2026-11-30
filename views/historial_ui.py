@@ -150,10 +150,10 @@ class HistorialVista(QObject):
 
     # ── Botones ──────────────────────────────────────────────────────────
     def botones(self, estilo=''):
-        """↶ y ↷ para las barras que no tienen el menú Editar a la vista."""
+        """↺ y ↻ para las barras que no tienen el menú Editar a la vista."""
         out = []
-        for texto, que, rehacer in (("↶", self.deshacer, False),
-                                    ("↷", self.rehacer, True)):
+        for texto, que, rehacer in (("↺", self.deshacer, False),
+                                    ("↻", self.rehacer, True)):
             b = QPushButton(texto)
             b.setFocusPolicy(Qt.NoFocus)        # la celda no pierde el foco
             b.setCursor(Qt.PointingHandCursor)

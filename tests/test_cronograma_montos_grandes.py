@@ -116,3 +116,97 @@ def test_el_hueco_va_en_px():
     tabla = next(f for f in doc.rootFrame().childFrames()
                  if isinstance(f, QTextTable))
     assert tabla.cellAt(0, 0).format().toTableCellFormat().leftPadding() > 0
+
+
+# ── Períodos por hoja medidos con las cifras reales (3.2.8) ─────────────────
+
+def _tamanos_digitos(ruta) -> list:
+    import pdfplumber
+    with pdfplumber.open(ruta) as pdf:
+        return [c['size'] for pag in pdf.pages for c in pag.chars
+                if c['text'].isdigit()]
+
+
+def _hojas_horizontales(pid, orient) -> tuple:
+    pr._BUILD_HTML_PAPER.update(paper='A4', orient=orient, periodos_por_pagina=0)
+    try:
+        _t, html, _p = pr._build_html_for('cronograma_valorizado', pid)
+    finally:
+        pr._BUILD_HTML_PAPER['orient'] = 'portrait'
+    n = int(re.search(r'Períodos: <b>(\d+)', html).group(1))
+    h = int(re.search(r'horizontales: <b>(\d+)', html).group(1))
+    return n, h
+
+
+def test_a4_vertical_con_montos_enormes_no_achica_las_cifras(grande, formato, tmp_path):
+    """Antes se forzaban 3 períodos por hoja con anchos supuestos (84 pt por
+    período): con ~1 200 millones la tabla no cabía y `_ajustar_montos`
+    bajaba las cifras a 5 pt. Ahora entran los períodos que caben."""
+    formato(rep_fuente='', rep_escala_texto='100')
+    ruta = tmp_path / 'valorizado.pdf'
+    pr.generar_pdf_archivo('cronograma_valorizado', grande, str(ruta))
+    tam = _tamanos_digitos(ruta)
+    # 8.5 pt en las celdas; 7 pt el texto chico de las cabeceras.
+    assert min(tam) >= 6.5, min(tam)
+    assert not _cifras_pegadas(ruta)
+    n, hojas = _hojas_horizontales(grande, 'portrait')
+    assert hojas > -(-n // 3), (n, hojas)      # menos de 3 períodos por hoja
+
+
+def test_montos_normales_conservan_sus_periodos_por_hoja():
+    """El proyecto del seed tal cual (otra copia de la base): las mismas
+    hojas horizontales que con la cuenta fija de siempre (3 por hoja en A4
+    vertical, 4 en apaisado), o sea el mismo número de páginas."""
+    copia = tempfile.mkstemp(suffix='_crono_normal.db')
+    os.close(copia[0])
+    shutil.copy(os.path.join(AQUI, '..', 'presupuestos_seed.db'), copia[1])
+    antes = d.DB_PATH
+    d.DB_PATH = copia[1]
+    try:
+        d.init_db()
+        pid = _pid_con_cronograma()
+        n, h = _hojas_horizontales(pid, 'portrait')
+        assert h == -(-n // 3), (n, h)
+        n, h = _hojas_horizontales(pid, 'landscape')
+        assert h == -(-n // 4), (n, h)
+    finally:
+        d.DB_PATH = antes
+        os.remove(copia[1])
+
+
+def test_anchos_estimados_no_suponen_cabeceras_en_pt():
+    """La cuenta de anchos no cuenta el `width:NNpt` de las cabeceras: Qt
+    lo ignora igual que el padding en pt (si un día lo respetara, hay que
+    volver a medir)."""
+    from PySide6.QtGui import QTextDocument, QTextTable
+    doc = QTextDocument()
+    doc.setDocumentMargin(0)
+    doc.setHtml('<table cellspacing="0" cellpadding="0"><tr>'
+                '<th style="width:42pt">1</th><td>x</td></tr></table>')
+    doc.documentLayout().documentSize()
+    tabla = next(f for f in doc.rootFrame().childFrames()
+                 if isinstance(f, QTextTable))
+    x = doc.documentLayout().blockBoundingRect(
+        tabla.cellAt(0, 1).firstCursorPosition().block()).x()
+    assert x < 20, x
+
+
+# ── Valorización de Control de Obra (3.2.8) ──────────────────────────────────
+
+def test_valorizacion_sin_cifras_pegadas(grande, tmp_path):
+    """El «padding:4pt 3pt 4pt 8pt» de sus celdas (en pt) tampoco hacía nada:
+    el metrado contractual y el P.U. salían juntos («1,0016.440,00») aun con
+    montos normales en pesos; con montos grandes, en casi todas las filas."""
+    import core.valorizacion as val
+    vid = val.crear_valorizacion(grande, '2026-01-01', '2026-01-31')
+    conn = d.get_db()
+    partidas = conn.execute(
+        "SELECT id, metrado FROM partidas_ppto WHERE proyecto_id=? "
+        "AND COALESCE(es_titulo, 0)=0", (grande,)).fetchall()
+    conn.close()
+    for p in partidas:
+        val.set_metrado_ejecutado(vid, p['id'], (p['metrado'] or 1) * 0.37)
+    ruta = tmp_path / 'valorizacion.pdf'
+    pr.generar_valorizacion_pdf(vid, str(ruta))
+    malas = _cifras_pegadas(ruta)
+    assert not malas, malas[:6]
