@@ -3168,7 +3168,6 @@
  "Perfil de atajos: <b>{perfil}</b> — se cambia en Configuración ▸ Apariencia.": "Shortcut profile: <b>{perfil}</b> — change it in Settings ▸ Appearance.",
  "Renumerar ítems": "Renumber items",
  "TOTAL CON PIE": "TOTAL WITH SUMMARY",
- "Teclas del árbol de partidas como en el programa del que vienes. F1 en el proyecto muestra las del perfil elegido.": "Item tree keys like in the program you come from. F1 in the project shows the chosen profile keys.",
  "Total con el pie de presupuesto": "Total with the budget summary",
  "renumerar ítems": "renumber items",
  "Árbol de partidas — perfil {perfil}": "Item tree — {perfil} profile",
@@ -3317,5 +3316,8 @@
  "{n} línea en documentos de obra": "{n} line in site documents",
  "{n} líneas en documentos de obra": "{n} lines in site documents",
  "{n} líneas de ACU en proyectos (sin la biblioteca)": "{n} UPA lines in projects (library not counted)",
- "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Uses: UPA lines in projects that contain this resource (the library is not counted). Right-click ▸ Where is it used? to see them together with the library."
+ "Usos: líneas de ACU de los proyectos que llevan este insumo (la biblioteca no cuenta). Clic derecho ▸ ¿Dónde se usa? para verlas junto con la biblioteca.": "Uses: UPA lines in projects that contain this resource (the library is not counted). Right-click ▸ Where is it used? to see them together with the library.",
+ "Clásico A": "Classic A",
+ "Clásico B": "Classic B",
+ "Teclas del árbol de partidas. «Clásico A»: Ctrl+Ins agrega un título, Ctrl+E edita, Ctrl+B busca y F6–F11 abren los reportes. «Clásico B»: Ctrl+T agrega un título y Ctrl+flechas mueven y cambian de nivel. F1 en el proyecto muestra las del perfil elegido.": "Keys for the item tree. «Classic A»: Ctrl+Ins adds a heading, Ctrl+E edits, Ctrl+B searches and F6–F11 open the reports. «Classic B»: Ctrl+T adds a heading and Ctrl+arrows move items and change their level. F1 in the project shows the keys of the chosen profile."
 }

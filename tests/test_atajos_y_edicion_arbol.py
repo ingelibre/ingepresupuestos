@@ -178,7 +178,7 @@ def test_el_perfil_s10_cambia_las_teclas_sin_reabrir_el_proyecto(llamadas):
                         '_copiar_partidas_seleccionadas'], llamadas
     filas = dict(v._atajos_arbol_filas())
     assert filas['Ctrl+T'] == 'Insertar título al mismo nivel'
-    assert v._nombre_perfil_atajos() == 'S10'
+    assert v._nombre_perfil_atajos() == 'Clásico B'
     atajos.set_perfil(atajos.PREDETERMINADO)
 
 
@@ -192,7 +192,7 @@ def test_f1_muestra_el_perfil_activo(monkeypatch):
         [l.text() for l in dlg.findChildren(QLabel)]))
     v._mostrar_atajos()
     textos = vistos[0]
-    assert any('PowerCost' in x and 'Perfil' in x for x in textos), textos
+    assert any('Clásico A' in x and 'Perfil' in x for x in textos), textos
     assert 'Ctrl+Insert' in textos and 'Shift+Insert' in textos
     atajos.set_perfil(atajos.PREDETERMINADO)
 
@@ -272,7 +272,7 @@ def test_configuracion_elige_el_perfil():
     c = ConfiguracionView()
     card = c._card_apariencia()  # noqa: F841 — la tarjeta sostiene el combo
     cmb = c.cmb_perfil_atajos
-    assert [cmb.itemText(i) for i in range(cmb.count())] == ['IngePresupuestos', 'PowerCost', 'S10']
+    assert [cmb.itemText(i) for i in range(cmb.count())] == ['IngePresupuestos', 'Clásico A', 'Clásico B']
     cmb.setCurrentIndex(cmb.findData('s10'))
     assert atajos.perfil_activo() == 's10'
     atajos.set_perfil(atajos.PREDETERMINADO)
@@ -496,3 +496,13 @@ def test_las_teclas_del_arbol_no_pisan_los_atajos_de_la_ventana():
     assert 'Ctrl+Home' in globales and 'F1' in globales
     for perfil in atajos.PERFILES:
         assert not atajos.teclas_usadas(perfil) & globales, perfil
+
+
+def test_los_perfiles_no_llevan_nombres_de_otros_programas():
+    """Marco, 30-11-2026: en lo que ve el usuario no se nombran otros
+    programas; las claves internas (powercost, s10) siguen para no perder
+    el perfil ya elegido."""
+    for clave, p in atajos.PERFILES.items():
+        assert 'PowerCost' not in p['nombre'] and 'S10' not in p['nombre'], clave
+    assert {'powercost', 's10'} <= set(atajos.PERFILES)
+

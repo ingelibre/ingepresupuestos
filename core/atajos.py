@@ -29,6 +29,8 @@ que no queden ambiguas; `Ctrl+C`/`Ctrl+V` siguen igual.
 """
 from __future__ import annotations
 
+from utils.i18n import N_
+
 CLAVE = 'perfil_atajos'
 PREDETERMINADO = 'ingepresupuestos'
 
@@ -52,7 +54,7 @@ PERFILES: dict[str, dict] = {
         'tab_nivel': True,
     },
     'powercost': {
-        'nombre': 'PowerCost',
+        'nombre': N_('Clásico A'),
         'partida':      ['Ins'],
         'titulo':       ['Ctrl+Ins'],
         'subtitulo':    ['Shift+Ins'],
@@ -73,7 +75,7 @@ PERFILES: dict[str, dict] = {
         'tab_nivel': True,
     },
     's10': {
-        'nombre': 'S10',
+        'nombre': N_('Clásico B'),
         'partida':      ['Ins'],
         'titulo':       ['Ctrl+T'],
         'subtitulo':    ['Ctrl+Shift+T'],

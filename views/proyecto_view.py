@@ -7527,7 +7527,7 @@ class ProyectoView(QWidget):
 
     def _nombre_perfil_atajos(self) -> str:
         from core import atajos as _at
-        return _at.teclas(self._perfil_atajos_aplicado)['nombre']
+        return tr(_at.teclas(self._perfil_atajos_aplicado)['nombre'])
 
     def _atajos_arbol_filas(self) -> list:
         """Filas (teclas, qué hace) del árbol con el perfil activo (#67)."""
