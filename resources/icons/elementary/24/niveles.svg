@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Esquema escalonado «Mostrar hasta el nivel…» de la barra del árbol.
+     Dibujado para IngePresupuestos. © 2026 Marco Sumari · GPL-3.0-or-later.
+     Un tono (currentColor). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.5 5.5h17"/>
+  <path d="M8 12h12.5"/>
+  <path d="M12.5 18.5h8"/>
+</svg>
