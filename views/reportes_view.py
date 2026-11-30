@@ -12,10 +12,12 @@ Layout:
 """
 from __future__ import annotations
 
+import contextlib
 import functools
-
+import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -387,6 +389,258 @@ class _PdfWorker(QThread):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
+@contextlib.contextmanager
+def _en_compuesto(comp: dict):
+    """`comp` es el reporte compuesto activo de `pdf_reports` SOLO mientras
+    dura el bloque. El Completo paso a paso vuelve al bucle de eventos entre
+    paso y paso, y ahí puede generarse otra cosa (Ctrl+P, un pack, otro
+    reporte en su hilo) que no debe ver ni la caché de maquetación ni el
+    modo «solo contar hojas» de esta generación."""
+    previo = pdf_reports._COMPUESTO
+    pdf_reports._COMPUESTO = comp
+    try:
+        yield comp
+    finally:
+        pdf_reports._COMPUESTO = previo
+
+
+def _hojas_pdf(ruta: Optional[str]) -> int:
+    if not ruta:
+        return 0
+    from pypdf import PdfReader
+    try:
+        with open(ruta, 'rb') as fh:
+            return len(PdfReader(fh).pages)
+    except Exception:                                # noqa: BLE001
+        return 0
+
+
+def _borrar(ruta: Optional[str]):
+    if ruta:
+        try:
+            os.unlink(ruta)
+        except OSError:
+            pass
+
+
+class _TrabajoCompleto:
+    """El Reporte Completo, un paso a la vez (`paso()`), con la numeración
+    global «Página n de N».
+
+    N se sabe recién cuando se ha contado todo, pero no hace falta dibujar
+    dos veces. Una pieza 'maquetado' (el núcleo, Valorizado, Adquisiciones)
+    se maqueta primero «solo contando hojas» (`reporte_compuesto`: la
+    maquetación queda guardada y dibujar después es barato); una 'dibujado'
+    (Gantt, Curva S) solo se cuenta dibujándola. Así que se cuentan primero
+    todas las 'maquetado' y los divisores, y luego las 'dibujado' con el N
+    del momento. Las 'maquetado' se dibujan:
+    - en cuanto ya no queda ninguna 'maquetado' por contar: el N que falta
+      es el de las 'dibujado' (1 hoja, o lo que salieron la última vez:
+      `recordadas`), así que casi siempre es el final;
+    - con `provisional` (la vista previa del Centro), además, las que se
+      terminan de contar en los primeros `PROVISIONAL_S` segundos (y siempre
+      la primera), con un «de N» provisional: para que la vista previa tenga
+      algo que mostrar enseguida.
+    Al final se redibuja lo que se dibujó con otro offset o con otro N (lo
+    provisional, o todo si un Gantt cambió de hojas) y se une con pypdf: el
+    PDF es el mismo que con las dos pasadas de antes.
+
+    `listas()` dice qué piezas del principio ya están dibujadas (la vista
+    previa provisional). `cancelar()` borra los temporales.
+    """
+
+    PROVISIONAL_S = 0.8
+
+    def __init__(self, piezas: list[dict], *, provisional: bool,
+                 recordadas: Optional[dict] = None):
+        self.piezas = piezas
+        self.provisional = provisional
+        self.recordadas = recordadas or {}
+        # El dict de `reporte_compuesto` tal como lo arma pdf_reports, pero
+        # activo solo durante cada paso (`_en_compuesto`).
+        rc = pdf_reports.reporte_compuesto()
+        self.comp = rc.__enter__()
+        rc.__exit__(None, None, None)
+        n = len(piezas)
+        self.hojas: list[Optional[int]] = [None] * n
+        self.rutas: list[Optional[str]] = [None] * n
+        self.usado: list[Optional[tuple]] = [None] * n   # (offset, total) dibujados
+        self._orden = ([i for i, p in enumerate(piezas) if p['tipo'] != 'dibujado']
+                       + [i for i, p in enumerate(piezas) if p['tipo'] == 'dibujado'])
+        self._por_contar = 0                # posición en `_orden`
+        self._diferidas: list[int] = []
+        self._dibujar: list[int] = []       # cola de piezas a dibujar ya
+        self._final = False                 # ya se sabe N: redibujar/unir
+        self._hechos = 0
+        self.resultado: Optional[str] = None
+        self.terminado = False
+        self.cancelado = False
+        self.t0 = time.perf_counter()
+
+    # ── Cuentas ──────────────────────────────────────────────────────────
+    def _estimadas(self, i: int) -> int:
+        h = self.hojas[i]
+        return h if h is not None else self.recordadas.get(self.piezas[i]['clave'], 1)
+
+    def _offset(self, i: int) -> int:
+        return sum(self._estimadas(j) for j in range(i))
+
+    def total_estimado(self) -> int:
+        return max(1, sum(self._estimadas(j) for j in range(len(self.piezas))))
+
+    def _quedan_maquetado(self) -> bool:
+        return any(self.piezas[i]['tipo'] == 'maquetado'
+                   for i in self._orden[self._por_contar:])
+
+    def queda_poco(self) -> bool:
+        """Todo lo maquetado ya está dibujado: solo faltan el Gantt y la
+        Curva S (si los hay), lo provisional por redibujar y unir. Una vista
+        provisional más ya no compensa lo que cuesta unirla."""
+        return (self._final or not (
+            self._quedan_maquetado() or self._diferidas
+            or any(self.piezas[i]['tipo'] == 'maquetado' for i in self._dibujar)))
+
+    def hojas_por_clave(self) -> dict:
+        return {p['clave']: h for p, h in zip(self.piezas, self.hojas)
+                if h is not None}
+
+    # ── Progreso ─────────────────────────────────────────────────────────
+    def fraccion(self) -> float:
+        n = len(self.piezas)
+        estimados = n + sum(1 for p in self.piezas if p['tipo'] == 'maquetado') + 1
+        return min(1.0, self._hechos / max(1, estimados))
+
+    def _indice_paso(self) -> int:
+        if self._dibujar:
+            return self._dibujar[0]
+        return self._orden[min(self._por_contar, len(self._orden) - 1)]
+
+    def nombre_paso(self) -> str:
+        if not self._dibujar and self._por_contar >= len(self._orden):
+            return N_('uniendo')
+        return self.piezas[self._indice_paso()]['nombre']
+
+    def _prefijo(self) -> int:
+        """Cuántas piezas del principio del documento ya están dibujadas
+        (provisionales o finales)."""
+        for i in range(len(self.piezas)):
+            if self.hojas[i] is None or (self.rutas[i] is None and self.hojas[i]):
+                return i                       # sin contar / sin dibujar
+        return len(self.piezas)
+
+    def seccion_en_curso(self) -> Optional[int]:
+        """N.º de la primera sección (1…) que la vista previa aún no tiene:
+        solo avanza, aunque el trabajo cuente unas piezas antes que otras.
+        None = ya solo falta numerar las páginas y unir."""
+        i = self._prefijo()
+        if self._final or i >= len(self.piezas):
+            return None
+        return self.piezas[i]['num']
+
+    def hojas_listas(self) -> int:
+        return sum(self.hojas[i] or 0 for i in range(self._prefijo()))
+
+    def listas(self) -> list[str]:
+        """Rutas de las piezas del PRINCIPIO del documento que ya están
+        dibujadas, en orden: lo que puede mostrar la vista previa sin
+        huecos (un cronograma vacío no aporta hojas)."""
+        return [r for r in self.rutas[:self._prefijo()] if r]
+
+    # ── Pasos ────────────────────────────────────────────────────────────
+    def paso(self):
+        """Un paso: contar una pieza, dibujar una, o unir todo al final."""
+        if self.terminado:
+            return
+        with _en_compuesto(self.comp):
+            if self._dibujar:
+                self._dibujar_pieza(self._dibujar.pop(0))
+            elif self._por_contar < len(self._orden):
+                self._contar_pieza(self._orden[self._por_contar])
+                self._por_contar += 1
+                if self._diferidas and not self._quedan_maquetado():
+                    self._dibujar.extend(self._diferidas)
+                    self._diferidas = []
+            elif not self._final:
+                self._final = True
+                total = self.total_estimado()          # ya es el exacto
+                for i, p in enumerate(self.piezas):
+                    if p['tipo'] == 'divisor' or (self.rutas[i] is None
+                                                  and not self.hojas[i]):
+                        continue               # sin número / sin nada que dibujar
+                    if self.usado[i] != (self._offset(i), total):
+                        self._dibujar.append(i)
+                if self._dibujar:
+                    self._dibujar_pieza(self._dibujar.pop(0))
+                else:
+                    self._unir()
+            else:
+                self._unir()
+        self._hechos += 1
+
+    def _contar_pieza(self, i: int):
+        p = self.piezas[i]
+        if p['tipo'] == 'divisor':
+            self.rutas[i] = p['fn']()
+            self.hojas[i] = _hojas_pdf(self.rutas[i])
+        elif p['tipo'] == 'dibujado':
+            # Contarlo es dibujarlo: con el N que se estima ahora.
+            self._dibujar_pieza(i)
+            self.hojas[i] = _hojas_pdf(self.rutas[i])
+        else:
+            self.comp['contar'] = True
+            try:
+                ruta = p['fn'](0, 1)
+            finally:
+                self.comp['contar'] = False
+            self.hojas[i] = _hojas_pdf(ruta)
+            _borrar(ruta)
+            if self.provisional and (
+                    time.perf_counter() - self.t0 < self.PROVISIONAL_S
+                    or not self.listas()):
+                self._dibujar.append(i)
+            else:
+                self._diferidas.append(i)
+
+    def _dibujar_pieza(self, i: int):
+        p = self.piezas[i]
+        offset, total = self._offset(i), self.total_estimado()
+        ruta = p['fn'](offset, total)
+        _borrar(self.rutas[i])
+        self.rutas[i] = ruta
+        self.usado[i] = (offset, total)
+
+    def _unir(self):
+        from pypdf import PdfWriter
+        writer = PdfWriter()
+        for p in self.rutas:
+            if not p:
+                continue
+            try:
+                writer.append(p)
+            except Exception as e:                   # noqa: BLE001
+                print(f"[completo] merge omitido {p}: {e}")
+        out = tempfile.NamedTemporaryFile(
+            prefix='reporte_completo_', suffix='.pdf', delete=False)
+        out.close()
+        with open(out.name, 'wb') as f:
+            writer.write(f)
+        writer.close()
+        self._limpiar_piezas()
+        self.resultado = out.name
+        self.terminado = True
+
+    def _limpiar_piezas(self):
+        for i, r in enumerate(self.rutas):
+            _borrar(r)
+            self.rutas[i] = None
+
+    def cancelar(self):
+        """Corta la generación y borra los temporales de las piezas."""
+        self.cancelado = True
+        self.terminado = True
+        self._limpiar_piezas()
+
+
 # ── Vista principal anclada ──────────────────────────────────────────────────
 
 class ReportesView(QWidget):
@@ -405,6 +659,14 @@ class ReportesView(QWidget):
         self._tmp_pdf: Optional[str] = None
         self._cards: dict[str, _ReportCard] = {}
         self._worker: Optional[_PdfWorker] = None
+        # Reporte Completo paso a paso (vista previa que se va llenando).
+        self._trabajo: Optional[_TrabajoCompleto] = None
+        self._firma_trabajo = None
+        self._parcial_w = None              # PdfWriter de la vista provisional
+        self._parcial_n = 0                 # piezas que ya muestra
+        self._parcial_hojas = 0             # y sus hojas
+        self._parcial_t: Optional[float] = None
+        self._parciales: list[str] = []     # PDFs provisionales en disco
         self._mos_mode_on = False
         self._mosaico_cols = 2
 
@@ -653,6 +915,14 @@ class ReportesView(QWidget):
         sl.addWidget(self._opts_frame)
 
         sl.addStretch(1)
+
+        # «Generando… sección 4 de 12» mientras el Completo se va armando
+        # (la vista previa ya se puede leer); desaparece al terminar.
+        self._lbl_generando = QLabel()
+        self._lbl_generando.setStyleSheet(
+            f"color:{ORANGE_DARK}; font-size:11px; font-style:italic;")
+        self._lbl_generando.setVisible(False)
+        sl.addWidget(self._lbl_generando)
 
         # Zoom
         self._btn_zoom_out = self._mk_subtbtn("−", tr("Reducir zoom"))
@@ -1049,6 +1319,7 @@ class ReportesView(QWidget):
         dlg = FormatoReporteDialog(self)
         if dlg.exec() == FormatoReporteDialog.Accepted:
             # Regenerar la vista previa con el nuevo formato
+            self._cancelar_trabajo()
             self._regenerar_preview()
 
     def _llenar_menu_tema(self):
@@ -1059,6 +1330,7 @@ class ReportesView(QWidget):
 
     def _tema_cambiado(self):
         self._avisar_tema()
+        self._cancelar_trabajo()
         self._regenerar_preview()
 
     def _avisar_tema(self):
@@ -1217,6 +1489,14 @@ class ReportesView(QWidget):
     def _regenerar_preview(self):
         if not self._tipo_actual:
             return
+        # Un Completo a medio generar: si se pide lo mismo (volver a la
+        # vista, `cargar()`) sigue; si no, se corta limpio y se genera lo
+        # pedido.
+        if self._trabajo is not None:
+            if (self._tipo_actual == 'completo'
+                    and self._firma_completo() == self._firma_trabajo):
+                return
+            self._cancelar_trabajo()
         # Guard de reentrada: el progreso usa processEvents() y la vista
         # previa va en un hilo, así que el usuario puede clicar otro reporte
         # u otro sub-presupuesto mientras se genera. No se lanza un segundo
@@ -1288,16 +1568,18 @@ class ReportesView(QWidget):
                 self._on_pdf_falla(f"{type(e).__name__}: {e}")
             return
 
-        # Reporte Completo — merge de PDFs (núcleo HTML + cronogramas ricos).
+        # Reporte Completo — merge de PDFs (núcleo HTML + cronogramas
+        # ricos), paso a paso: la vista previa se va llenando sección por
+        # sección y la interfaz responde entre paso y paso.
         if self._tipo_actual == 'completo':
+            # El trabajo paso a paso lleva su propia guarda (`_trabajo`):
+            # otro pedido mientras corre lo corta, no espera a que termine.
+            self._generando = False
             try:
-                path = self._render_completo_merged_pdf(progress=self._progreso)
-                if path:
-                    self._on_pdf_listo(path)
-                else:
-                    self._on_pdf_falla(tr("No se pudo generar el reporte."))
+                self._iniciar_completo_progresivo()
             except Exception as e:
                 import traceback; traceback.print_exc()
+                self._cancelar_trabajo()
                 self._on_pdf_falla(f"{type(e).__name__}: {e}")
             return
 
@@ -1482,6 +1764,230 @@ class ReportesView(QWidget):
         curva._render_pdf(tmp.name, paper=papel, orient='portrait')
         return tmp.name
 
+    # ── Reporte Completo paso a paso ────────────────────────────────────
+    # La vista previa del Completo no espera al PDF final: `_TrabajoCompleto`
+    # hace un paso por vuelta del bucle de eventos (QTimer 0) y, cada tanto,
+    # lo que ya está dibujado del principio se une en un PDF provisional
+    # que se carga en la vista sin perder la posición de lectura. Lo que se
+    # guarda o imprime es solo el final: Guardar e Imprimir siguen apagados
+    # hasta `_on_completo_listo`. No va en un hilo: el Gantt y la Curva S se
+    # dibujan con widgets, y maquetar un QTextDocument retiene el GIL, así
+    # que un hilo tampoco dejaría respirar a la interfaz.
+
+    def _firma_completo(self) -> tuple:
+        """Lo que cambia el Completo además del tipo: si cambia a mitad de
+        generación, se vuelve a empezar."""
+        return (tuple(self._secciones_completo_sel()), self._sin_separadores(),
+                self._cmb_periodo.currentIndex())
+
+    def _iniciar_completo_progresivo(self):
+        piezas = self._plan_completo(rapido=False)
+        if not piezas:
+            self._on_pdf_falla(tr("No se pudo generar el reporte."))
+            return
+        self._trabajo = _TrabajoCompleto(piezas, provisional=True,
+                                         recordadas=self._hojas_recordadas())
+        self._firma_trabajo = self._firma_completo()
+        self._n_secciones = max(p['num'] for p in piezas)
+        self._parcial_w = None
+        self._parcial_n = 0
+        self._parcial_hojas = 0
+        self._parcial_t = None
+        self._progress.setRange(0, 100)
+        self._progress.setValue(0)
+        self._actualizar_indicador()
+        QTimer.singleShot(0, self, self._paso_completo)
+
+    def _paso_completo(self):
+        trabajo = self._trabajo
+        if trabajo is None or trabajo.terminado:
+            return
+        try:
+            from utils.formatting import proyecto_documento
+            with proyecto_documento(self.pid):
+                trabajo.paso()
+        except Exception as e:                       # noqa: BLE001
+            import traceback; traceback.print_exc()
+            trabajo.cancelar()
+            if self._trabajo is trabajo:
+                self._cancelar_trabajo()
+                self._on_pdf_falla(f"{type(e).__name__}: {e}")
+            return
+        if self._trabajo is not trabajo:     # se cortó mientras (eventos anidados)
+            trabajo.cancelar()
+            _borrar(trabajo.resultado)
+            return
+        if trabajo.terminado:
+            self._trabajo = None
+            self._recordar_hojas(trabajo)
+            self._ocultar_indicador()
+            self._on_completo_listo(trabajo.resultado)
+            return
+        self._actualizar_indicador()
+        if self._vista_parcial(trabajo):
+            self._seguir_cuando_se_pinte()
+        else:
+            QTimer.singleShot(0, self, self._paso_completo)
+
+    def _seguir_cuando_se_pinte(self):
+        """Tras cargar una vista provisional, el paso siguiente espera a que
+        la vista pinte la hoja: QPdfView la dibuja en otro hilo (~30 ms) y
+        la entrega por el bucle de eventos, y un paso largo (maquetar los
+        ACU, ~2 s) la dejaría en blanco todo ese rato. Tope: 150 ms."""
+        from PySide6.QtPdf import QPdfPageRenderer
+        rend = self._pdf_view.findChild(QPdfPageRenderer)
+        if rend is None:
+            QTimer.singleShot(0, self, self._paso_completo)
+            return
+        if not getattr(self, '_rend_conectado', False):
+            rend.pageRendered.connect(self._on_hoja_pintada)
+            self._rend_conectado = True
+        self._esperando_pintar = True
+        self._espera_n = getattr(self, '_espera_n', 0) + 1
+        n = self._espera_n
+        QTimer.singleShot(150, self, lambda: self._on_hoja_pintada(espera=n))
+
+    def _on_hoja_pintada(self, *_a, espera=None):
+        if not getattr(self, '_esperando_pintar', False):
+            return
+        if espera is not None and espera != self._espera_n:
+            return                    # tope de una espera anterior
+        self._esperando_pintar = False
+        # Que la hoja recién llegada quede pintada antes del paso siguiente.
+        self._pdf_view.viewport().repaint()
+        QTimer.singleShot(0, self, self._paso_completo)
+
+    def _actualizar_indicador(self):
+        t = self._trabajo
+        if t is None:
+            return
+        sec = t.seccion_en_curso()
+        if sec is None:
+            texto = tr("Generando… numerando las páginas")
+        else:
+            texto = tr("Generando… sección {i} de {n}").format(
+                i=sec, n=self._n_secciones)
+        self._lbl_generando.setText(texto)
+        self._lbl_generando.setVisible(True)
+        # Mientras no hay nada que mostrar, la página de carga lleva la barra.
+        self._lbl_state.setText(tr("Generando reporte completo… ({nombre})").format(
+            nombre=tr(t.nombre_paso())))
+        self._progress.setValue(int(t.fraccion() * 100))
+
+    def _ocultar_indicador(self):
+        self._lbl_generando.setVisible(False)
+        self._lbl_generando.clear()
+
+    # Cada vista provisional cuesta: unirla y escribirla (~1 ms por hoja,
+    # pypdf) y que la vista la vuelva a pintar (~30 ms). Entre una y otra
+    # pasan al menos 4 ms por hoja (o 0,15 s), y solo se publica si la vista
+    # al menos se duplica o gana 20 hojas.
+    _PARCIAL_S_POR_HOJA = 0.004
+    _PARCIAL_MIN_S = 0.15
+    _PARCIAL_MIN_HOJAS = 20
+
+    def _vista_parcial(self, trabajo: _TrabajoCompleto) -> bool:
+        """Muestra lo que ya está dibujado del principio del Completo.
+        True si cargó una vista nueva."""
+        if self._mos_mode_on:
+            return False              # el mosaico se arma con el PDF final
+        hojas = trabajo.hojas_listas()
+        if self._parcial_t is not None:
+            if trabajo.queda_poco():
+                return False          # el final llega enseguida
+            if (hojas < 2 * self._parcial_hojas
+                    and hojas - self._parcial_hojas < self._PARCIAL_MIN_HOJAS):
+                return False
+            espera = max(self._PARCIAL_MIN_S, self._PARCIAL_S_POR_HOJA * hojas)
+            if time.perf_counter() - self._parcial_t < espera:
+                return False
+        listas = trabajo.listas()
+        if len(listas) <= self._parcial_n:
+            return False
+        from pypdf import PdfWriter
+        if self._parcial_w is None:
+            self._parcial_w = PdfWriter()
+        for ruta in listas[self._parcial_n:]:
+            self._parcial_w.append(ruta)
+        self._parcial_n = len(listas)
+        self._parcial_hojas = hojas
+        tmp = tempfile.NamedTemporaryFile(prefix='reporte_completo_parcial_',
+                                          suffix='.pdf', delete=False)
+        tmp.close()
+        with open(tmp.name, 'wb') as fh:
+            self._parcial_w.write(fh)
+        primera = self._parcial_t is None
+        self._cargar_conservando_vista(tmp.name)
+        self._parciales.append(tmp.name)
+        self._borrar_parciales(excepto=tmp.name)
+        if primera:
+            self._progress.setVisible(False)
+            self._set_busy_cursor(False)
+            self._preview_stack.setCurrentIndex(1)
+            self._fit_width()
+        self._parcial_t = time.perf_counter()
+        return True
+
+    def _cargar_conservando_vista(self, path: str):
+        """Carga `path` en la vista previa sin volver a la primera hoja."""
+        vsb = self._pdf_view.verticalScrollBar()
+        hsb = self._pdf_view.horizontalScrollBar()
+        v, h = vsb.value(), hsb.value()
+        self._pdf_doc.load(path)
+        vsb.setValue(v)
+        hsb.setValue(h)
+
+    def _borrar_parciales(self, excepto: Optional[str] = None):
+        quedan = []
+        for p in self._parciales:
+            if p == excepto:
+                quedan.append(p)
+                continue
+            try:
+                os.unlink(p)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                quedan.append(p)      # Windows: aún abierto; otra vez luego
+        self._parciales = quedan
+
+    def _on_completo_listo(self, path: Optional[str]):
+        if not path:
+            self._on_pdf_falla(tr("No se pudo generar el reporte."))
+            return
+        if self._parcial_t is None or self._mos_mode_on:
+            self._on_pdf_listo(path)
+            self._borrar_parciales()
+            return
+        # Ya se estaba leyendo la versión provisional: el final la reemplaza
+        # en el mismo sitio (sin `_fit_width`, que volvería a la hoja 1).
+        self._progress.setVisible(False)
+        self._set_busy_cursor(False)
+        if self._tmp_pdf and self._tmp_pdf != path:
+            try:
+                os.unlink(self._tmp_pdf)
+            except OSError:
+                pass
+        self._tmp_pdf = path
+        self._cargar_conservando_vista(path)
+        self._parcial_w = None
+        self._borrar_parciales()
+        for b in (self._btn_pdf, self._btn_print):
+            b.setEnabled(True)
+
+    def _cancelar_trabajo(self):
+        """Corta el Completo en curso (si lo hay) y borra sus temporales."""
+        t, self._trabajo = self._trabajo, None
+        self._firma_trabajo = None
+        self._parcial_w = None
+        self._parcial_n = 0
+        self._parcial_hojas = 0
+        self._parcial_t = None
+        self._esperando_pintar = False
+        self._ocultar_indicador()
+        if t is not None:
+            t.cancelar()
+
     def _rehacer_si_cambio(self, path: str | None = None) -> bool:
         """Tras un trabajo: si mientras corría se pidió otro reporte u otro
         sub-presupuesto, descarta lo generado y genera lo pedido."""
@@ -1513,6 +2019,7 @@ class ReportesView(QWidget):
                 pass
         self._tmp_pdf = path
         self._pdf_doc.load(path)
+        self._borrar_parciales()     # vista provisional de un Completo cortado
         # Restaurar vista activa (página o mosaico)
         if getattr(self, '_mos_mode_on', False):
             self._rebuild_mosaico()
@@ -2124,22 +2631,25 @@ class ReportesView(QWidget):
             painter.end()
         return tmp.name
 
-    @_del_proyecto
-    def _render_completo_merged_pdf(self, progress=None, rapido: bool = False) -> Optional[str]:
-        """Genera el Reporte Completo como merge de varios PDFs:
-        - Núcleo HTML A4 portrait (memoria → resumen → presupuesto → ACU →
-          metrados → insumos → especificaciones) con portada principal + divisores.
-        - Divisor + Gantt rich (auto-papel landscape, una hoja).
-        - Divisor + Valorizado one-page (auto-papel landscape).
-        - Divisor + Adquisiciones one-page (auto-papel landscape).
-        - Divisor + Curva S rich (auto-papel portrait, espejo del individual).
+    def _plan_completo(self, rapido: bool = False) -> Optional[list[dict]]:
+        """Las piezas del Reporte Completo, en el orden del documento:
+        - una por sección del núcleo HTML A4 (memoria → resumen → presupuesto
+          → ACU → metrados → insumos → especificaciones), la primera con la
+          portada principal;
+        - por cada cronograma elegido, su divisor (salvo «Sin separadores»)
+          y el reporte rico (Gantt, Valorizado, Adquisiciones, Curva S, cada
+          uno con su papel).
 
-        Dos pasadas para numeración global continua: primero render normal y
-        cuento páginas, luego re-render pasando `pie_offset` y `pie_total`
-        a cada pieza para que el footer muestre `Página N de TOTAL` global.
+        Cada pieza es un dict con `tipo` ('maquetado': HTML, se cuenta
+        maquetando sin dibujar · 'dibujado': Gantt y Curva S, QPainter ·
+        'divisor'), `fn` (`fn(offset, total)`, para el «Página n de N»
+        global; divisor: `fn()`, no lleva número), `num` (n.º de sección),
+        `nombre` (para el progreso) y `clave` (para recordar cuántas hojas
+        salió la última vez). Devuelve None si no hay nada que generar (ya
+        avisó al usuario). Quién y en qué orden las genera: `_TrabajoCompleto`.
         """
         try:
-            from pypdf import PdfWriter, PdfReader
+            import pypdf  # noqa: F401
         except ImportError:
             QMessageBox.warning(self, tr("Reporte Completo"),
                 tr("Se necesita el paquete `pypdf`. Instálalo con:\n"
@@ -2313,117 +2823,82 @@ class ReportesView(QWidget):
                 'Avance acumulado del proyecto en porcentaje, gráfico y tabla.',
                 _r_curva),
         }
-        # Estructura: lista de tuplas (kind, generador_callback)
-        # kind=='paged' → contribuye a la numeración; kind=='divider' → no.
         # La portada principal va en la PRIMERA sección de núcleo seleccionada.
-        secciones = []
-        nombres = []   # etiquetas para el indicador de progreso
         # `rapido` (Ctrl+P): sin carátula principal ni separadores.
         sin_sep = rapido or self._sin_separadores()
         primera_nucleo = next((c for c in sel if c in _SECCIONES_NUCLEO), None)
+        piezas: list[dict] = []
         for num, code in enumerate(sel, start=1):
             if code in _SECCIONES_NUCLEO:
-                secciones.append(('paged',
-                    lambda o, t, c=code, n=num: _r_sec_nucleo(
-                        c, n, c == primera_nucleo and not rapido, titulo_cover, o, t)))
-                nombres.append(etiqueta_de[code])
+                cover = code == primera_nucleo and not rapido
+                piezas.append(dict(
+                    tipo='maquetado', num=num, nombre=etiqueta_de[code],
+                    clave=f'{code}:{int(cover)}:{int(not sin_sep)}',
+                    fn=lambda o, t, c=code, n=num, cv=cover: _r_sec_nucleo(
+                        c, n, cv, titulo_cover, o, t)))
             else:
                 titulo_c, desc_c, fn_c = cron_info[code]
                 # La divisora de cronograma es una página aparte; con «Sin
                 # separadores» se omite (el reporte de cronograma trae su
                 # propio encabezado, así que sigue identificándose).
                 if not sin_sep:
-                    secciones.append(('divider',
-                        lambda n=num, tt=titulo_c, dd=desc_c: _r_divider(n, tt, dd)))
-                    nombres.append(N_('preparando'))
-                secciones.append(('paged', fn_c))
-                nombres.append(etiqueta_de[code])
-        # Progreso: PASS 1 + PASS 2 + merge.
-        _total_pasos = len(secciones) * 2 + 1
-        _paso = [0]
-        def _avanzar(nombre):
-            _paso[0] += 1
-            if progress:
-                progress(_paso[0] / _total_pasos,
-                         tr("Generando reporte completo… ({nombre})").format(
-                             nombre=tr(nombre)))
+                    piezas.append(dict(
+                        tipo='divisor', num=num, nombre=N_('preparando'),
+                        clave=f'{code}:div',
+                        fn=lambda n=num, tt=titulo_c, dd=desc_c: _r_divider(n, tt, dd)))
+                # Valorizado y Adquisiciones son HTML (`generar_pdf_archivo`):
+                # se cuentan maquetando, como el núcleo. El Gantt y la Curva
+                # S se dibujan con QPainter: contarlos es dibujarlos.
+                tipo_c = ('maquetado' if code in ('cron_valorizado',
+                                                  'cron_adquisiciones')
+                          else 'dibujado')
+                piezas.append(dict(tipo=tipo_c, num=num,
+                                   nombre=etiqueta_de[code], clave=code, fn=fn_c))
+        return piezas
 
-        all_paths: list[str] = []
-        # Las dos pasadas maquetan lo mismo: la segunda reutiliza lo que
-        # maquetó la primera, y la primera solo cuenta hojas, no las dibuja
-        # (`pdf_reports.reporte_compuesto`).
-        compuesto = _pr.reporte_compuesto()
-        comp = compuesto.__enter__()
+    def _hojas_recordadas(self) -> dict:
+        """Hojas de cada pieza del Completo la última vez (solo una
+        estimación para el «de N» mientras se genera; ver `_TrabajoCompleto`)."""
         try:
-            # ── PASS 1: render con valores dummy (offset=0, total=1) para
-            # poder contar páginas de cada pieza con pypdf. Las páginas de
-            # los divisores no llevan número en su footer.
-            counts: list[int] = []
-            tmp_p1: list[Optional[str]] = []
-            comp['contar'] = True
-            for _i, (kind, fn) in enumerate(secciones):
-                _avanzar(nombres[_i] if _i < len(nombres) else N_('sección'))
-                if kind == 'divider':
-                    p = fn()
-                else:
-                    p = fn(0, 1)  # dummy
-                tmp_p1.append(p)
-                if p:
-                    try:
-                        with open(p, 'rb') as fh:
-                            counts.append(len(PdfReader(fh).pages))
-                    except Exception:
-                        counts.append(0)
-                else:
-                    counts.append(0)
-            # Limpiar PDFs de la pasada 1
-            for p in tmp_p1:
-                if p:
-                    try: os.unlink(p)
-                    except Exception: pass
+            crudo = QSettings('ingePresupuestos', 'reportes').value(
+                f'completo_hojas_{self.pid}', '', type=str) or ''
+            datos = json.loads(crudo) if crudo else {}
+            return {str(k): int(v) for k, v in datos.items()}
+        except Exception:                            # noqa: BLE001
+            return {}
 
-            # Total global = suma de TODAS las páginas (incluyendo divisores).
-            total_pages = sum(counts)
-            # Offsets para piezas `paged`: número de páginas ANTES de cada una.
-            offsets: list[int] = []
-            acc = 0
-            for c in counts:
-                offsets.append(acc)
-                acc += c
+    def _recordar_hojas(self, trabajo: '_TrabajoCompleto'):
+        try:
+            QSettings('ingePresupuestos', 'reportes').setValue(
+                f'completo_hojas_{self.pid}', json.dumps(trabajo.hojas_por_clave()))
+        except Exception:                            # noqa: BLE001
+            pass
 
-            # ── PASS 2: regenerar con offset/total para numeración continua
-            comp['contar'] = False
-            for idx, (kind, fn) in enumerate(secciones):
-                _avanzar(nombres[idx] if idx < len(nombres) else N_('sección'))
-                if kind == 'divider':
-                    p = fn()
-                else:
-                    p = fn(offsets[idx], total_pages)
-                if p:
-                    all_paths.append(p)
-
-            # ── Merge final ──
-            _avanzar(N_('uniendo'))
-            writer = PdfWriter()
-            for p in all_paths:
-                try:
-                    writer.append(p)
-                except Exception as e:
-                    print(f"[completo] merge omitido {p}: {e}")
-            out = tempfile.NamedTemporaryFile(
-                prefix='reporte_completo_', suffix='.pdf', delete=False
-            )
-            out.close()
-            with open(out.name, 'wb') as f:
-                writer.write(f)
-            writer.close()
-            return out.name
-        finally:
-            compuesto.__exit__(None, None, None)
-            # Limpiar PDFs intermedios
-            for p in all_paths:
-                try: os.unlink(p)
-                except Exception: pass
+    @_del_proyecto
+    def _render_completo_merged_pdf(self, progress=None, rapido: bool = False) -> Optional[str]:
+        """El Reporte Completo de una vez, en el hilo actual (Ctrl+P, la
+        impresión, los packs): las piezas de `_plan_completo` unidas con
+        pypdf y con «Página n de N» global. Lo hace `_TrabajoCompleto` sin
+        vista previa provisional; la vista previa del Centro usa el mismo
+        trabajo paso a paso (`_iniciar_completo_progresivo`) y sale el mismo
+        PDF."""
+        piezas = self._plan_completo(rapido=rapido)
+        if not piezas:
+            return None
+        trabajo = _TrabajoCompleto(piezas, provisional=False,
+                                   recordadas=self._hojas_recordadas())
+        try:
+            while not trabajo.terminado:
+                if progress:
+                    progress(trabajo.fraccion(),
+                             tr("Generando reporte completo… ({nombre})").format(
+                                 nombre=tr(trabajo.nombre_paso())))
+                trabajo.paso()
+        except BaseException:
+            trabajo.cancelar()
+            raise
+        self._recordar_hojas(trabajo)
+        return trabajo.resultado
 
     def _aplicar_periodo_curva(self, curva):
         """Aplica la selección del combo Período al CurvaSWidget oculto."""
@@ -2776,6 +3251,7 @@ class ReportesView(QWidget):
     # ─── Cleanup ─────────────────────────────────────────────────────────────
 
     def closeEvent(self, ev):
+        self._cancelar_trabajo()
         try:
             if self._worker and self._worker.isRunning():
                 self._worker.quit()
@@ -2791,4 +3267,5 @@ class ReportesView(QWidget):
                 os.unlink(self._tmp_pdf)
             except OSError:
                 pass
+        self._borrar_parciales()
         super().closeEvent(ev)
