@@ -4640,7 +4640,7 @@ class _MedidorTablas:
                               and not bf.hasProperty(QTextFormat.BackgroundBrush))
             if not antes_de_tabla:          # Qt lo esconde al pie de la tabla
                 return tl.position().y() + tl.boundingRect().height()
-        elif nb.text()[:1] == ' ':
+        elif nb.text()[:1] == '\u2028':
             return None
         return None if self.salta(bf) else tl.position().y()
 
@@ -5287,6 +5287,589 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
     return len(hechos)
 
 
+# ── Paginación por bloques (ACU y metrados) ─────────────────────────────────
+# `_evitar_cortes` decide los saltos sobre el documento ya maquetado y cada
+# salto obliga a Qt a maquetar de nuevo todo lo que sigue: en los ACU eso
+# costaba más que el resto del reporte (3.2.6: 2,0 s; 3.2.4: 1,16 s).
+#
+# Aquí cada ACU (o planilla de metrados), con lo que lo sigue hasta el
+# próximo, es un documento aparte («trozo») que se maqueta ya en su lugar
+# definitivo: delante lleva unos bloques vacíos que dejan a Qt exactamente
+# como lo dejaría lo anterior del reporte (la misma `y` y el mismo pie de
+# hoja; ver `_Trozos._prefijo`). Así Qt hace las mismas cuentas que en el
+# documento entero: las medidas son las del reporte y cada hoja se dibuja con
+# las mismas coordenadas, sin corrimientos (el PDF guarda los números con 9
+# cifras: un trozo corrido escribiría otros redondeos y `pdftotext` armaría
+# distinto algunas líneas).
+#
+# Las reglas de `_evitar_cortes` se aplican en el mismo orden y con las mismas
+# medidas (literal): la tabla que quedaría partida se vuelve a maquetar en la
+# hoja siguiente, y el título que quedaría solo al pie salta con ella. Cada
+# tabla se maqueta una vez (dos si salta): el costo crece en línea con el
+# reporte. Lo que no se sabe repetir con certeza devuelve None y va el camino
+# de siempre (`_evitar_cortes`).
+
+#: Reportes que se paginan por bloques (ver `_PdfRenderer.por_bloques`).
+_TIPOS_POR_BLOQUES = frozenset({'acus', 'metrados'})
+
+#: En False, siempre el camino de siempre (para comparar en los tests).
+_POR_BLOQUES = True
+
+_Q = 64                     # QFixed: Qt mide en 1/64 de px
+_MIN_SIGUE = 40             # como en `_evitar_cortes`
+_RE_JUNTA_HTML = re.compile(r'<table class="(?:acu-wrap|totales)"')
+_RE_ETIQUETA_TROZO = re.compile(
+    r'<table\b|</table>|<h[1-6]\b|<thead\b[^>]*>(.*?)</thead>', re.S)
+
+
+class _NoPorBloques(Exception):
+    """Algo que la paginación por bloques no sabe repetir con certeza."""
+
+
+def _q(v: float) -> int:
+    return round(v * _Q)
+
+
+def _pie_tras_marco(y: int, ph: int) -> int:
+    """El pie de hoja que Qt pone tras una tabla que acaba en `y` (1/64 px):
+    `(currentPage() + 1) · pageHeight`, con `currentPage()` =
+    `(y / pageHeight).truncate()` en QFixed, cuya división REDONDEA a 1/64:
+    a menos de ph/128 (~7 px en A4) del pie ya cuenta la hoja siguiente."""
+    return ((((y << 6) + (ph >> 1)) // ph >> 6) + 1) * ph
+
+
+class _Flujo:
+    """`QTextLayoutStruct` del marco raíz: la `y` y el pie de la hoja en
+    curso, en 1/64 de px. El margen del documento es 0."""
+    __slots__ = ('ph', 'y', 'pie')
+
+    def __init__(self, ph: int, y: int = 0, pie: int | None = None):
+        self.ph, self.y, self.pie = ph, y, ph if pie is None else pie
+
+    def copia(self):
+        return _Flujo(self.ph, self.y, self.pie)
+
+    def nueva_hoja(self):                   # QTextLayoutStruct::newPage
+        self.pie += self.ph
+        self.y = max(self.y, self.pie - self.ph)
+
+
+class _Bloque:
+    """Un bloque del marco raíz de un trozo, con sus renglones (1/64 px)."""
+    __slots__ = ('b', 'tipo', 'salto_antes', 'salto_despues', 'tras_bloque',
+                 'margen', 'pos', 'lineas', 'titulo', 'texto')
+
+
+def _bloques_de_trozo(doc, desde: int) -> list:
+    """Los bloques del marco raíz de `doc` a partir del número de bloque
+    `desde` (lo que sigue a la tabla del trozo). Tras la tabla no puede
+    haber otro marco."""
+    import math
+    from PySide6.QtGui import QTextBlockFormat, QTextFormat
+    antes = QTextFormat.PageBreak_AlwaysBefore
+    despues = QTextFormat.PageBreak_AlwaysAfter
+    regla = QTextFormat.BlockTrailingHorizontalRulerWidth
+    fondo = QTextFormat.BackgroundBrush
+    tabla = None
+    for fr in doc.rootFrame().childFrames():
+        if fr.lastPosition() < doc.findBlockByNumber(desde).position():
+            tabla = fr
+        else:
+            raise _NoPorBloques('marco tras la tabla')
+    out = []
+    b = doc.findBlockByNumber(desde)
+    prev = None
+    while b.isValid():
+        bf = b.blockFormat()
+        pol = bf.pageBreakPolicy()
+        e = _Bloque()
+        e.b = b
+        e.salto_antes, e.salto_despues = bool(pol & antes), bool(pol & despues)
+        con_fondo = bf.hasProperty(regla) or bf.hasProperty(fondo)
+        tras_tabla = (prev is None and tabla is not None
+                      and tabla.lastPosition() == b.position() - 1)
+        if b.length() == 1 and tras_tabla:
+            e.tipo = 'HD'               # el vacío que Qt esconde tras la tabla
+            if con_fondo or e.salto_antes or e.salto_despues:
+                raise _NoPorBloques('bloque escondido con formato')
+        elif tras_tabla and b.text()[:1] == '\u2028':
+            raise _NoPorBloques('separador de línea tras tabla')
+        else:
+            e.tipo = 'B'
+            if bf.lineHeightType() in (QTextBlockFormat.FixedHeight,
+                                       QTextBlockFormat.MinimumHeight):
+                raise _NoPorBloques('alto de renglón fijo')
+        e.tras_bloque = prev is not None or tabla is None and b.blockNumber() > 0
+        tl = b.layout()
+        e.pos = _q(tl.position().y())
+        e.titulo = bf.headingLevel() > 0
+        e.texto = b.text()
+        e.lineas = []
+        for i in range(tl.lineCount()):
+            ln = tl.lineAt(i)
+            crudo = math.ceil(ln.ascent() + ln.descent() + ln.leading())
+            e.lineas.append((_q(ln.y()), _q(ln.height()),
+                             int(bf.lineHeight(crudo, 1) * _Q),
+                             int(bf.lineHeight(ln.height(), 1) * _Q)))
+        out.append(e)
+        prev = b
+        b = b.next()
+    return out
+
+
+def _bloque_en(e, st: _Flujo):
+    """Coloca el bloque `e` en el flujo (`layoutFlow` + `layoutBlock`).
+    Devuelve (posición, [y de cada renglón])."""
+    if e.salto_antes:
+        st.nueva_hoja()
+    y0, pie0 = st.y, st.pie
+    if e.tras_bloque:
+        st.y += e.margen
+    pos = st.y
+    ys = []
+    fondo = None
+    for _ry, alto, avance, abajo in e.lineas:
+        while st.y + alto > st.pie and st.ph >= alto:
+            st.nueva_hoja()
+        ys.append(st.y)
+        fondo = st.y + abajo
+        st.y += avance
+    if fondo is not None:
+        st.y = max(st.y, fondo)
+    if e.tipo == 'HD':
+        st.y, st.pie = y0, pie0
+    elif e.salto_despues:
+        st.nueva_hoja()
+    return pos, ys
+
+
+def _seguir_bloques(els: list, st: _Flujo):
+    """Repite el flujo de los bloques de un trozo y exige que cada bloque y
+    cada renglón caiga donde lo puso Qt: así se conoce el pie de hoja con
+    que sigue el reporte (Qt no lo dice)."""
+    for e in els:
+        entrada = st.copia()
+        if e.salto_antes:
+            entrada.nueva_hoja()
+        e.margen = e.pos - entrada.y if e.tras_bloque else 0
+        if e.margen < 0:
+            raise _NoPorBloques('margen negativo')
+        pos, ys = _bloque_en(e, st)
+        if e.tipo == 'HD':
+            continue                # Qt lo pone sobre el borde de la tabla
+        if pos != e.pos or ys != [e.pos + ry for ry, *_ in e.lineas]:
+            raise _NoPorBloques('el flujo no cuadra')
+
+
+def _trozos_html(html: str):
+    """(cabeza, [trozos], cola) del HTML del cuerpo: el primer trozo es lo
+    que va antes de la primera tabla junta; cada uno de los demás empieza en
+    una tabla junta y sigue hasta la próxima."""
+    i = html.index('<body>') + len('<body>')
+    j = html.rindex('</body>')
+    cuerpo = html[i:j]
+    inicios = [m.start() for m in _RE_JUNTA_HTML.finditer(cuerpo)]
+    if not inicios:
+        raise _NoPorBloques('sin tablas juntas')
+    trozos = [cuerpo[:inicios[0]]] + [
+        cuerpo[a:z] for a, z in zip(inicios, inicios[1:] + [len(cuerpo)])]
+    return html[:i], trozos, html[j:]
+
+
+def _preparar_trozo(html: str, sin_cabeceras: bool, titulos: set):
+    """El HTML del trozo con lo que le hace `_evitar_cortes`: sin la cabecera
+    de las tablas anidadas en la tabla junta (si cabe en una hoja) y con un
+    salto delante de los títulos `<hN>` de primer nivel cuyo número (en el
+    trozo) está en `titulos`. Devuelve (html, filas de cabecera quitadas)."""
+    out, pos, nivel, n_titulo, quitadas = [], 0, 0, 0, []
+    for m in _RE_ETIQUETA_TROZO.finditer(html):
+        g = m.group(0)
+        if g.startswith('<table'):
+            nivel += 1
+        elif g.startswith('</table'):
+            nivel -= 1
+        elif g.startswith('<h'):
+            if nivel == 0:
+                if n_titulo in titulos:
+                    if 'style' in html[m.end():html.index('>', m.end())]:
+                        raise _NoPorBloques('título con estilo propio')
+                    out.append(html[pos:m.end()])
+                    out.append(' style="page-break-before:always"')
+                    pos = m.end()
+                n_titulo += 1
+        elif nivel == 2 and sin_cabeceras:
+            out.append(html[pos:m.start()])
+            out.append(m.group(1))
+            pos = m.end()
+            quitadas.append(m.group(1).count('<tr'))
+    out.append(html[pos:])
+    if any(t >= n_titulo for t in titulos):
+        raise _NoPorBloques('título que no está')
+    return ''.join(out), quitadas
+
+
+class _Armado:
+    """Un trozo maquetado en su lugar: el documento, su tabla, la `y` donde
+    empieza lo que se dibuja y el flujo con que sigue el reporte."""
+    __slots__ = ('doc', 'tabla', 'pos', 'inicio', 'fin', 'desde', 'entrada', 'st',
+                 'bloques', 'cabe', 'quitadas', 'titulos', 'rect')
+
+
+class _Trozos:
+    """Arma cada trozo como documento aparte, en su lugar del reporte."""
+
+    def __init__(self, cabeza: str, cola: str, css: str, lw: float, lh: float):
+        self.cabeza, self.cola, self.css = cabeza, cola, css
+        self.lw, self.lh = lw, lh
+        self.ph = int(lh * _Q)
+        self.maquetados = 0
+        self.atrasados = 0          # trozos con el pie atrasado (tests)
+
+    def _doc(self):
+        d = documento_pdf()
+        d.setDefaultStyleSheet(self.css)
+        d.setDocumentMargin(0)
+        d.setPageSize(QSizeF(self.lw, self.lh))
+        # Con el documento ya maquetado (vacío), insertar el HTML lo maqueta
+        # de una sola pasada. Tras `setHtml` Qt maqueta por tramos y, con
+        # hojas, rehace cada tramo dos veces (~el doble de tiempo).
+        d.documentLayout().documentSize()
+        return d
+
+    def _prefijo(self, c, st: _Flujo):
+        """Bloques vacíos que dejan el flujo en `st` (la `y` y el pie de hoja
+        que deja lo anterior del reporte) justo delante de la tabla. El
+        último es el vacío que Qt esconde ante una tabla: salta a `st.y` sin
+        tocar el pie. Devuelve la `y` donde Qt debe dejar ese último."""
+        from PySide6.QtGui import QTextBlockFormat, QTextFormat
+        ph, pos = self.ph, st.y
+        hoja = pos // ph
+        fijo = QTextBlockFormat()
+        fijo.setLineHeight(1.0, QTextBlockFormat.FixedHeight.value)
+
+        def hasta_hoja_anterior():
+            # Un renglón de 1 px arriba del documento y, si hace falta, otro
+            # en la hoja anterior a la de la tabla (el margen lo lleva allí:
+            # Qt empuja el renglón hoja por hoja y deja el pie en esa hoja).
+            # Devuelve dónde acaba el último.
+            c.setBlockFormat(fijo)
+            if hoja < 2:
+                return _Q
+            bf = QTextBlockFormat(fijo)
+            bf.setTopMargin(((hoja - 1) * ph + 9 * _Q) / _Q)
+            c.insertBlock(bf)
+            return (hoja - 1) * ph + 11 * _Q
+
+        oculto = QTextBlockFormat()
+        if st.pie == (hoja + 1) * ph:
+            if hoja == 0:
+                oculto.setTopMargin(pos / _Q)
+                c.setBlockFormat(oculto)
+                return pos, False
+            hasta_hoja_anterior()
+            oculto.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
+            oculto.setTopMargin((pos - hoja * ph) / _Q)
+            c.insertBlock(oculto)
+            return pos, True
+        if st.pie == hoja * ph and hoja >= 1:
+            # Pie atrasado (un margen pasó la `y` del pie sin hoja nueva).
+            self.atrasados += 1
+            fin = hasta_hoja_anterior()
+            oculto.setTopMargin((pos - fin) / _Q)
+            c.insertBlock(oculto)
+            return pos, True
+        # Pie adelantado (`_pie_tras_marco`) justo antes de una tabla: no pasa
+        # en ACU ni metrados (entre tabla y tabla hay un renglón).
+        raise _NoPorBloques('pie de hoja que no se sabe repetir')
+
+    def armar(self, k: int, html: str, st: _Flujo, cabe: bool = True,
+              titulos: frozenset = frozenset()) -> _Armado:
+        """Maqueta el trozo `k` (0: lo de antes de la primera tabla) con el
+        flujo `st` de lo anterior. `cabe`: la tabla junta cabe en una hoja
+        (sus anidadas van sin cabecera, como las deja `_evitar_cortes`)."""
+        from PySide6.QtGui import QTextCursor as _C
+        html, quitadas = _preparar_trozo(html, k > 0 and cabe, titulos)
+        d = self._doc()
+        c = _C(d)
+        c.beginEditBlock()
+        if k:
+            y_oculto, con_previo = self._prefijo(c, st)
+        elif st.y or st.pie != self.ph:
+            raise _NoPorBloques('el principio no está arriba')
+        c.insertHtml(self.cabeza + html + self.cola)
+        c.endEditBlock()
+        self.maquetados += 1
+        _ajustar_montos(d)
+        lay = d.documentLayout()
+        a = _Armado()
+        a.doc, a.cabe, a.quitadas, a.titulos = d, cabe, quitadas, titulos
+        a.entrada = st.copia()
+        if not k:
+            a.tabla, a.pos, a.inicio, a.desde, a.rect = None, 0, 0, 0, None
+            a.fin = 0
+            a.bloques = _bloques_de_trozo(d, 0)
+            a.st = st.copia()
+            _seguir_bloques(a.bloques, a.st)
+            return a
+        tablas = [fr for fr in d.rootFrame().childFrames()
+                  if _MARCA_JUNTO in _anclas_del_bloque(
+                      d.findBlock(fr.cellAt(0, 0).firstPosition()))]
+        if len(tablas) != 1 or not hasattr(tablas[0], 'cellAt'):
+            raise _NoPorBloques('trozo sin su tabla')
+        t = tablas[0]
+        oculto = d.findBlock(t.firstPosition() - 1)
+        if con_previo and _q(oculto.layout().position().y()) != y_oculto:
+            raise _NoPorBloques('el prefijo no cuadra')
+        hd = d.findBlock(t.lastPosition() + 1)
+        if not hd.isValid() or hd.length() != 1:
+            raise _NoPorBloques('tabla sin el vacío de después')
+        r = lay.frameBoundingRect(t)
+        fin = _q(hd.layout().position().y() + hd.layout().boundingRect().height())
+        inicio = fin - _q(r.height())
+        # Qt puede pasar la tabla entera a la hoja siguiente: también lo
+        # haría en el documento entero.
+        if inicio != st.y and inicio != (st.y // self.ph + 1) * self.ph:
+            raise _NoPorBloques('la tabla no quedó en su lugar')
+        a.tabla, a.pos, a.inicio, a.rect = t, st.y, inicio, (r.top(), r.bottom())
+        a.fin = fin
+        a.desde = hd.blockNumber()
+        a.st = _Flujo(self.ph, fin, _pie_tras_marco(fin, self.ph))
+        a.bloques = _bloques_de_trozo(d, a.desde)
+        _seguir_bloques(a.bloques, a.st)
+        return a
+
+    def holgura(self, a: _Armado) -> float:
+        """`_MedidorTablas.holgura(t, False)` de la tabla con todas sus
+        cabeceras (las quitadas cuentan como en el documento entero)."""
+        med = _MedidorTablas.__new__(_MedidorTablas)
+        med.doc, med.lay = a.doc, a.doc.documentLayout()
+        h = med.holgura(a.tabla, False)
+        if a.quitadas:
+            maxlinea = 0.0
+            b = a.doc.findBlock(a.tabla.firstPosition())
+            while b.isValid() and b.position() <= a.tabla.lastPosition():
+                tl = b.layout()
+                for i in range(tl.lineCount()):
+                    maxlinea = max(maxlinea, tl.lineAt(i).height())
+                b = b.next()
+            pads = [h2.format().cellPadding() for h2 in a.tabla.childFrames()
+                    if hasattr(h2, 'cellAt')]
+            pad = max(pads) if pads else 0.0
+            h += sum(f * (2 * maxlinea + 2 * pad + 10) for f in a.quitadas)
+        return h
+
+
+class _CuerpoPorBloques:
+    """El cuerpo paginado: `pageCount()` y cada hoja dibujada con los
+    documentos de los trozos que caen en ella. Lo dibuja
+    `_PdfRenderer._dibujar_hojas`."""
+
+    def __init__(self, trozos, paginas: int, subs: dict):
+        self.trozos = trozos        # [(doc, desde px, hasta px)]
+        self.paginas = paginas
+        self.subs = subs
+
+    def pageCount(self) -> int:
+        return self.paginas
+
+    def dibujar_hoja(self, painter, g: int, lw: float, lh: float):
+        """Como `doc.drawContents(painter, QRectF(0, g·lh, lw, lh))` del
+        documento entero, con el painter ya corrido −g·lh: cada trozo está
+        maquetado en su lugar del reporte."""
+        arriba, abajo = g * lh, (g + 1) * lh
+        hoja = QRectF(0, arriba, lw, lh)
+        for doc, y0, y1 in self.trozos:
+            if y1 >= arriba - 1 and y0 <= abajo + 1:
+                doc.drawContents(painter, hoja)
+
+
+def _corta_px(top: float, bot: float, lh: float) -> bool:
+    """La regla de `_evitar_cortes`, con las mismas cuentas en px."""
+    return bot - top < lh * 0.97 and int(top // lh) != int((bot - 1) // lh)
+
+
+def _paginar_por_bloques(html: str, css: str, lw: float,
+                         lh: float) -> _CuerpoPorBloques:
+    """Decide los saltos como `_evitar_cortes` (literal: regla por regla, en
+    orden, cada una medida con los saltos de las anteriores) maquetando cada
+    trozo en su lugar, y arma el cuerpo."""
+    import math
+    from urllib.parse import unquote
+    cabeza, htmls, cola = _trozos_html(html)
+    # El CSS de la cabeza es el mismo que el de `setDefaultStyleSheet`: dos
+    # veces da lo mismo y leerlo en cada trozo costaba ~13 % del reporte.
+    i, j = cabeza.find('<style>'), cabeza.find('</style>')
+    if 0 <= i < j and cabeza[i + 7:j].strip() == css.strip():
+        cabeza = cabeza[:i] + cabeza[j + 8:]
+    T = _Trozos(cabeza, cola, css, lw, lh)
+    saltos = 0
+
+    ph = T.ph
+    zona = 40 * _Q
+    naturales = {}          # k → alto natural (px), con cabeceras, de la tabla k
+
+    def armar(k, st, cabe=True, titulos=frozenset()):
+        a = T.armar(k, htmls[k], st, cabe, titulos)
+        if a.tabla is not None and not cabe and a.inicio == st.y:
+            top, bot = a.rect
+            # Lejos del pie Qt no la toca: ese es su alto natural.
+            if _q(bot) + zona <= (a.inicio // ph + 1) * ph:
+                naturales[k] = bot - top
+        return a
+
+    def cabe_en_hoja(a):
+        """True/False: la tabla cabe en una hoja según `_evitar_cortes`, que
+        mira su alto en el documento sin saltos. Casi siempre basta acotarlo:
+        el alto aquí y lo que Qt puede estirarla al partirla. None: hay que
+        mirarlo en el documento sin saltos (`x_alto`)."""
+        top, bot = a.rect
+        alto = bot - top
+        partida = int((a.inicio / _Q) // lh) != int((bot - 1) // lh)
+        if alto + T.holgura(a) < lh * 0.97:     # estirada o no, el natural
+            return True                          # no es más alto
+        if alto >= lh * 0.97 and (not partida
+                                  or alto - T.holgura(a) >= lh * 0.97):
+            return False
+        return None
+
+    # El documento sin saltos, hasta donde haga falta: el flujo al empezar
+    # cada trozo, con las tablas en su alto natural salvo las que allí
+    # quedan cerca del pie (esas se maquetan en su lugar, con cabeceras).
+    x_flujo = {}
+
+    def x_bloques(a, st):
+        titulos = [e for e in a.bloques if e.titulo]
+        for e in a.bloques:
+            puesto = e.titulo and titulos.index(e) in a.titulos
+            if puesto:
+                e.salto_antes = False
+            try:
+                _bloque_en(e, st)
+            finally:
+                if puesto:
+                    e.salto_antes = True
+
+    def x_tabla(k, st):
+        """Pone la tabla del trozo k en `st` (documento sin saltos) y
+        devuelve su alto allí."""
+        alto = naturales.get(k)
+        if (alto is not None and st.pie == (st.y // ph + 1) * ph
+                and st.y + _q(alto) + zona <= st.pie):
+            st.y += _q(alto)
+        else:
+            m = T.armar(k, htmls[k], st, False)
+            alto = m.rect[1] - m.rect[0]
+            st.y = m.fin
+        st.pie = _pie_tras_marco(st.y, ph)
+        return alto
+
+    def x_alto(k):
+        if not x_flujo:
+            st = _Flujo(ph)
+            x_bloques(armados[0], st)
+            x_flujo[1] = st
+        for j in range(max(x_flujo), k):
+            st = x_flujo[j].copia()
+            x_tabla(j, st)
+            x_bloques(armados[j], st)
+            x_flujo[j + 1] = st
+        return x_tabla(k, x_flujo[k].copia())
+
+    def regla_tabla(k, st, crudo=None):
+        """El trozo k (k ≥ 1) con la regla de su tabla: si quedaría partida y
+        cabe en una hoja, salta a la siguiente. Se mide como la mide
+        `_evitar_cortes`: sin la cabecera de las anidadas solo si cabe."""
+        nonlocal saltos
+        a = crudo if crudo is not None else armar(k, st)
+        salta = _corta_px(*a.rect, lh)
+        if salta:
+            sig = st.copia()
+            sig.nueva_hoja()
+            a = armar(k, sig)
+        # Cabe o no es del documento sin saltos: da igual dónde se mire.
+        cabe = cabe_en_hoja(a)
+        if cabe is None:
+            cabe = x_alto(k) < lh * 0.97
+        if not cabe:
+            # Alta: conserva sus cabeceras y con ellas se mide.
+            a = armar(k, st, False)
+            salta = _corta_px(*a.rect, lh)
+            if salta:
+                sig = st.copia()
+                sig.nueva_hoja()
+                a = armar(k, sig, False)
+        saltos += salta
+        return a
+
+    armados = []
+    a = armar(0, _Flujo(ph))
+    k = 0
+    crudo = None                    # el trozo k+1 sin salto, ya armado
+    while True:
+        # Reglas de los títulos del trozo k, en orden; el que no tiene nada
+        # con texto detrás se mide con la tabla del trozo k+1.
+        n = 0
+        while True:
+            titulos = [e for e in a.bloques if e.titulo]
+            if n >= len(titulos):
+                break
+            if n in a.titulos:
+                n += 1
+                continue
+            e = titulos[n]
+            lay = a.doc.documentLayout()
+            i = a.bloques.index(e)
+            sig = next((x for x in a.bloques[i + 1:] if x.texto.strip()), None)
+            top = lay.blockBoundingRect(e.b).top()
+            if sig is not None:
+                bot = lay.blockBoundingRect(sig.b).bottom()
+            elif k + 1 < len(htmls):
+                if crudo is None:
+                    crudo = armar(k + 1, a.st)
+                r_top, r_bot = crudo.rect
+                r_alto = r_bot - r_top
+                bot = r_top + min(r_alto, r_alto if r_alto <= lh else _MIN_SIGUE)
+            else:
+                n += 1
+                continue
+            if _corta_px(top, bot, lh):
+                saltos += 1
+                a = armar(k, a.entrada, a.cabe, a.titulos | {n})
+                crudo = None
+            n += 1
+        armados.append(a)
+        if k + 1 >= len(htmls):
+            break
+        k += 1
+        a = regla_tabla(k, a.st, crudo)
+        crudo = None
+
+    fin = a.st.y
+    raiz = a.doc.documentLayout().frameBoundingRect(a.doc.rootFrame())
+    if _q(raiz.height()) != fin:
+        raise _NoPorBloques('el final no cuadra')
+    paginas = max(1, math.ceil((fin / _Q) / lh))
+    trozos, marcas = [], []
+    for a in armados:
+        trozos.append((a.doc, a.pos / _Q - 1, a.st.y / _Q + 1))
+        lay = a.doc.documentLayout()
+        b = (a.doc.findBlock(a.tabla.firstPosition()) if a.tabla is not None
+             else a.doc.begin())
+        while b.isValid():
+            for an in _anclas_del_bloque(b):
+                if an.startswith(_PREFIJO_SUB):
+                    marcas.append((lay.blockBoundingRect(b).top(),
+                                   unquote(an[len(_PREFIJO_SUB):])))
+            b = b.next()
+    _ULTIMOS_CORTES.clear()
+    _ULTIMOS_CORTES.update({'por_bloques': True, 'saltos': saltos,
+                            'trozos': len(armados),
+                            'maquetados': T.maquetados,
+                            'pie_atrasado': T.atrasados})
+    return _CuerpoPorBloques(trozos, paginas,
+                             _subs_de_marcas(marcas, lh, paginas))
+
+
 class _PdfRenderer:
     """Renderiza HTML a PDF con encabezado y pie de página dibujados con QPainter."""
 
@@ -5326,6 +5909,9 @@ class _PdfRenderer:
         self.titulo_cover: str | None = None
         self._sub_pagina: str | None = None
         self._varios_subs: bool | None = None
+        #: Paginar el cuerpo por bloques (`_TIPOS_POR_BLOQUES`): lo pone quien
+        #: sabe qué reporte es.
+        self.por_bloques = False
 
         # Geometría — escalada al papel y orientación elegidos.
         w_in, h_in = self.PAPER_SIZES_IN[self.paper]
@@ -5942,6 +6528,21 @@ class _PdfRenderer:
         _evitar_cortes(doc, lh)
         return doc
 
+    def _maquetar_por_bloques(self, body_html: str):
+        """El cuerpo paginado por bloques (ver `_paginar_por_bloques`), o
+        None si hay que ir por el camino de siempre (`_maquetar`)."""
+        html = _marcar_cortes(self._wrap_html(body_html))
+        if _MARCA_TITULO in html:
+            return None
+        lw, lh = self._pagina_logica()
+        css = _base_css(self.formato).replace('<style>', '').replace('</style>', '')
+        try:
+            return _paginar_por_bloques(html, css, lw, lh)
+        except _NoPorBloques as ex:
+            _ULTIMOS_CORTES.clear()
+            _ULTIMOS_CORTES.update({'por_bloques': False, 'motivo': str(ex)})
+            return None
+
     def _dibujar_hojas(self, writer, painter, doc, hojas, total_pages: int,
                        subs_pag: dict, portada: bool):
         """Dibuja las hojas del cuerpo `hojas` = [(j, g)]: la hoja j de `doc`
@@ -5977,7 +6578,10 @@ class _PdfRenderer:
             # Mover el cuerpo para que muestre la página g
             if j == g:
                 painter.translate(0, -g * lh)
-                doc.drawContents(painter, QRectF(0, g * lh, lw, lh))
+                if isinstance(doc, _CuerpoPorBloques):
+                    doc.dibujar_hoja(painter, g, lw, lh)
+                else:
+                    doc.drawContents(painter, QRectF(0, g * lh, lw, lh))
             else:
                 corr = (g - j) * ph
                 painter.translate(0, corr - g * lh)
@@ -6004,9 +6608,15 @@ class _PdfRenderer:
             maquetado = comp['docs'].get(clave)
         if maquetado is None:
             # ── Pre-render: paginar el cuerpo para saber total de páginas
-            doc = self._maquetar(body_html)
-            n_body_pages = max(1, doc.pageCount())
-            maquetado = (doc, n_body_pages, _subs_por_pagina(doc, lh, n_body_pages))
+            doc = None
+            if self.por_bloques and _POR_BLOQUES and not _CORTES_LITERAL:
+                doc = self._maquetar_por_bloques(body_html)
+            if doc is not None:
+                maquetado = (doc, doc.pageCount(), doc.subs)
+            else:
+                doc = self._maquetar(body_html)
+                n_body_pages = max(1, doc.pageCount())
+                maquetado = (doc, n_body_pages, _subs_por_pagina(doc, lh, n_body_pages))
             if comp is not None:
                 comp['docs'][clave] = maquetado
         doc, n_body_pages, subs_pag = maquetado
@@ -6726,6 +7336,7 @@ def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
     titulo, body, proy = _build_html_for(tipo, pid, solo_pids, sub=sub)
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient)
+    renderer.por_bloques = tipo in _TIPOS_POR_BLOQUES
     return renderer.render_to_buffer(body)
 
 
@@ -6765,6 +7376,7 @@ def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
     renderer = _PdfRenderer(proy, titulo, with_cover=with_cover,
                               paper=paper, orient=orient,
                               pie_offset=pie_offset, pie_total=pie_total)
+    renderer.por_bloques = tipo in _TIPOS_POR_BLOQUES
     renderer.render_to_file(body, out_path)
     if tipo == 'especificaciones':
         _anexar_fichas_especificaciones(pid, out_path, pie_offset, pie_total,
@@ -7857,4 +8469,5 @@ def generar_pdf_seccion_archivo(seccion: str, num: int, pid: int,
                               paper='A4', orient='portrait',
                               pie_offset=pie_offset, pie_total=pie_total)
     renderer.titulo_cover = titulo_cover
+    renderer.por_bloques = seccion in _TIPOS_POR_BLOQUES
     renderer.render_to_file(body, out_path)
