@@ -1076,7 +1076,19 @@ class _PillDropdown(QPushButton):
                 f"QPushButton:hover {{ border-color:{BLUE_500}; color:{SLATE_700}; }}"
             )
 
+    #: Ancho (px) de la zona de la «×» al final de la pill con un filtro puesto.
+    _ANCHO_X = 28
+
+    def mousePressEvent(self, e):
+        self._clic_x = e.position().x()
+        super().mousePressEvent(e)
+
     def _show_menu(self):
+        # Clic sobre la «×» de un filtro puesto: lo quita, sin abrir el menú.
+        clic_x, self._clic_x = getattr(self, '_clic_x', -1), -1
+        if self._data is not None and clic_x >= self.width() - self._ANCHO_X:
+            self._select(None, 0)
+            return
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         # Opción "todos"

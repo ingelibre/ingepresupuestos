@@ -33,7 +33,7 @@ import sys
 import tempfile
 import time
 
-PID = 397            # PLAZA PRINCIPAL DE YANQUE, el proyecto del seed público
+PID = int(os.environ.get("INGEPPTO_BENCH_PID", 397))  # 397 = PLAZA PRINCIPAL DE YANQUE (seed público); 396 = Llamkasun, el grande
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
 
