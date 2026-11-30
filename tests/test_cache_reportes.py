@@ -68,6 +68,11 @@ def _limpio(monkeypatch):
 
 @pytest.fixture(scope='module')
 def vista():
+    # La selección de secciones del Completo se guarda en QSettings, y otro
+    # archivo de la misma corrida (test_completo_progresivo) puede haber
+    # dejado una corta: aquí se parte de «todas» (ronda de Windows, 30-11).
+    from PySide6.QtCore import QSettings
+    QSettings('ingePresupuestos', 'reportes').remove(f'completo_secciones_{PID}')
     v = rv.ReportesView(PID, 'cache', autoselect=False)
     yield v
     v.close()
