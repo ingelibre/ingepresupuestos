@@ -229,6 +229,8 @@ def mover_insumo_acu(conn, part_id: int, acu_item_id: int, paso: int) -> bool:
     ids[i], ids[j] = ids[j], ids[i]
     conn.executemany("UPDATE acu_items SET orden = ? WHERE id = ?",
                      [(n, x) for n, x in enumerate(ids)])
+    from core.acu_vinculo import sincronizar       # el orden también se comparte
+    sincronizar(conn, part_id)
     return True
 
 
@@ -796,6 +798,9 @@ def init_db():
         # Es un atributo de la fila, NO una fila nueva: así no toca la
         # numeración, los totales, las exportaciones ni los importadores.
         ('part_separador', "ALTER TABLE partidas ADD COLUMN separador TEXT DEFAULT ''"),
+        # ACU vinculado (issue #45): mismo valor en el mismo proyecto = las
+        # partidas comparten insumos y rendimiento. Ver `core/acu_vinculo.py`.
+        ('acu_vinculo', "ALTER TABLE partidas ADD COLUMN acu_vinculo INTEGER"),
     ]:
         try:
             conn.execute(ddl)
@@ -1414,6 +1419,11 @@ def _recalcular_pu(conn, part_id: int, _vistos: frozenset = frozenset()) -> floa
     ).fetchall()
     cu = _pu_desde_items(items)
     conn.execute("UPDATE partidas SET precio_unitario=? WHERE id=?", (cu, part_id))
+    # ACU vinculado (issue #45): la partida que se recalcula manda sobre las
+    # de su grupo. Este es el paso común de toda edición del ACU, así que
+    # ningún sitio que guarda tiene que saber que existen los grupos.
+    from core.acu_vinculo import sincronizar
+    sincronizar(conn, part_id, cu)
     vistos = _vistos | {part_id}
     padres = [r[0] for r in conn.execute(
         "SELECT DISTINCT partida_id FROM acu_items WHERE sub_partida_id=?", (part_id,))]

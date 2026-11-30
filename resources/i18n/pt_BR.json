@@ -3329,5 +3329,21 @@
  "La partida ya tiene insumos.": "O serviço já tem insumos.",
  "asignar un ACU": "atribuir uma CPU",
  "{n} de las {t} partidas ya tienen insumos.": "{n} dos {t} serviços já têm insumos.",
- "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Substituir» deixa só os da CPU da biblioteca, com sua produtividade. «Adicionar» soma-os aos que já existem e mantém a produtividade do serviço."
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Substituir» deixa só os da CPU da biblioteca, com sua produtividade. «Adicionar» soma-os aos que já existem e mantém a produtividade do serviço.",
+ "Comparten este ACU:": "Compartilham esta CPU:",
+ "Desvincular ACU": "Desvincular CPU",
+ "Desvincular esta partida": "Desvincular este serviço",
+ "Duplicar con ACU vinculado": "Duplicar com CPU vinculada",
+ "Estas partidas no tienen la misma unidad que la que manda ({und}):\n\n{lista}\n\nUn mismo ACU con otra unidad suele ser un error. ¿Vincular de todas formas?": "Estes serviços não têm a mesma unidade do que manda ({und}):\n\n{lista}\n\nUma mesma CPU com outra unidade costuma ser um erro. Vincular mesmo assim?",
+ "Este ACU es compartido: lo que cambies en insumos o rendimiento se aplica también a:": "Esta CPU é compartilhada: o que você mudar em insumos ou produtividade também se aplica a:",
+ "Selecciona al menos dos partidas en el árbol.": "Selecione pelo menos dois serviços na árvore.",
+ "Vinculado con 1 partida": "Vinculada a 1 serviço",
+ "Vinculado con {n} partidas": "Vinculada a {n} serviços",
+ "Vincular ACU": "Vincular CPU",
+ "Vincular ACU…": "Vincular CPU…",
+ "desvincular un ACU": "desvincular uma CPU",
+ "vincular un ACU": "vincular uma CPU",
+ "{n} partida(s) comparten ahora el ACU de {item} — Ctrl+Z lo deshace.": "{n} serviço(s) agora compartilham a CPU de {item} — Ctrl+Z desfaz.",
+ "{n} partida(s) desvinculada(s): su ACU ya no se comparte.": "{n} serviço(s) desvinculado(s): sua CPU não é mais compartilhada.",
+ "{n} partidas compartirán el mismo ACU (insumos y rendimiento): lo que cambies en una se aplicará a todas. Su descripción y su metrado no cambian.\n\n¿Qué ACU manda?": "{n} serviços vão compartilhar a mesma CPU (insumos e produtividade): o que você mudar em um vale para todos. A descrição e o quantitativo não mudam.\n\nQual CPU manda?"
 }
