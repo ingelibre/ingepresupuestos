@@ -153,15 +153,19 @@ def lineas_simples(proyecto, cd: float):
     return [l for l in lineas if l['valor'] or l['tipo'] == 'subtotal'], _rn(sub + igv, dec)
 
 
-def pie_efectivo(conn, proyecto_id: int, cd: float):
+def pie_efectivo(conn, proyecto_id: int, cd: float, proyecto=None):
     """El pie que se IMPRIME: el configurado o, si el proyecto nunca lo
     configuró, el simple. Con `calcular_pie` a secas ese proyecto imprimía el
     costo directo como PRESUPUESTO TOTAL mientras el KPI y el monto en letras
-    (`calcular_totales`) llevaban gastos, utilidad e impuesto."""
+    (`calcular_totales`) llevaban gastos, utilidad e impuesto.
+
+    Es el ÚNICO dueño del total a imprimir (issue #56): `calcular_totales`
+    toma de aquí su `total`, y la fila del total, el KPI y el «Son: …» salen
+    de ese número. `proyecto` es la fila del proyecto si ya se tiene."""
     lineas, total = calcular_pie(conn, proyecto_id, cd)
     if lineas is None:
-        proy = conn.execute("SELECT * FROM proyectos WHERE id=?",
-                            (proyecto_id,)).fetchone()
+        proy = proyecto if proyecto is not None else conn.execute(
+            "SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
         if proy is not None:
             return lineas_simples(proy, cd)
     return lineas, total

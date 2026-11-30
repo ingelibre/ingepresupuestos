@@ -1305,27 +1305,22 @@ def totales_de_cd(conn, proyecto_id, cd, proyecto=None) -> dict:
     if proyecto is None:
         proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?",
                                 (proyecto_id,)).fetchone()
-    # El pie sale de `core.pie.calcular_pie`, su único cálculo (issue #3).
-    # None = el proyecto nunca configuró su pie → fórmula simple con los
-    # campos del proyecto. Si existe CUALQUIER línea (aunque todas estén
-    # inactivas) manda el pie: «todo desactivado» no debe caer al cálculo
-    # simple y aplicar en silencio `utilidad_pct` / `igv_pct`.
-    from core.pie import calcular_pie, es_impuesto
-    lineas, total_obra = calcular_pie(conn, proyecto_id, cd)
-    if lineas is not None:
-        gf = sum(l['valor'] for l in lineas if l['codigo'] == 'GG')
-        utilidad = sum(l['valor'] for l in lineas if l['codigo'] == 'UTIL')
-        igv = sum(l['valor'] for l in lineas
-                  if l['tipo'] != 'subtotal' and es_impuesto(l) and l['codigo'] == 'IGV')
-        subs = [l['valor'] for l in lineas if l['tipo'] == 'subtotal']
-        subtotal = subs[-1] if subs else cd + gf + utilidad
-    else:
-        # Fallback: fórmula simple desde campos del proyecto
-        from core.pie import lineas_simples
-        simples, total_obra = lineas_simples(proyecto, cd)
-        val = {l['codigo']: l['valor'] for l in simples}
-        gf, utilidad = val.get('GG', 0.0), val.get('UTIL', 0.0)
-        subtotal, igv = val['SUB'], val.get('IGV', 0.0)
+    # El total es el del pie IMPRESO, `core.pie.pie_efectivo` (issue #56):
+    # el configurado o, si el proyecto nunca abrió su pestaña «Pie», el
+    # simple con sus porcentajes. Antes este cálculo tenía su propio
+    # respaldo y el «Son: …» (que lee de aquí) y la fila del total (que lee
+    # de `pie_efectivo`) eran dos caminos. Si existe CUALQUIER línea (aunque
+    # todas estén inactivas) manda el pie: «todo desactivado» no cae al
+    # cálculo simple.
+    from core.pie import es_impuesto, pie_efectivo
+    lineas, total_obra = pie_efectivo(conn, proyecto_id, cd, proyecto)
+    lineas = lineas or []
+    gf = sum(l['valor'] for l in lineas if l['codigo'] == 'GG')
+    utilidad = sum(l['valor'] for l in lineas if l['codigo'] == 'UTIL')
+    igv = sum(l['valor'] for l in lineas
+              if l['tipo'] != 'subtotal' and es_impuesto(l) and l['codigo'] == 'IGV')
+    subs = [l['valor'] for l in lineas if l['tipo'] == 'subtotal']
+    subtotal = subs[-1] if subs else cd + gf + utilidad
 
     return {
         'cd': cd, 'gf': gf, 'utilidad': utilidad,

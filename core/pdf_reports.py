@@ -1408,9 +1408,9 @@ def _html_presupuesto(pid: int, proy: dict, items: list, totales: dict, *,
         )
         return "\n".join(parts)
 
-    # Monto total en letras — debajo del pie, alineado a la derecha
-    total_letras = _monto_en_letras(totales.get('total', 0) or 0,
-                                     proy.get('moneda') or 'Soles')
+    # Monto total en letras — debajo del pie, alineado a la derecha. Sale de
+    # la fila del total que se acaba de imprimir (issue #56).
+    total_letras = _monto_en_letras(pie_rows[-1][1], proy.get('moneda') or 'Soles')
     parts.append('<p style="margin-top:18pt">&nbsp;</p>')
     parts.append(
         f'<p align="right" style="margin-top:0;font-style:italic;'
@@ -4202,9 +4202,9 @@ def _html_resumen_ejecutivo(pid: int, proy: dict, items: list, totales: dict) ->
         '<table border="0" cellpadding="0" cellspacing="0" width="100%">'
         f'{"".join(pie_html)}</table>'
     )
-    # Monto total escrito en letras (formato peruano de obras)
-    total_letras = _monto_en_letras(totales.get('total', 0),
-                                     proy.get('moneda') or 'Soles')
+    # Monto total escrito en letras (formato peruano de obras): el de la
+    # fila del total que se acaba de imprimir (issue #56).
+    total_letras = _monto_en_letras(pie_rows[-1][1], proy.get('moneda') or 'Soles')
     parts.append(
         f'<p style="margin-top:6pt;font-style:italic;color:{SLATE_700};'
         f' font-size:9pt">Son: {escape(total_letras)}.</p>'
