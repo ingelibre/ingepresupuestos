@@ -39,7 +39,7 @@ from PySide6.QtGui import (
 from core.database import (
     calcular_totales, cuadrilla_reporte, es_herramienta_pct, get_acu_items, get_config, get_db,
     get_decimales_ppto, get_decimales_metrado, get_decimales_cant_acu, get_insumos_proyecto,
-    get_insumos_para_partidas, set_config, _orden_mo, _rn,
+    get_insumos_para_partidas, nota_desperdicio, set_config, _orden_mo, _rn,
 )
 from core.paises import etiqueta_tributaria
 from core import reporte_sub as _RS
@@ -1603,10 +1603,13 @@ def _html_acus(pid: int, proy: dict, items: list) -> str:
                             'EQ': 'pill-eq', 'SC': 'pill-sc'}.get(tipo, 'pill-mat')
                 cls = "alt" if (j % 2) else ""
                 oculta = solo_monto and es_herramienta_pct(tipo, it.get('unidad'))
+                nota = nota_desperdicio(it.get('desperdicio'))
+                nota = (f' <span style="color:{SLATE_500}">({nota})</span>'
+                        if nota else '')
                 rows.append(
                     f'<tr class="{cls}">'
                     f'<td><span class="pill {pill_cls}">{escape(tipo)}</span></td>'
-                    f'<td>{escape(it.get("descripcion") or "")}</td>'
+                    f'<td>{escape(it.get("descripcion") or "")}{nota}</td>'
                     f'<td class="c">{"" if oculta else escape(it.get("unidad") or "")}</td>'
                     f'<td class="r">{"" if oculta else _fmt_cuadrilla(it)}</td>'
                     f'<td class="r">{"" if oculta else _fmt(it.get("cantidad"), get_decimales_cant_acu(tipo))}</td>'

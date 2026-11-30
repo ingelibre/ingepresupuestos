@@ -84,7 +84,9 @@ HERRAMIENTAS: list[dict] = [
                          ("project_id",))},
     {"name": "get_acu", "lee": True,
      "description": "Análisis de costo unitario de una partida: rendimiento, "
-                    "insumos con cuadrilla, cantidad, precio y parcial.",
+                    "insumos con cuadrilla, cantidad, precio y parcial. "
+                    "`quantity` es la neta; con `waste_pct` (desperdicio) el "
+                    "parcial usa `quantity_with_waste`.",
      "inputSchema": _obj({"item_id": _PART}, ("item_id",))},
     {"name": "search_library", "lee": True,
      "description": "Busca en la biblioteca de costos unitarios (partidas "
@@ -220,13 +222,17 @@ HERRAMIENTAS: list[dict] = [
          "item_ids": {"type": "array", "minItems": 1, "maxItems": 500,
                       "items": _ID}}, ("project_id", "item_ids"))},
     {"name": "edit_acu", "lee": False,
-     "description": "Cambia la cuadrilla o la cantidad de insumos que YA están en "
-                    "el ACU (`changes`), o los quita (`remove`). Para agregar, "
-                    "set_acu.",
+     "description": "Cambia la cuadrilla, la cantidad o el % de desperdicio "
+                    "(`waste_pct`, solo materiales y subcontratos) de insumos "
+                    "que YA están en el ACU (`changes`), o los quita "
+                    "(`remove`). Para agregar, set_acu.",
      "inputSchema": _obj({
          "item_id": _PART,
          "changes": {"type": "array", "minItems": 1, "maxItems": 200,
-                     "items": _obj(dict(_REF_ACU, crew=_POS, quantity=_POS))},
+                     "items": _obj(dict(_REF_ACU, crew=_POS, quantity=_POS,
+                                        waste_pct={"type": "number",
+                                                   "minimum": 0,
+                                                   "maximum": 100}))},
          "remove": {"type": "array", "minItems": 1, "maxItems": 200,
                     "items": _obj(_REF_ACU)}}, ("item_id",))},
     {"name": "update_project", "lee": False,

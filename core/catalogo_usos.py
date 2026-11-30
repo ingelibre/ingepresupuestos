@@ -207,7 +207,7 @@ def _filtro_editables(alias_partida: str = 'p') -> str:
 def _recalcular_cu_biblioteca(conn, cu_ids) -> None:
     for cu_id in cu_ids:
         items = [dict(x) for x in conn.execute(
-            """SELECT bi.cantidad, COALESCE(bi.precio, r.precio, 0) AS precio,
+            """SELECT bi.cantidad, bi.desperdicio, COALESCE(bi.precio, r.precio, 0) AS precio,
                       r.unidad, r.tipo
                FROM biblioteca_acu_items bi JOIN recursos r ON r.id = bi.recurso_id
                WHERE bi.cu_id = ?""", (cu_id,))]
@@ -221,23 +221,34 @@ def _mover_lineas(conn, tabla: str, dueño: str, viejo: int, nuevo: int,
     ACU ya tenía `nuevo`, junta las dos líneas en una (suma cuadrilla y
     cantidad; el precio propio de la línea que ya estaba se conserva) para no
     dejar el insumo repetido. Devuelve (dueños tocados, líneas)."""
+    from core.database import admite_desperdicio, factor_desperdicio
     filas = conn.execute(
-        f"SELECT t.id, t.{dueño} AS dueño, t.cuadrilla, t.cantidad FROM {tabla} t"
+        f"SELECT t.id, t.{dueño} AS dueño, t.cuadrilla, t.cantidad, t.desperdicio"
+        f" FROM {tabla} t"
         + (" JOIN partidas p ON p.id = t.partida_id" if filtro else '')
         + f" WHERE t.recurso_id = ?{filtro}", (viejo,)).fetchall()
+    rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?", (nuevo,)).fetchone()
+    admite = bool(rn) and admite_desperdicio(rn['tipo'], rn['unidad'])
     tocados, n = set(), 0
     for f in filas:
         ya = conn.execute(
-            f"SELECT id FROM {tabla} WHERE {dueño}=? AND recurso_id=? ORDER BY id LIMIT 1",
-            (f['dueño'], nuevo)).fetchone()
+            f"SELECT id, desperdicio FROM {tabla} WHERE {dueño}=? AND recurso_id=?"
+            f" ORDER BY id LIMIT 1", (f['dueño'], nuevo)).fetchone()
         if ya:
+            # La cantidad que se suma va a la cuenta del desperdicio de la
+            # línea que queda (issue #59): la cantidad efectiva no cambia.
+            cant = ((f['cantidad'] or 0) * factor_desperdicio(f['desperdicio'])
+                    / factor_desperdicio(ya['desperdicio']))
             conn.execute(
                 f"UPDATE {tabla} SET cuadrilla = COALESCE(cuadrilla,0) + ?,"
                 f" cantidad = COALESCE(cantidad,0) + ? WHERE id=?",
-                (f['cuadrilla'] or 0, f['cantidad'] or 0, ya['id']))
+                (f['cuadrilla'] or 0, cant, ya['id']))
             conn.execute(f"DELETE FROM {tabla} WHERE id=?", (f['id'],))
-        else:
+        elif admite:
             conn.execute(f"UPDATE {tabla} SET recurso_id=? WHERE id=?", (nuevo, f['id']))
+        else:
+            conn.execute(f"UPDATE {tabla} SET recurso_id=?, desperdicio=0 WHERE id=?",
+                         (nuevo, f['id']))
         tocados.add(f['dueño'])
         n += 1
     return tocados, n

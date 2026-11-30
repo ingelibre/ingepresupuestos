@@ -12,7 +12,7 @@ import re
 import io
 from core.database import (get_db, calcular_totales, get_acu_items, get_decimales_metrado,
                            get_decimales_cant_acu, cuadrilla_reporte, ORDEN_ACU_SQL,
-                           es_herramienta_pct)
+                           es_herramienta_pct, factor_desperdicio, nota_desperdicio)
 from utils.formatting import (
     ITEM_TRAMOS_POR_LINEA, con_moneda_del_proyecto, fmt as _fmt_moneda, fmt_doc,
     fmt_pct, monto_en_letras, separadores)
@@ -1415,7 +1415,9 @@ def exportar_acus(proyecto_id, sub=None):
                 c_t.font = Font(name='Inter', bold=True, size=10, color=tipo_color)
                 c_t.alignment = Alignment(horizontal='left', vertical='top')
                 # Col 2: Recurso (descripción) — luego mergear con col 3
-                c_d = ws.cell(r, 2, it['descripcion'] or '')
+                _nota = nota_desperdicio(it.get('desperdicio'))
+                c_d = ws.cell(r, 2, (it['descripcion'] or '')
+                              + (f" ({_nota})" if _nota else ''))
                 c_d.font = Font(name='Inter', size=10, color=C_SLATE_900)
                 c_d.alignment = Alignment(horizontal='left', vertical='top',
                                            wrap_text=True)
@@ -2806,7 +2808,8 @@ def exportar_reporte_completo(proyecto_id):
             ra += 1
             subtotal = 0
             for it in tipo_items:
-                precio = it['precio'] or 0; cant = it['cantidad'] or 0
+                precio = it['precio'] or 0
+                cant = (it['cantidad'] or 0) * factor_desperdicio(it['desperdicio'])
                 oculta = it['id'] in montos_h
                 parcial = montos_h[it['id']] if oculta else precio * cant
                 subtotal += parcial
@@ -3269,7 +3272,7 @@ def exportar_pdf(proyecto_id):
             subtipo = 0
             for it in tipo_items:
                 precio  = it['precio']   or 0
-                cant    = it['cantidad'] or 0
+                cant    = (it['cantidad'] or 0) * factor_desperdicio(it['desperdicio'])
                 oculta = it['id'] in montos_h
                 parcial = montos_h[it['id']] if oculta else precio * cant
                 subtipo += parcial

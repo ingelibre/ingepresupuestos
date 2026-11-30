@@ -3330,5 +3330,10 @@
  "La partida ya tiene insumos.": "The item already has resources.",
  "asignar un ACU": "assign a UPA",
  "{n} de las {t} partidas ya tienen insumos.": "{n} of the {t} items already have resources.",
- "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Replace» keeps only those of the library UPA, with its output rate. «Add» appends them to the existing ones and keeps the item's output rate."
+ "«Reemplazar» deja solo los del ACU de la biblioteca, con su rendimiento. «Agregar» los suma a los que ya hay y conserva el rendimiento de la partida.": "«Replace» keeps only those of the library UPA, with its output rate. «Add» appends them to the existing ones and keeps the item's output rate.",
+ "Desp. %": "Waste %",
+ "Desperdicio del material, en %. La cantidad que se compra y se cobra es la cantidad × (1 + %/100).": "Material waste, in %. The quantity bought and charged is quantity × (1 + %/100).",
+ "Desperdicio": "Waste",
+ "El desperdicio va de 0 a 100 % y solo en materiales y subcontratos.": "Waste goes from 0 to 100 % and only on materials and subcontracts.",
+ "Cantidad con desperdicio: {cantidad}": "Quantity with waste: {cantidad}"
 }

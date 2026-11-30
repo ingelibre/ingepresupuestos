@@ -40,7 +40,7 @@ from core.database import (
     get_acu_hojas, get_acu_items, igualar_codigos_hermanos, get_insumos_proyecto, get_insumos_para_partidas,
     _siguiente_codigo_inei,
     get_decimales_ppto, get_decimales_metrado, get_decimales_cant_acu,
-    parcial_wysiwyg,
+    parcial_wysiwyg, admite_desperdicio,
     precios_inconsistentes, unificar_precio_recurso, precio_recurso_en_proyecto,
     precios_desactualizados,
     partidas_pu_inconsistente, partida_usa_acero,
@@ -354,8 +354,9 @@ ACU_SECTION = {
 _NEUTRAL_BG = QColor('#F0F2F5')   # fondo neutro para celdas no editables
 
 def _cols_acu():
-    return [tr("Tipo"), tr("Descripción"), tr("Und."), tr("Cuadrilla"), tr("Cantidad"), tr("Precio"), tr("Parcial"), "INEI"]
-COLS_ACU  = ["Tipo", "Descripción", "Und.", "Cuadrilla", "Cantidad", "Precio", "Parcial", "INEI"]
+    return [tr("Tipo"), tr("Descripción"), tr("Und."), tr("Cuadrilla"), tr("Cantidad"), tr("Precio"), tr("Parcial"),
+            tr("Desp. %"), "INEI"]
+COLS_ACU  = ["Tipo", "Descripción", "Und.", "Cuadrilla", "Cantidad", "Precio", "Parcial", "Desp. %", "INEI"]
 
 
 
@@ -895,6 +896,8 @@ class _InputCellDelegate(QStyledItemDelegate):
                 return False
         tipo = self._tipo(index)
         col  = index.column()
+        if col == _COL_DESP_ACU:
+            return view._desp_editable_fila(row)
         if row in getattr(view, '_acu_subs', {}):
             return col == 4     # sub-partida: el precio sale de su análisis
         if getattr(view, '_acu_partida_global', False):
@@ -965,10 +968,11 @@ class _InputCellDelegate(QStyledItemDelegate):
         view     = self.parent()
         row      = index.row()
         col      = index.column()
-        COLS_ED  = [3, 4, 5]
+        COLS_ED  = [3, 4, _COL_DESP_ACU, 5]    # en el orden en que se ven
         delegate = self
 
         TIPOS_ED = {3: {'MO'}, 4: {'MAT', 'EQ', 'SC'},
+                    _COL_DESP_ACU: {'MAT', 'SC'},
                     5: {'MO', 'MAT', 'EQ', 'SC'}}
 
         def _tipo_fila(r: int) -> str:
@@ -1066,6 +1070,8 @@ class _InputCellDelegate(QStyledItemDelegate):
         if editor.text() == editor.property('texto_inicial'):
             return      # pasar por la celda (Tab, flechas) no es editarla
         val = parse_num_opt(editor.text(), getattr(self.parent(), '_moneda', None))
+        if val is None and self._save_col == _COL_DESP_ACU and not editor.text().strip():
+            val = 0.0       # vaciar el desperdicio es quitarlo
         if val is None:
             return
         save_col = self._save_col
@@ -1087,7 +1093,11 @@ COLS_INS  = ["Tipo", "Descripción", "Und.", "Cantidad", "Precio U.", "Parcial",
 # Columna del índice INEI del insumo, al final de ACU e Insumos (David Ramos,
 # ronda 7: «para ver qué recursos no tienen asignado el índice»). Solo en
 # pantalla: los reportes no la llevan, como pidió.
-_COL_INEI_ACU, _COL_INEI_INS = 7, 6
+_COL_INEI_ACU, _COL_INEI_INS = 8, 6
+# % de desperdicio del insumo (issue #59). Va al final en el modelo —así no
+# se corre ningún índice de columna— y se MUESTRA junto a Cantidad
+# (`moveSection` al crear la tabla). Solo MAT y SC: `admite_desperdicio`.
+_COL_DESP_ACU = 7
 
 
 def _celda_inei(recurso: dict) -> QTableWidgetItem:
@@ -3153,6 +3163,11 @@ class ProyectoView(QWidget):
         self.tbl_acu.setColumnWidth(5, 80)
         self.tbl_acu.setColumnWidth(6, 85)
         self.tbl_acu.setColumnWidth(_COL_INEI_ACU, 48)
+        self.tbl_acu.setColumnWidth(_COL_DESP_ACU, 52)
+        self.tbl_acu.horizontalHeader().moveSection(_COL_DESP_ACU, 5)
+        self.tbl_acu.horizontalHeaderItem(_COL_DESP_ACU).setToolTip(tr(
+            "Desperdicio del material, en %. La cantidad que se compra y se "
+            "cobra es la cantidad × (1 + %/100)."))
         self.tbl_acu.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl_acu.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tbl_acu.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -3191,6 +3206,8 @@ class ProyectoView(QWidget):
         self.tbl_acu.setItemDelegateForColumn(3, _InputCellDelegate(self, 3))
         self.tbl_acu.setItemDelegateForColumn(4, _InputCellDelegate(self, 4))
         self.tbl_acu.setItemDelegateForColumn(5, _InputCellDelegate(self, 5))
+        self.tbl_acu.setItemDelegateForColumn(
+            _COL_DESP_ACU, _InputCellDelegate(self, _COL_DESP_ACU))
         self.tbl_acu.cellClicked.connect(self._on_acu_cell_clicked)
         self.tbl_acu.doubleClicked.connect(self._editar_celda_acu)
         self.tbl_acu.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -5991,6 +6008,36 @@ class ProyectoView(QWidget):
         if self._partida_actual_id:
             self.cargar_acu(self._partida_actual_id)
 
+    @staticmethod
+    def _texto_desperdicio(desperdicio) -> str:
+        d = float(desperdicio or 0)
+        return f"{d:g}" if d else ''
+
+    def _desp_editable_fila(self, row: int) -> bool:
+        """¿Se edita el % de desperdicio en esta fila? Solo MAT y SC con
+        cantidad propia (`admite_desperdicio`); no cabeceras ni sub-partidas."""
+        ids = getattr(self, '_acu_row_ids', [])
+        if row >= len(ids) or ids[row] == -1 or row in getattr(self, '_acu_subs', {}):
+            return False
+        tipo = self.tbl_acu.item(row, 0)
+        und = self.tbl_acu.item(row, 2)
+        return admite_desperdicio(tipo.text() if tipo else '',
+                                  und.text() if und else '')
+
+    def _celda_desperdicio(self, r: int, it: dict):
+        """Celda «Desp. %» de una fila del ACU. Con desperdicio, Cantidad y
+        Desp. dicen en su tooltip la cantidad efectiva, la del parcial."""
+        cell = QTableWidgetItem(self._texto_desperdicio(it['desperdicio']))
+        cell.setBackground(_NEUTRAL_BG)
+        cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.tbl_acu.setItem(r, _COL_DESP_ACU, cell)
+        if it['desperdicio']:
+            ef = fmt_doc(it['cantidad'] or 0, get_decimales_cant_acu(it['tipo']),
+                         moneda=self._moneda, miles=False)
+            tip = tr("Cantidad con desperdicio: {cantidad}").format(cantidad=ef)
+            cell.setToolTip(tip)
+            self.tbl_acu.item(r, 4).setToolTip(tip)
+
     def _texto_cuadrilla(self, tipo, unidad, cuadrilla) -> str:
         """Texto de la celda Cuadrilla del ACU en pantalla: el número solo
         cuando la celda se edita (MO y equipo por hora o por día, la misma
@@ -6177,7 +6224,8 @@ class ProyectoView(QWidget):
 
             bg     = ACU_COLOR.get(tipo, QColor("#FFFFFF"))
             precio = it['precio'] or 0
-            cant   = it['cantidad'] or 0
+            # La neta, la que se teclea; el parcial ya va con desperdicio.
+            cant   = it['cantidad_neta'] or 0
             cuad   = it['cuadrilla'] or 0
 
             # Col 0: badge de tipo
@@ -6223,6 +6271,7 @@ class ProyectoView(QWidget):
             inei = _celda_inei(it)
             inei.setBackground(_NEUTRAL_BG)
             self.tbl_acu.setItem(r, _COL_INEI_ACU, inei)
+            self._celda_desperdicio(r, it)
             if it['sub_partida_id']:
                 sid = it['sub_partida_id']
                 self._acu_subs[r] = sid
@@ -6991,7 +7040,7 @@ class ProyectoView(QWidget):
             # cantidades en lugar de simplemente cambiar el id.
             placeholders = ','.join('?' * len(part_ids))
             colisiones = conn.execute(
-                f"SELECT partida_id, id, cuadrilla, cantidad, precio"
+                f"SELECT partida_id, id, cuadrilla, cantidad, precio, desperdicio"
                 f" FROM acu_items"
                 f" WHERE recurso_id=? AND sub_partida_id IS NULL"
                 f" AND partida_id IN ({placeholders})",
@@ -7003,7 +7052,7 @@ class ProyectoView(QWidget):
             n_simples = 0
             for pid_aff in part_ids:
                 viejo = conn.execute(
-                    "SELECT id, cuadrilla, cantidad, precio FROM acu_items"
+                    "SELECT id, cuadrilla, cantidad, precio, desperdicio FROM acu_items"
                     " WHERE recurso_id=? AND partida_id=?"
                     " AND sub_partida_id IS NULL",
                     (recurso_id_viejo, pid_aff)
@@ -7016,7 +7065,12 @@ class ProyectoView(QWidget):
                     # borrar el viejo. Para precio override, conservar el del
                     # item destino (no del nuevo) salvo que sea NULL.
                     cuad_total = (col['cuadrilla'] or 0) + (viejo['cuadrilla'] or 0)
-                    cant_total = (col['cantidad'] or 0) + (viejo['cantidad'] or 0)
+                    # Lo que se suma, a la cuenta del desperdicio de la línea
+                    # que queda: la cantidad efectiva no cambia (issue #59).
+                    from core.database import factor_desperdicio
+                    cant_total = ((col['cantidad'] or 0) + (viejo['cantidad'] or 0)
+                                  * factor_desperdicio(viejo['desperdicio'])
+                                  / factor_desperdicio(col['desperdicio']))
                     conn.execute(
                         "UPDATE acu_items SET cuadrilla=?, cantidad=? WHERE id=?",
                         (cuad_total, cant_total, col['id'])
@@ -7028,6 +7082,11 @@ class ProyectoView(QWidget):
                         "UPDATE acu_items SET recurso_id=? WHERE id=?",
                         (nuevo_id, viejo['id'])
                     )
+                    rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?",
+                                      (nuevo_id,)).fetchone()
+                    if rn and not admite_desperdicio(rn['tipo'], rn['unidad']):
+                        conn.execute("UPDATE acu_items SET desperdicio=0 WHERE id=?",
+                                     (viejo['id'],))
                     n_simples += 1
                 # Recalcular PU de la partida afectada
                 _recalcular_pu(conn, pid_aff)
@@ -8580,9 +8639,9 @@ class ProyectoView(QWidget):
         for ai in conn.execute("SELECT * FROM acu_items WHERE partida_id=?", (part_id,)).fetchall():
             conn.execute(
                 "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio, orden,"
-                " sub_partida_id) VALUES (?,?,?,?,?,?,?)",
+                " sub_partida_id, desperdicio) VALUES (?,?,?,?,?,?,?,?)",
                 (new_id, ai['recurso_id'], ai['cuadrilla'], ai['cantidad'], ai['precio'],
-                 ai['orden'], ai['sub_partida_id'])
+                 ai['orden'], ai['sub_partida_id'], ai['desperdicio'] or 0)
             )
         conn.commit()
         conn.close()
@@ -9027,6 +9086,11 @@ class ProyectoView(QWidget):
         mods = QApplication.keyboardModifiers()
         if mods & (Qt.ControlModifier | Qt.ShiftModifier):
             return  # multi-selección, no editar
+        if col == _COL_DESP_ACU:
+            if self._desp_editable_fila(row):
+                idx = self.tbl_acu.model().index(row, col)
+                QTimer.singleShot(0, lambda: self.tbl_acu.edit(idx))
+            return
         if col not in (3, 4, 5):
             return
         if not hasattr(self, '_acu_row_ids') or row >= len(self._acu_row_ids):
@@ -9084,10 +9148,11 @@ class ProyectoView(QWidget):
             for c, v in enumerate((
                     '', f"        {tipo} · {h['descripcion'] or ''}", h['unidad'] or '',
                     self._texto_cuadrilla(tipo, h['unidad'], h['cuadrilla'] or 0),
-                    fmt_doc(h['cantidad'] or 0, get_decimales_cant_acu(tipo),
+                    fmt_doc(h['cantidad_neta'] or 0, get_decimales_cant_acu(tipo),
                             moneda=self._moneda, miles=False),
                     fmt_doc(h['precio'] or 0, dec, moneda=self._moneda, miles=False),
                     fmt(h['parcial'] or 0, self._moneda, dec),
+                    self._texto_desperdicio(h['desperdicio']),
                     (h['indice_inei'] or ''))):
                 cell = QTableWidgetItem(v)
                 cell.setFlags(Qt.ItemIsEnabled)
@@ -9125,7 +9190,7 @@ class ProyectoView(QWidget):
         if index.row() in self._acu_subs and col != 4:
             self._abrir_subpartida(self._acu_subs[index.row()])
             return
-        if col not in (3, 4, 5):
+        if col not in (3, 4, 5, _COL_DESP_ACU):
             return
         row = index.row()
         if row >= len(self._acu_row_ids):
@@ -9176,6 +9241,17 @@ class ProyectoView(QWidget):
                 conn.execute("UPDATE acu_items SET cuadrilla=? WHERE id=?", (valor, acu_id))
         elif col == 4:  # cantidad
             conn.execute("UPDATE acu_items SET cantidad=? WHERE id=?", (valor, acu_id))
+        elif col == _COL_DESP_ACU:     # % de desperdicio (issue #59)
+            from core.partidas_ops import fijar_desperdicio
+            try:
+                fijar_desperdicio(conn, acu_id, valor)
+            except ValueError:
+                conn.close()
+                QMessageBox.warning(self, tr("Desperdicio"), tr(
+                    "El desperdicio va de 0 a 100 % y solo en materiales y "
+                    "subcontratos."))
+                self.cargar_acu(part_id)
+                return
         elif col == 5:  # precio — actualiza todo el recurso en el proyecto
             rid  = row_data['recurso_id']
             poid = row_data['proy_id']
@@ -9380,7 +9456,8 @@ class ProyectoView(QWidget):
             acu_id = self._acu_row_ids[r]
             row = conn.execute(
                 "SELECT recurso_id, cuadrilla, cantidad, COALESCE(precio,0) as precio,"
-                " sub_partida_id FROM acu_items WHERE id=?", (acu_id,)
+                " sub_partida_id, COALESCE(desperdicio,0) AS desperdicio"
+                " FROM acu_items WHERE id=?", (acu_id,)
             ).fetchone()
             if row:
                 items.append(dict(row))
@@ -9441,9 +9518,10 @@ class ProyectoView(QWidget):
             if precio_ins is None:
                 precio_ins = it['precio']
             conn.execute(
-                "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio) "
-                "VALUES (?,?,?,?,?)",
-                (self._partida_actual_id, it['recurso_id'], cuad, cant, precio_ins)
+                "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio,"
+                " desperdicio) VALUES (?,?,?,?,?,?)",
+                (self._partida_actual_id, it['recurso_id'], cuad, cant, precio_ins,
+                 it.get('desperdicio') or 0)
             )
         _recalcular_pu(conn, self._partida_actual_id)
         conn.commit()
@@ -9688,7 +9766,7 @@ class ProyectoView(QWidget):
         # Reemplazar ACU items en biblioteca (con precio efectivo del proyecto)
         conn.execute("DELETE FROM biblioteca_acu_items WHERE cu_id=?", (cu_id,))
         acu_items = conn.execute(
-            "SELECT a.recurso_id, a.cuadrilla, a.cantidad, "
+            "SELECT a.recurso_id, a.cuadrilla, a.cantidad, a.desperdicio, "
             "       COALESCE(a.precio, r.precio) AS precio, a.sub_partida_id "
             "FROM acu_items a JOIN recursos r ON r.id = a.recurso_id "
             "WHERE a.partida_id=?", (self._partida_actual_id,)
@@ -9699,9 +9777,10 @@ class ProyectoView(QWidget):
             rid_bib = (recurso_equivalente(conn, it['sub_partida_id'])
                        if it['sub_partida_id'] else it['recurso_id'])
             conn.execute(
-                "INSERT INTO biblioteca_acu_items (cu_id, recurso_id, cuadrilla, cantidad, precio) "
-                "VALUES (?,?,?,?,?)",
-                (cu_id, rid_bib, it['cuadrilla'], it['cantidad'], it['precio'])
+                "INSERT INTO biblioteca_acu_items (cu_id, recurso_id, cuadrilla, cantidad, precio,"
+                " desperdicio) VALUES (?,?,?,?,?,?)",
+                (cu_id, rid_bib, it['cuadrilla'], it['cantidad'], it['precio'],
+                 it['desperdicio'] or 0)
             )
         conn.commit()
         conn.close()

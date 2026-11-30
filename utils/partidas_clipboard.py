@@ -46,6 +46,7 @@ def _serializar_partida(conn, part_id: int) -> dict:
     # ACU items con descripción/tipo/unidad del recurso
     acu = conn.execute(
         """SELECT ai.cuadrilla, ai.cantidad, ai.orden, ai.sub_partida_id,
+                  COALESCE(ai.desperdicio, 0) AS desperdicio,
                   COALESCE(ai.precio, r.precio, 0) AS precio,
                   r.codigo, r.descripcion, r.tipo, r.unidad, r.indice_inei
            FROM acu_items ai JOIN recursos r ON r.id = ai.recurso_id
@@ -300,6 +301,7 @@ def _pegar_subpartida(conn, sub: dict, pid_destino: int, hechas: dict) -> int:
                   i.get('tipo') or 'MAT', i.get('unidad') or 'und',
                   float(i.get('precio') or 0)),
               'cuadrilla': i.get('cuadrilla'), 'cantidad': i.get('cantidad'),
+              'desperdicio': i.get('desperdicio') or 0,
               'precio': i.get('precio')} for i in sub.get('acu_items') or []]
     sid = (SP._gemela(conn, pid_destino, sub['descripcion'], sub['unidad'], items)
            or SP._crear_con_items(conn, pid_destino, sub['descripcion'],
@@ -430,9 +432,10 @@ def pegar(conn, pid_destino: int, sub_ppto_id: int | None,
                     precio_dst = ai.get('precio')
                 conn.execute(
                     "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla,"
-                    " cantidad, precio, orden) VALUES (?,?,?,?,?,?)",
+                    " cantidad, precio, orden, desperdicio) VALUES (?,?,?,?,?,?,?)",
                     (new_pid, rec_id, ai.get('cuadrilla'),
-                     ai.get('cantidad'), precio_dst, ai.get('orden'))
+                     ai.get('cantidad'), precio_dst, ai.get('orden'),
+                     ai.get('desperdicio') or 0)
                 )
 
             if con_subs:

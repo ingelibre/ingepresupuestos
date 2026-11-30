@@ -474,16 +474,18 @@ def _do_import(conn: sqlite3.Connection, pid_origen: int) -> int:
         # Copiar items (con precio efectivo: COALESCE precio-proyecto / catálogo)
         for ai in conn.execute(
             "SELECT a.recurso_id, a.cuadrilla, a.cantidad, "
-            "       COALESCE(a.precio, r.precio) AS precio, a.sub_partida_id "
+            "       COALESCE(a.precio, r.precio) AS precio, a.sub_partida_id, "
+            "       COALESCE(a.desperdicio, 0) "
             "FROM acu_items a JOIN recursos r ON r.id = a.recurso_id "
             "WHERE a.partida_id=?",
             (new_part_id,)
         ).fetchall():
             conn.execute(
                 "INSERT INTO biblioteca_acu_items "
-                "(cu_id, recurso_id, cuadrilla, cantidad, precio) VALUES (?,?,?,?,?)",
+                "(cu_id, recurso_id, cuadrilla, cantidad, precio, desperdicio)"
+                " VALUES (?,?,?,?,?,?)",
                 (cu_id, recurso_equivalente(conn, ai[4]) if ai[4] else ai[0], float(ai[1] or 0), float(ai[2] or 0),
-                 ai[3] if ai[3] is not None else None)
+                 ai[3] if ai[3] is not None else None, float(ai[5] or 0))
             )
 
     return pid_dst

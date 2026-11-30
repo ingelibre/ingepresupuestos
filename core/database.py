@@ -78,6 +78,55 @@ def cantidad_acu(cantidad, tipo) -> float:
     return _rn(cantidad or 0, get_decimales_cant_acu(tipo))
 
 
+# ── Desperdicio por insumo (issue #59) ───────────────────────────────────────
+# `acu_items.desperdicio` (y `biblioteca_acu_items.desperdicio`) es un % sobre
+# la cantidad. Se GUARDA la cantidad neta, la que el usuario teclea; la que se
+# compra y se cobra es la efectiva = neta × (1 + d/100), y sale SOLO de aquí:
+# `cantidad_efectiva` para Python (`_pu_desde_items`, `get_acu_items` y todo lo
+# que cuelga de ellos: insumos, reportes, MCP) y `SQL_CANT_EFECTIVA` para la
+# vista `acu_hojas` (requerimientos, fórmula polinómica, parte diario…).
+# Con d = 0 la cuenta es la de siempre (× 1.0 exacto).
+# Solo admiten desperdicio las líneas cuya cantidad se teclea y se compra:
+# materiales y subcontratos. La mano de obra y el equipo salen de la cuadrilla
+# (o son horas/días: no hay merma), un % es overhead y una sub-partida lleva
+# el desperdicio dentro de su propio análisis. Lo vigila `admite_desperdicio`
+# en cada escritura; el cálculo no vuelve a mirar el tipo.
+
+def factor_desperdicio(desperdicio) -> float:
+    return 1 + (desperdicio or 0) / 100
+
+
+def cantidad_efectiva(cantidad, desperdicio, tipo) -> float:
+    """Cantidad del ACU con su desperdicio, redondeada como se ve."""
+    return cantidad_acu((cantidad or 0) * factor_desperdicio(desperdicio), tipo)
+
+
+SQL_CANT_EFECTIVA = "{a}cantidad * (1 + COALESCE({a}desperdicio, 0) / 100.0)"
+
+
+def nota_desperdicio(desperdicio) -> str:
+    """«desp. 5 %» para los reportes del ACU; '' sin desperdicio. La cantidad
+    impresa ya es la efectiva: la nota dice de dónde sale."""
+    d = float(desperdicio or 0)
+    return f"desp. {d:g} %" if d else ''
+
+
+def admite_desperdicio(tipo, unidad, sub_partida_id=None) -> bool:
+    """¿Puede llevar % de desperdicio esta línea del ACU? MAT y SC con
+    cantidad propia; no MO ni EQ, ni un %, ni una sub-partida."""
+    return (tipo not in ('MO', 'EQ')
+            and not (unidad or '').strip().startswith('%')
+            and not sub_partida_id)
+
+
+def _desp_item(it) -> float:
+    """`desperdicio` de una fila (dict o sqlite3.Row); 0 si no viene."""
+    try:
+        return it['desperdicio'] or 0
+    except (KeyError, IndexError):
+        return 0
+
+
 def _tipo_item(it) -> str | None:
     """`tipo` de una fila de ACU, sea dict o sqlite3.Row (que no tiene .get)."""
     try:
@@ -302,13 +351,15 @@ def get_db():
 _VISTAS_SUBPARTIDAS = (
     ('partidas_ppto',
      "SELECT * FROM partidas WHERE COALESCE(es_subanalisis, 0) = 0"),
+    # `cantidad` es la EFECTIVA, con el desperdicio del insumo (issue #59).
     ('acu_hojas',
-     "SELECT id, partida_id, recurso_id, cuadrilla, cantidad, precio, orden,"
+     "SELECT id, partida_id, recurso_id, cuadrilla,"
+     "       " + SQL_CANT_EFECTIVA.format(a='') + " AS cantidad, precio, orden,"
      "       1.0 AS factor, partida_id AS origen_id, 0 AS linea_sub"
      "  FROM acu_items WHERE sub_partida_id IS NULL"
      " UNION ALL "
      "SELECT h.id, ai.partida_id, h.recurso_id, h.cuadrilla,"
-     "       h.cantidad * ai.cantidad, h.precio, h.orden,"
+     "       " + SQL_CANT_EFECTIVA.format(a='h.') + " * ai.cantidad, h.precio, h.orden,"
      "       ai.cantidad, ai.sub_partida_id, ai.id"
      "  FROM acu_items ai JOIN acu_items h ON h.partida_id = ai.sub_partida_id"
      " WHERE ai.sub_partida_id IS NOT NULL"),
@@ -754,6 +805,9 @@ def init_db():
         ('longitud',      "ALTER TABLE proyectos ADD COLUMN longitud REAL"),
         ('altitud',       "ALTER TABLE proyectos ADD COLUMN altitud REAL"),
         ('bib_precio',    "ALTER TABLE biblioteca_acu_items ADD COLUMN precio REAL"),
+        # % de desperdicio por insumo (issue #59): ver `cantidad_efectiva`.
+        ('desperdicio',     "ALTER TABLE acu_items ADD COLUMN desperdicio REAL DEFAULT 0"),
+        ('bib_desperdicio', "ALTER TABLE biblioteca_acu_items ADD COLUMN desperdicio REAL DEFAULT 0"),
         ('metrado_tipo',  "ALTER TABLE partidas ADD COLUMN metrado_tipo TEXT"),
         ('vd_origen',     "ALTER TABLE valorizacion_detalle ADD COLUMN origen TEXT DEFAULT 'manual'"),
         ('req_categoria', "ALTER TABLE requerimientos ADD COLUMN categoria TEXT DEFAULT ''"),
@@ -907,7 +961,8 @@ def init_db():
                       OR LOWER(COALESCE(r.unidad,'')) LIKE '%eq%'""")]
             for cu_id in afectados:
                 items = [dict(x) for x in conn.execute(
-                    """SELECT ai.cantidad, COALESCE(ai.precio, r.precio, 0) AS precio,
+                    """SELECT ai.cantidad, ai.desperdicio,
+                              COALESCE(ai.precio, r.precio, 0) AS precio,
                               r.unidad, r.tipo
                        FROM biblioteca_acu_items ai
                        JOIN recursos r ON r.id = ai.recurso_id
@@ -1378,17 +1433,19 @@ def es_herramienta_pct(tipo, unidad) -> bool:
 
 
 def _pu_desde_items(items) -> float:
-    """Suma el costo unitario a partir de filas (cantidad, precio, unidad, tipo)
-    del ACU. Mismas reglas que la app: parciales redondeados a decimales de
-    montos; overhead %MO/%MAT al final sobre el subtotal de su tipo."""
+    """Suma el costo unitario a partir de filas (cantidad, precio, unidad, tipo
+    y, si viene, desperdicio) del ACU. Mismas reglas que la app: parciales
+    redondeados a decimales de montos, con la cantidad efectiva (issue #59);
+    overhead %MO/%MAT al final sobre el subtotal de su tipo, ya con
+    desperdicio."""
     totales_tipo = {'MO': 0.0, 'MAT': 0.0, 'EQ': 0.0, 'SC': 0.0}
     pct_pending = []
     for it in items:
         if (it['unidad'] or '').startswith('%'):
             pct_pending.append(it)
         else:
-            parcial = _rn(cantidad_acu(it['cantidad'], _tipo_item(it)) * (it['precio'] or 0),
-                          _DECIMALES_PPTO)
+            parcial = _rn(cantidad_efectiva(it['cantidad'], _desp_item(it), _tipo_item(it))
+                          * (it['precio'] or 0), _DECIMALES_PPTO)
             tipo = it['tipo'] if it['tipo'] in totales_tipo else 'MAT'
             totales_tipo[tipo] += parcial
     cu = sum(totales_tipo.values())
@@ -1408,7 +1465,8 @@ def _recalcular_pu(conn, part_id: int, _vistos: frozenset = frozenset()) -> floa
     para que los llamadores no tengan que saber que existe. `_vistos` corta
     un ciclo que se hubiera colado por un archivo ajeno."""
     items = conn.execute(
-        """SELECT ai.cantidad, COALESCE(ai.precio, r.precio, 0) as precio, r.unidad, r.tipo
+        """SELECT ai.cantidad, ai.desperdicio, COALESCE(ai.precio, r.precio, 0) as precio,
+                  r.unidad, r.tipo
            FROM acu_items ai JOIN recursos r ON r.id=ai.recurso_id WHERE ai.partida_id=?""",
         (part_id,)
     ).fetchall()
@@ -1437,7 +1495,7 @@ def partidas_pu_inconsistente(conn, pid: int) -> list[dict]:
     ``[{'partida_id', 'item', 'descripcion', 'pu_guardado', 'pu_acu'}, ...]``
     ordenado por ítem."""
     rows = conn.execute(
-        """SELECT ai.partida_id, ai.cantidad,
+        """SELECT ai.partida_id, ai.cantidad, ai.desperdicio,
                   COALESCE(ai.precio, r.precio, 0) AS precio, r.unidad, r.tipo,
                   p.item, p.descripcion, p.precio_unitario,
                   p.es_subanalisis, ai.sub_partida_id
@@ -1555,6 +1613,7 @@ def get_acu_items(conn, part_id: int) -> list[dict]:
     """
     items = conn.execute(
         """SELECT ai.id, ai.recurso_id, ai.cuadrilla, ai.cantidad,
+                  COALESCE(ai.desperdicio, 0) AS desperdicio,
                   COALESCE(sp.item, r.codigo) AS codigo,
                   COALESCE(sp.descripcion, r.descripcion) AS descripcion, r.tipo,
                   COALESCE(sp.unidad, r.unidad) AS unidad, r.indice_inei,
@@ -1573,11 +1632,17 @@ def get_acu_items(conn, part_id: int) -> list[dict]:
     pct_pending = []
 
     for it in result:
+        # `cantidad_neta` = la tecleada (la que se edita); `cantidad` = la
+        # efectiva, con desperdicio: la que multiplica, se compra y se
+        # imprime (issue #59). Sin desperdicio son la misma.
+        it['cantidad_neta'] = it['cantidad']
         if (it['unidad'] or '').startswith('%'):
             it['parcial'] = 0.0
             pct_pending.append(it)
         else:
-            it['cantidad'] = cantidad_acu(it['cantidad'], it['tipo'])
+            it['cantidad_neta'] = cantidad_acu(it['cantidad'], it['tipo'])
+            it['cantidad'] = cantidad_efectiva(it['cantidad'], it['desperdicio'],
+                                               it['tipo'])
             parcial = _rn(it['cantidad'] * (it['precio'] or 0), _DECIMALES_PPTO)
             it['parcial'] = parcial
             tipo = it['tipo'] if it['tipo'] in totales_tipo else 'MAT'
@@ -1826,7 +1891,7 @@ def acu_de_pool(conn, origen: str, ref_id: int) -> dict | None:
         if not cu:
             return None
         items = conn.execute(
-            "SELECT recurso_id, cuadrilla, cantidad, precio "
+            "SELECT recurso_id, cuadrilla, cantidad, precio, desperdicio "
             "FROM biblioteca_acu_items WHERE cu_id=?", (ref_id,)).fetchall()
         return {'rendimiento': cu['rendimiento'],
                 'costo_unitario': cu['costo_unitario'],
@@ -1837,7 +1902,7 @@ def acu_de_pool(conn, origen: str, ref_id: int) -> dict | None:
     if not p:
         return None
     items = conn.execute(
-        "SELECT recurso_id, cuadrilla, cantidad, precio, sub_partida_id "
+        "SELECT recurso_id, cuadrilla, cantidad, precio, sub_partida_id, desperdicio "
         "FROM acu_items WHERE partida_id=?", (ref_id,)).fetchall()
     return {'rendimiento': p['rendimiento'],
             'costo_unitario': p['precio_unitario'],
@@ -1881,10 +1946,10 @@ def copiar_items_acu(conn, partida_id: int, items, *, proyecto_id: int,
                 if not (r and str(r['unidad'] or '').strip().startswith('%')):
                     precio = 0.0
         conn.execute(
-            "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio)"
-            " VALUES (?,?,?,?,?)",
+            "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio,"
+            " desperdicio) VALUES (?,?,?,?,?,?)",
             (partida_id, rid, it.get('cuadrilla') or 0, it.get('cantidad') or 0,
-             precio))
+             precio, it.get('desperdicio') or 0))
         n += 1
     return n
 

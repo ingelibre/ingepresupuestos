@@ -724,12 +724,12 @@ class AgregarPartidaDialog(QDialog):
     _TIPO_COLOR = {'MO': '#F39C12', 'MAT': '#27AE60', 'EQ': '#607D8B', 'SC': '#7A36B1'}
 
     def _preview_acu(self, cu_id: int):
-        from core.database import _rn
+        from core.database import _rn, factor_desperdicio
         conn = get_db()
         cu = conn.execute("SELECT * FROM biblioteca_cu WHERE id=?", (cu_id,)).fetchone()
         items = conn.execute(
             """SELECT r.tipo, r.descripcion, r.unidad, bi.cuadrilla, bi.cantidad,
-                      COALESCE(bi.precio, r.precio, 0) AS precio
+                      bi.desperdicio, COALESCE(bi.precio, r.precio, 0) AS precio
                FROM biblioteca_acu_items bi JOIN recursos r ON r.id=bi.recurso_id
                WHERE bi.cu_id=?""", (cu_id,)).fetchall()
         conn.close()
@@ -771,7 +771,9 @@ class AgregarPartidaDialog(QDialog):
             if (d['unidad'] or '').startswith('%'):
                 pct.append(d)
             else:
-                d['parcial'] = _rn((d['cantidad'] or 0) * (d['precio'] or 0), 2)
+                # Con su desperdicio (issue #59), como el ACU del proyecto.
+                d['cantidad'] = (d['cantidad'] or 0) * factor_desperdicio(d['desperdicio'])
+                d['parcial'] = _rn(d['cantidad'] * (d['precio'] or 0), 2)
                 t = d['tipo'] if d['tipo'] in tot else 'MAT'
                 tot[t] += d['parcial']
                 normales.append(d)
