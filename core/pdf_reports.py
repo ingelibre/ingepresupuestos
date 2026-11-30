@@ -2187,6 +2187,14 @@ def _cargar_cronograma_data(pid: int) -> tuple[dict, dict, dict]:
     return {r['partida_id']: dict(r) for r in rows}
 
 
+#: Hueco ante cada monto de los cronogramas por período (issue #49).
+#: QTextDocument solo aplica el `padding` de celda escrito en px: el
+#: «padding:5pt 6pt» de esas tablas no hace nada, y con montos grandes cada
+#: columna queda al ancho justo de su cifra y la siguiente empieza pegada
+#: («129,05» + «3.961.800,89» → «129,053.961.800,89»).
+_HUECO_MONTO = 'padding-left:6px;'
+
+
 @con_moneda_del_proyecto
 def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
                                  escala: str = 'semana',
@@ -2478,6 +2486,8 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
                     f'background:{bg};text-align:{align};')
             if bold:
                 css += 'font-weight:700;'
+            if align == 'right':
+                css += _HUECO_MONTO
             cs = f' colspan="{colspan}"' if colspan != 1 else ''
             return f'<td{cs} style="{css}">{content}</td>'
 
@@ -2582,7 +2592,7 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
             css_lbl = (f'{tcss}padding:5pt 8pt;background:{bg};color:{LBL_GREY};'
                         f'font-weight:700;text-align:right;')
             css_val = (f'{tcss}padding:5pt 6pt;background:{bg};color:{TXT_DK};'
-                        f'font-weight:700;text-align:right;')
+                        f'font-weight:700;text-align:right;{_HUECO_MONTO}')
             css_met = (f'{tcss}padding:5pt 6pt;background:{bg};')
             # Divisorias-columna que conservan el borde-top de la fila para no
             # interrumpir la línea (sobre todo el 2pt slate del TOTAL).
@@ -3005,6 +3015,8 @@ def _html_cronograma_adquisiciones_v2(pid: int, proy: dict, items: list, *,
                     f'background:{bg};text-align:{align};')
             if bold:
                 css += 'font-weight:700;'
+            if align == 'right':
+                css += _HUECO_MONTO
             cs = f' colspan="{colspan}"' if colspan != 1 else ''
             return f'<td{cs} style="{css}">{content}</td>'
 
@@ -3086,7 +3098,7 @@ def _html_cronograma_adquisiciones_v2(pid: int, proy: dict, items: list, *,
             css_lbl = (f'{tcss}padding:5pt 8pt;background:{bg};color:{LBL_GREY};'
                         f'font-weight:700;text-align:right;')
             css_val = (f'{tcss}padding:5pt 6pt;background:{bg};color:{TXT_DK};'
-                        f'font-weight:700;text-align:right;')
+                        f'font-weight:700;text-align:right;{_HUECO_MONTO}')
             css_qty = (f'{tcss}padding:5pt 6pt;background:{bg};')
             # Divisorias-columna que conservan el borde-top de la fila.
             sep_med  = (f'<td width="2" style="{tcss}background:#94A3B8;'
