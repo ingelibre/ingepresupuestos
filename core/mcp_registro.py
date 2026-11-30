@@ -137,10 +137,20 @@ def leer() -> list[dict]:
     return out
 
 
+#: Cuánto se espera al sondear un registro. En Windows, conectar a un puerto
+#: cerrado de 127.0.0.1 no falla al momento: reintenta el SYN y tarda ~2 s en
+#: dar WinError 10061, así que lo que llega es un `TimeoutError`. Una app viva
+#: acepta en el kernel (la cola de `listen`) aunque su UI esté ocupada, de
+#: modo que en localhost lo que no conecta en este tiempo está cerrado (lo
+#: mismo que `ESPERA_CONEXION` en `core/ingetrazo_puente.py`, 6fa5143).
+ESPERA_SONDEO = 0.3
+
+
 def podar() -> int:
     """Borra de la carpeta propia los registros que ya nadie atiende (una app
-    que murió sin despedirse). Solo si el puerto RECHAZA la conexión: un pid
-    no sirve entre sandboxes."""
+    que murió sin despedirse). Solo si el puerto rechaza la conexión o, como
+    hace Windows, no la acepta a tiempo (ver `ESPERA_SONDEO`): un pid no
+    sirve entre sandboxes. Otros errores (red, permisos) no borran nada."""
     n = 0
     try:
         archivos = list(carpeta().glob("*.json"))
@@ -154,8 +164,9 @@ def podar() -> int:
         if not _valido(reg, archivo):
             continue
         try:
-            socket.create_connection((reg["host"], reg["puerto"]), 0.5).close()
-        except ConnectionRefusedError:
+            socket.create_connection((reg["host"], reg["puerto"]),
+                                     ESPERA_SONDEO).close()
+        except (ConnectionRefusedError, TimeoutError):
             try:
                 archivo.unlink()
                 n += 1

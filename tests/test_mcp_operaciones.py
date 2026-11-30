@@ -138,7 +138,8 @@ def test_la_pila_esta_acotada_y_es_privada(ops):
         ops.set_metrado(p, quantity=n + 100, replace=True)
     archivos = list(ops.pila.carpeta.glob('*'))
     assert len(archivos) == 3
-    assert all(a.stat().st_mode & 0o077 == 0 for a in archivos)
+    if sys.platform != 'win32':   # en Windows no hay bits de grupo/otros
+        assert all(a.stat().st_mode & 0o077 == 0 for a in archivos)
     for _ in range(3):
         ops.undo_last()
     assert sql("SELECT metrado FROM partidas WHERE id=?", p) == [(102.0,)]
@@ -688,6 +689,27 @@ def test_registro_en_snap_y_flatpak(monkeypatch, tmp_path):
     # Nadie escucha en el puerto 1: se poda.
     monkeypatch.setenv(r.VARIABLE, str(comun / 'mcp'))
     assert r.podar() == 1 and not a.exists()
+
+
+@pytest.mark.parametrize("error", [ConnectionRefusedError, TimeoutError,
+                                   PermissionError])
+def test_podar_trata_el_timeout_de_windows_como_cerrado(monkeypatch, tmp_path,
+                                                        error):
+    """En Windows un puerto cerrado de 127.0.0.1 no rechaza al momento: tarda
+    ~2 s en dar 10061 y lo que llega es TimeoutError. Eso también se poda; un
+    error de otra clase no borra nada."""
+    from core import mcp_registro as r
+    monkeypatch.setenv(r.VARIABLE, str(tmp_path))
+    a = r.publicar('i1', 1, r.nuevo_token())
+    esperas = []
+
+    def conectar(dir_, espera):
+        esperas.append(espera)
+        raise error()
+    monkeypatch.setattr(r.socket, 'create_connection', conectar)
+    podado = error is not PermissionError
+    assert r.podar() == int(podado) and a.exists() is not podado
+    assert esperas == [r.ESPERA_SONDEO] and r.ESPERA_SONDEO <= 0.5
 
 
 @pytest.mark.parametrize("plat", ["win32", "darwin"])
