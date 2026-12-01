@@ -211,3 +211,37 @@ def test_generar_todas_las_specs_sin_clave_se_detiene_y_lo_dice(monkeypatch):
     w.run()
     assert len(progreso) == 1
     assert fin and fin[0][0] == 0 and 'clave' in fin[0][1].lower()
+
+
+def _html_del_editor(cuerpo: str) -> str:
+    """El HTML tal como lo guarda el editor de especificaciones."""
+    from PySide6.QtWidgets import QTextEdit
+    te = QTextEdit()
+    te.setHtml(cuerpo)
+    return te.toHtml()
+
+
+def test_word_de_especificaciones_numera_las_listas_y_conserva_las_tablas(tmp_path):
+    """El Word convertía la «1. Lista» del editor en viñetas y deshacía las
+    tablas (pegadas de Word o de una web) en un párrafo por celda; el PDF
+    sí las mostraba."""
+    from docx import Document
+    from core import word_reports as wr
+    pid, (p, otra) = _proyecto()
+    _sql("UPDATE partidas SET especificaciones=? WHERE id=?", _html_del_editor(
+        '<p>Pasos:</p><ol><li>Trazo</li><li>Vaciado</li></ol>'
+        '<table border="1"><tr><td>Concreto</td><td>210 kg/cm²</td></tr>'
+        '<tr><td><b>Acero</b></td><td>4200</td></tr></table><p>Fin</p>'), p)
+    _sql("UPDATE partidas SET especificaciones=? WHERE id=?", _html_del_editor(
+        '<ol><li>Encofrado</li></ol><ul><li>Viñeta</li></ul>'), otra)
+    out = str(tmp_path / 'specs.docx')
+    wr.generar_word('especificaciones', pid, out)
+    doc = Document(out)
+    textos = [x.text for x in doc.paragraphs if x.text.strip()]
+    assert '1.\tTrazo' in textos and '2.\tVaciado' in textos
+    assert '1.\tEncofrado' in textos            # cada lista empieza en 1
+    vin = next(x for x in doc.paragraphs if x.text == 'Viñeta')
+    assert vin.style.name == 'List Bullet'
+    assert [[c.text for c in f.cells] for f in doc.tables[0].rows] == [
+        ['Concreto', '210 kg/cm²'], ['Acero', '4200']]
+    assert 'Concreto' not in textos and 'Fin' in textos

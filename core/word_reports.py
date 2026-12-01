@@ -938,7 +938,8 @@ class _HtmlToDocx:
       - <h1>/<h2>/<h3>/<h4> como párrafos bold de tamaño mayor
       - <b>/<strong>, <i>/<em>, <u>, <br>
       - <img src="data:image/...;base64,..."> con ancho opcional
-      - <ul>/<ol>/<li> como list paragraphs
+      - <ul>/<li> como viñetas y <ol>/<li> numerados desde 1 en cada lista
+      - <table> como tabla de Word (texto de cada celda)
     Tags desconocidos se ignoran pero su contenido textual se preserva."""
 
     def __init__(self, doc, *, line_spacing: float | None = None):
@@ -948,6 +949,9 @@ class _HtmlToDocx:
         self.fmt_stack = []  # cada elem: {'bold','italic','underline'}
         self.heading_level = None
         self.line_spacing = line_spacing
+        self._listas = []      # [['ul'|'ol', n° del último ítem]] anidadas
+        self._tabla = None     # filas [[texto de celda]] de la <table> abierta
+        self._tabla_prof = 0   # tablas anidadas dentro de una celda
         self._parser = type('_P', (HTMLParser,), {
             'handle_starttag': lambda s, t, a: self.on_start(t, a),
             'handle_endtag':   lambda s, t: self.on_end(t),
@@ -957,6 +961,8 @@ class _HtmlToDocx:
     def feed(self, html: str):
         self._parser.feed(html)
         self._parser.close()
+        if self._tabla is not None:      # <table> sin cerrar
+            self._cerrar_tabla()
 
     def _apply_line_spacing(self, para):
         if self.line_spacing is not None and para is not None:
@@ -968,10 +974,55 @@ class _HtmlToDocx:
             self.current_para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             self._apply_line_spacing(self.current_para)
 
+    def _en_tabla(self, tag) -> bool:
+        """Dentro de una <table> solo se junta el texto de cada celda (el
+        editor y Word anidan <p> en cada <td>). Antes la tabla salía
+        desarmada en un párrafo por celda."""
+        if self._tabla is None:
+            if tag != 'table':
+                return False
+            self._tabla, self._tabla_prof = [], 0
+            self.current_para = None
+            return True
+        filas = self._tabla
+        if tag == 'table':
+            self._tabla_prof += 1
+        elif tag == 'tr' and not self._tabla_prof:
+            filas.append([])
+        elif tag in ('td', 'th') and not self._tabla_prof:
+            if not filas:
+                filas.append([])
+            filas[-1].append('')
+        elif tag in ('br', 'p', 'div', 'li') and filas and filas[-1] \
+                and filas[-1][-1].strip():
+            filas[-1][-1] += '\n'
+        return True
+
+    def _cerrar_tabla(self):
+        filas = [f for f in (self._tabla or []) if f]
+        self._tabla = None
+        self.current_para = None
+        if not filas:
+            return
+        n = max(len(f) for f in filas)
+        t = self.doc.add_table(rows=len(filas), cols=n)
+        try:
+            t.style = 'Table Grid'
+        except (KeyError, ValueError):
+            pass
+        for i, fila in enumerate(filas):
+            for j, txt in enumerate(fila):
+                t.cell(i, j).text = '\n'.join(
+                    ' '.join(x.split()) for x in txt.strip().split('\n'))
+
     def on_start(self, tag, attrs):
         attrs_d = dict(attrs)
         tag = tag.lower()
-        if tag in ('p', 'div'):
+        if self._en_tabla(tag):
+            return
+        if tag in ('ul', 'ol'):
+            self._listas.append([tag, 0])
+        elif tag in ('p', 'div'):
             self.current_para = self.doc.add_paragraph()
             align = (attrs_d.get('align') or '').lower()
             style = (attrs_d.get('style') or '').replace(' ', '')
@@ -1020,7 +1071,19 @@ class _HtmlToDocx:
             if self.current_para is not None:
                 self.current_para.add_run().add_break()
         elif tag == 'li':
-            self.current_para = self.doc.add_paragraph(style='List Bullet')
+            lista = self._listas[-1] if self._listas else None
+            if lista and lista[0] == 'ol':
+                # Numerada a mano: el estilo 'List Number' de Word sigue la
+                # cuenta de la lista anterior (de otra partida, incluso), y
+                # con 'List Bullet' salían viñetas en vez de números.
+                lista[1] += 1
+                self.current_para = self.doc.add_paragraph()
+                fmt_p = self.current_para.paragraph_format
+                fmt_p.left_indent = Cm(0.63 * len(self._listas))
+                fmt_p.first_line_indent = Cm(-0.63)
+                self.current_para.add_run(f"{lista[1]}.\t")
+            else:
+                self.current_para = self.doc.add_paragraph(style='List Bullet')
             self.current_para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             self._apply_line_spacing(self.current_para)
         elif tag == 'img':
@@ -1028,7 +1091,18 @@ class _HtmlToDocx:
 
     def on_end(self, tag):
         tag = tag.lower()
-        if tag in ('p', 'div', 'li'):
+        if self._tabla is not None:
+            if tag == 'table':
+                if self._tabla_prof:
+                    self._tabla_prof -= 1
+                else:
+                    self._cerrar_tabla()
+            return
+        if tag in ('ul', 'ol'):
+            if self._listas:
+                self._listas.pop()
+            self.current_para = None
+        elif tag in ('p', 'div', 'li'):
             self.current_para = None
         elif tag in ('h1', 'h2', 'h3', 'h4'):
             self.current_para = None
@@ -1039,6 +1113,10 @@ class _HtmlToDocx:
 
     def on_data(self, text):
         if not text:
+            return
+        if self._tabla is not None:
+            if self._tabla and self._tabla[-1]:
+                self._tabla[-1][-1] += text
             return
         if not text.strip() and self.current_para is None:
             return  # whitespace entre tags, ignorar
