@@ -221,6 +221,16 @@ def _calcular_rubros_pie(conn, proyecto_id, cd):
 
 # ─── EXCEL: Fórmula Polinómica ────────────────────────────────────────────────
 
+# Orden de las partidas: por sub-presupuesto (el Principal primero, luego en el
+# orden de sus pestañas) y dentro de cada uno por ítem, como el PDF
+# (`calcular_totales`). Cada sub numera desde «01»: `ORDER BY item` a secas
+# intercalaba los ACU y metrados de todos los subs.
+_ORDEN_SUB = (
+    "(p.sub_presupuesto_id IS NOT NULL), "
+    "(SELECT s.orden FROM sub_presupuestos s WHERE s.id = p.sub_presupuesto_id), "
+    "p.sub_presupuesto_id, p.item")
+
+
 @con_moneda_del_proyecto
 def exportar_formula_polinomica(proyecto_id, formula_id=None):
     """Excel de UNA fórmula (la primera si no se dice cuál). Antes leía los
@@ -1203,7 +1213,8 @@ def exportar_acus(proyecto_id, sub=None):
     conn     = get_db()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
     partidas = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 ORDER BY item",
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? AND es_titulo=0 ORDER BY "
+        + _ORDEN_SUB,
         (proyecto_id,)
     ).fetchall()
     if sub is not None:             # un solo sub-presupuesto (#77)
@@ -1849,7 +1860,8 @@ def _hoja_metrados(wb, proyecto_id, sub=None):
     conn     = get_db()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
     todas    = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? ORDER BY " + _ORDEN_SUB,
+        (proyecto_id,)
     ).fetchall()
     if sub is not None:             # un solo sub-presupuesto (#77)
         from core import reporte_sub as _RS
@@ -2099,7 +2111,8 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
     conn     = get_db()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
     todas    = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? ORDER BY " + _ORDEN_SUB,
+        (proyecto_id,)
     ).fetchall()
     if sub is not None:             # un solo sub-presupuesto (#77)
         from core import reporte_sub as _RS
@@ -2258,9 +2271,9 @@ def _hoja_especificaciones(wb, proyecto_id):
     conn     = get_db()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
     partidas = conn.execute(
-        """SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0
+        """SELECT * FROM partidas_ppto p WHERE proyecto_id=? AND es_titulo=0
            AND especificaciones IS NOT NULL AND especificaciones != ''
-           ORDER BY item""", (proyecto_id,)
+           ORDER BY """ + _ORDEN_SUB, (proyecto_id,)
     ).fetchall()
     conn.close()
 
@@ -2759,7 +2772,8 @@ def exportar_reporte_completo(proyecto_id):
     ra = _xlsx_encabezado(ws_a, proyecto, 'ANÁLISIS DE COSTOS UNITARIOS', Na)
 
     partidas_hoja = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 ORDER BY item",
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? AND es_titulo=0 ORDER BY "
+        + _ORDEN_SUB,
         (proyecto_id,)
     ).fetchall()
 
@@ -3218,7 +3232,8 @@ def exportar_pdf(proyecto_id):
     story.append(Spacer(1, 0.2*cm))
 
     partidas_hoja = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0 ORDER BY item",
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? AND es_titulo=0 ORDER BY "
+        + _ORDEN_SUB,
         (proyecto_id,)
     ).fetchall()
 
@@ -3428,7 +3443,8 @@ def exportar_pdf(proyecto_id):
     story.append(Spacer(1, 0.2*cm))
 
     all_partidas = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
+        "SELECT * FROM partidas_ppto p WHERE proyecto_id=? ORDER BY " + _ORDEN_SUB,
+        (proyecto_id,)
     ).fetchall()
 
     col_met_det = [7.0*cm, 1.5*cm, 1.5*cm, 1.8*cm, 1.8*cm, 1.8*cm, 2.6*cm]
@@ -3642,9 +3658,9 @@ def exportar_pdf(proyecto_id):
     # 6. ESPECIFICACIONES TÉCNICAS (si existen)
     # ══════════════════════════════════════════════════════════════════════════
     partidas_spec = conn.execute(
-        """SELECT * FROM partidas_ppto WHERE proyecto_id=? AND es_titulo=0
+        """SELECT * FROM partidas_ppto p WHERE proyecto_id=? AND es_titulo=0
            AND especificaciones IS NOT NULL AND especificaciones != ''
-           ORDER BY item""", (proyecto_id,)
+           ORDER BY """ + _ORDEN_SUB, (proyecto_id,)
     ).fetchall()
 
     def _es_enc_spec(texto):

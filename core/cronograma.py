@@ -125,7 +125,7 @@ _PAT_PRED = re.compile(
     r'^\s*([^+\-FfSsCcTt%]+?)\s*'                          # base
     r'(FS|SS|FF|SF|FC|CC|CF|fs|ss|ff|sf|fc|cc|cf)?\s*'     # tipo (opcional)
     r'(?:'                                                 # uno de:
-      r'([+-])\s*(\d+\.?\d*)(%)?'                           #   ±N(%)
+      r'([+-])\s*(\d+\.?\d*)\s*(?:(%)|[dD](?:[ií]as?)?\.?)?'  #   ±N(%) · ±Nd / ±N días
       r'|'
       r'[Tt]\s*(\d+\.?\d*)\s*%?'                            #   TN%
     r')?\s*$'
@@ -280,6 +280,79 @@ def migrar_predecesoras_msproject(partidas: list, cronograma_map: dict,
     return out
 
 
+def _quitar_ciclos(tasks: dict, title_leaves: dict) -> int:
+    """Descarta las dependencias que cierran un ciclo (A→B→A, o una tarea
+    predecesora de sí misma, también a través de un título).
+
+    Con un ciclo el paso hacia adelante no converge: cada vuelta empuja las
+    fechas y se corta a las N+5 vueltas con miles de días de más (el 397 del
+    seed, al pasar UNA partida a otro sub-presupuesto, se corre la
+    numeración «#» y sale un ciclo: 100 → 2516 días programados, y el
+    valorizado de 30 hojas pasa a 840). La pantalla ya evita crear ciclos
+    al arrastrar (`_evita_ciclo`), pero un texto escrito a mano o una
+    numeración corrida los produce igual. Se quitan solo los vínculos entre
+    tareas del mismo ciclo (componente fuertemente conexa); el resto del
+    cronograma no cambia. Devuelve cuántos se quitaron."""
+    def destinos(pr):
+        pid = pr['pid']
+        return title_leaves.get(pid, ()) if pid in title_leaves else (pid,)
+
+    grafo = {k: [q for pr in t['preds'] for q in destinos(pr) if q in tasks]
+             for k, t in tasks.items()}
+    # Tarjan iterativo
+    indice, bajo, comp, pila, en_pila = {}, {}, {}, [], set()
+    n = 0
+    for raiz in grafo:
+        if raiz in indice:
+            continue
+        trabajo = [(raiz, iter(grafo[raiz]))]
+        indice[raiz] = bajo[raiz] = n
+        n += 1
+        pila.append(raiz)
+        en_pila.add(raiz)
+        while trabajo:
+            v, it = trabajo[-1]
+            avanzo = False
+            for w in it:
+                if w not in indice:
+                    indice[w] = bajo[w] = n
+                    n += 1
+                    pila.append(w)
+                    en_pila.add(w)
+                    trabajo.append((w, iter(grafo[w])))
+                    avanzo = True
+                    break
+                if w in en_pila:
+                    bajo[v] = min(bajo[v], indice[w])
+            if avanzo:
+                continue
+            trabajo.pop()
+            if trabajo:
+                bajo[trabajo[-1][0]] = min(bajo[trabajo[-1][0]], bajo[v])
+            if bajo[v] == indice[v]:
+                while True:
+                    w = pila.pop()
+                    en_pila.discard(w)
+                    comp[w] = v
+                    if w == v:
+                        break
+    tam = {}
+    for v, c in comp.items():
+        tam[c] = tam.get(c, 0) + 1
+    quitados = 0
+    for k, t in tasks.items():
+        ok = []
+        for pr in t['preds']:
+            ciclo = any(q == k or (comp.get(q) == comp.get(k) and tam[comp[k]] > 1)
+                        for q in destinos(pr) if q in tasks)
+            if ciclo:
+                quitados += 1
+            else:
+                ok.append(pr)
+        t['preds'] = ok
+    return quitados
+
+
 def cpm(cronograma_map: dict, partidas: list, plazo: int,
         non_working: set = None) -> dict:
     """Critical Path Method. Devuelve {partida_id: {ES,EF,LS,LF,float,critical}}.
@@ -362,11 +435,18 @@ def cpm(cronograma_map: dict, partidas: list, plazo: int,
         titem = (tt['item'] or '')
         if not titem:
             continue
+        # Solo hijas del MISMO sub-presupuesto: cada sub numera desde 01, y
+        # por prefijo a secas el «01» del Principal arrastraba las hojas
+        # «01.xx» de todos los demás.
+        tsub = tt.get('sub_presupuesto_id') if hasattr(tt, 'get') else tt['sub_presupuesto_id']
         kids = {p['id'] for p in order
-                if (p['item'] or '').startswith(titem + '.')}
+                if (p['item'] or '').startswith(titem + '.')
+                and (p.get('sub_presupuesto_id') if hasattr(p, 'get')
+                     else p['sub_presupuesto_id']) == tsub}
         if kids:
             title_leaves[tt['id']] = kids
     title_ids = set(title_leaves.keys())
+    _quitar_ciclos(tasks, title_leaves)
 
     def _title_es_ef(tpid):
         """(ES, EF) resumen del título = min(ES hijas) .. max(EF hijas).
@@ -580,6 +660,8 @@ def distribuir_periodos(segs_json: str, ini: int, dur: int, parcial: float,
             pass
     if not segs and (dur or 0) > 0:
         segs = [{'inicio_dia': ini or 1, 'duracion': dur}]
+    from core.curva_s import _segmentos_en
+    segs = _segmentos_en(segs, ini)
 
     total_dur = sum(s.get('duracion', 0) for s in segs)
     weekly = [0.0] * n_periods

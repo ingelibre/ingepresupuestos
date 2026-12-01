@@ -1319,8 +1319,18 @@ def calcular_totales(proyecto_id, conn=None):
     propia = conn is None
     if propia:
         conn = get_db()
+    # Orden AGRUPADO por sub-presupuesto (Principal primero, luego cada sub
+    # por `orden`), dentro por ítem: el de la pestaña y el árbol. Cada sub
+    # numera desde 01, así que con `ORDER BY item` a secas los reportes que
+    # recorren esta lista (Presupuesto, ACU, Metrados, cronogramas…)
+    # intercalaban las partidas de todos los subs bajo la primera cabecera.
     partidas = conn.execute(
-        "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (proyecto_id,)
+        """SELECT p.* FROM partidas_ppto p
+           LEFT JOIN sub_presupuestos s ON s.id = p.sub_presupuesto_id
+           WHERE p.proyecto_id=?
+           ORDER BY (CASE WHEN p.sub_presupuesto_id IS NULL THEN 0 ELSE 1 END),
+                    COALESCE(s.orden, 0), p.sub_presupuesto_id, p.item""",
+        (proyecto_id,)
     ).fetchall()
     proyecto = conn.execute("SELECT * FROM proyectos WHERE id=?", (proyecto_id,)).fetchone()
 
