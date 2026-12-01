@@ -2230,6 +2230,12 @@ class ProyectoView(QWidget):
                 w = getattr(self, nombre, None)
                 if w is not None and hasattr(w, 'setReadOnly'):
                     w.setReadOnly(not self._ed_specs)
+            # Su barra de formato también: negrita, alinear o lista actuaban
+            # sobre el documento de solo lectura y lo marcaban «Sin guardar».
+            for nombre in ('_spec_toolbar', '_mem_toolbar'):
+                w = getattr(self, nombre, None)
+                if w is not None:
+                    w.setEnabled(self._ed_specs)
             # El pie se construye según `_ed_pie`: si está a la vista, se
             # rehace para que bloquee (o libere) sus controles.
             if (hasattr(self, '_root_stack')
@@ -3908,6 +3914,7 @@ class ProyectoView(QWidget):
             b.setIconSize(QSize(16, 16))
             ht.addWidget(b)
         ht.addWidget(_sep())
+        self._spec_toolbar = toolbar
 
         # Listas
         ht.addWidget(_fmt_btn(tr("•  Lista"), tr("Viñetas"),        self._spec_bullet_list))
@@ -5634,6 +5641,7 @@ class ProyectoView(QWidget):
                             self._mem_insertar_imagen))
         htb.addStretch()
         vl.addWidget(toolbar)
+        self._mem_toolbar = toolbar
 
         # Barra de «Ampliar sección»: elige una sección y la IA la extiende.
         secbar = QFrame()
@@ -5763,6 +5771,8 @@ class ProyectoView(QWidget):
         self.txt_memoria.blockSignals(False)
 
     def _on_memoria_editada(self):
+        if not self._ed_specs:
+            return
         if getattr(self, 'lbl_memoria_estado', None):
             self.lbl_memoria_estado.setText(tr("● Sin guardar"))
             self.lbl_memoria_estado.setStyleSheet("font-size:10px; color:#C0621A; border:none;")
@@ -11344,7 +11354,7 @@ class ProyectoView(QWidget):
     # ══════════════════════════════════════════════════════════════════════════
 
     def _on_spec_modificada(self):
-        if self._partida_actual_id is None:
+        if self._partida_actual_id is None or not self._ed_specs:
             return
         self._spec_modificada = True
         self.lbl_spec_estado.setText(tr("● Sin guardar"))

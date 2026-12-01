@@ -192,3 +192,35 @@ def test_titulo_de_la_ia_y_parrafo_siguiente_siguen_justificados():
     v.txt_spec.textCursor().insertText('Escrito tras el título')
     v._guardar_spec()
     assert 'align="left"' not in _spec(p)
+
+
+# ── 3. Solo lectura: la barra de formato no actúa ───────────────────────────
+
+def test_en_solo_lectura_la_barra_de_formato_queda_desactivada():
+    """En «Aprobado» la barra (negrita, alinear, lista) seguía actuando sobre
+    el editor de solo lectura y lo marcaba «Sin guardar» sin guardar."""
+    pid, (p, _o) = _proyecto(estado='aprobado')
+    _sql("UPDATE partidas SET especificaciones='<p>Hola</p>' WHERE id=?", p)
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    assert v.txt_spec.isReadOnly() and v.txt_memoria.isReadOnly()
+    assert not v._spec_toolbar.isEnabled()
+    assert not v._mem_toolbar.isEnabled()
+    assert not v.btn_bold.isEnabled() and not v.btn_mem_bold.isEnabled()
+    # Aunque algo llegue a tocar el documento, no queda «Sin guardar».
+    v._spec_bold()
+    v._on_spec_modificada()
+    v._on_memoria_editada()
+    assert not v._spec_modificada
+    assert v.lbl_spec_estado.text() == '' and v.lbl_memoria_estado.text() == ''
+
+
+def test_al_volver_a_elaboracion_la_barra_se_reactiva():
+    pid, (_p, _o) = _proyecto(estado='aprobado')
+    v = _vista(pid)
+    assert not v._spec_toolbar.isEnabled()
+    _sql("UPDATE proyectos SET estado='elaboracion' WHERE id=?", pid)
+    v._proy['estado'] = 'elaboracion'
+    v._recalcular_estado_flags()
+    v._aplicar_modo_solo_lectura()
+    assert v._spec_toolbar.isEnabled() and v._mem_toolbar.isEnabled()
