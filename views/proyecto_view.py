@@ -9098,7 +9098,8 @@ class ProyectoView(QWidget):
 
         row = self.tbl_acu.currentRow()
         col = self.tbl_acu.currentColumn()
-        COLS_ED = [3, 4, 5]
+        # En el orden en que se VEN: «Desp. %» va entre Cantidad y Precio.
+        COLS_ED = [3, 4, _COL_DESP_ACU, 5]
 
         if key in (Qt.Key_Return, Qt.Key_Enter):
             if self._es_celda_acu_editable(row, col):
@@ -9144,15 +9145,18 @@ class ProyectoView(QWidget):
         return False
 
     def _es_celda_acu_editable(self, row: int, col: int) -> bool:
-        if col not in (3, 4, 5):
+        """La misma regla con la que el delegado pinta la celda como campo
+        (y abre su editor): antes había aquí una tabla aparte que no sabía
+        del % de desperdicio (#59), del subcontrato ni del equipo por hora,
+        así que Enter no los abría."""
+        if col not in (3, 4, 5, _COL_DESP_ACU):
             return False
         if row < 0 or row >= len(self._acu_row_ids):
             return False
         if self._acu_row_ids[row] == -1:
             return False
-        tipos = {3: {'MO'}, 4: {'MAT', 'EQ'}, 5: {'MO', 'MAT', 'EQ'}}
-        it = self.tbl_acu.item(row, 0)
-        return (it.text() if it else '') in tipos.get(col, set())
+        dlg = self.tbl_acu.itemDelegateForColumn(col)
+        return bool(dlg) and dlg._editable(self.tbl_acu.model().index(row, col))
 
     def _acu_ir_a(self, row: int, col: int):
         """Mueve la selección a (row, col) saltando filas-cabecera."""
@@ -9194,15 +9198,9 @@ class ProyectoView(QWidget):
                 idx = self.tbl_acu.model().index(row, col)
                 QTimer.singleShot(0, lambda: self.tbl_acu.edit(idx))
             return
-        if getattr(self, '_acu_partida_global', False):
-            # Partida global: cantidad directa en todos los tipos, sin cuadrilla
-            tipos_editables = {4: {'MO', 'MAT', 'EQ', 'SC'},
-                               5: {'MO', 'MAT', 'EQ', 'SC'}}
-        else:
-            tipos_editables = {3: {'MO', 'EQ'}, 4: {'MAT', 'EQ'}, 5: {'MO', 'MAT', 'EQ'}}
-        tipo_item = self.tbl_acu.item(row, 0)
-        tipo = tipo_item.text() if tipo_item else ''
-        if tipo not in tipos_editables.get(col, set()):
+        # La regla del delegado, que es la que pinta la celda como campo: el
+        # subcontrato (cantidad y precio) también se abre con un clic.
+        if not self._es_celda_acu_editable(row, col):
             return
         idx = self.tbl_acu.model().index(row, col)
         QTimer.singleShot(0, lambda: self.tbl_acu.edit(idx))

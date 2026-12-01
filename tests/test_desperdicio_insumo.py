@@ -307,6 +307,42 @@ def test_editar_el_desperdicio_recalcula_y_ctrl_z_lo_deshace(vista, conn):
                         (x['ids']['agua'],)).fetchone()[0] == 0
 
 
+def test_el_desperdicio_se_edita_con_el_teclado(vista, conn):
+    """Sin ratón: → desde Cantidad llega a «Desp. %» (va entre Cantidad y
+    Precio), Enter abre la celda y Enter guarda. Antes la navegación del
+    ACU no conocía la columna: → saltaba a Precio y Enter bajaba de fila.
+    Enter también abre la cantidad de un subcontrato."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractItemView
+    from views.proyecto_view import _COL_DESP_ACU
+    v, x = vista, vista.x
+    v.window().show()
+    t = v.tbl_acu
+    r = _fila(v, x['ids']['agua'])
+    t.setFocus()
+    t.setCurrentCell(r, 4)
+    QTest.keyClick(t, Qt.Key_Right)
+    assert (t.currentRow(), t.currentColumn()) == (r, _COL_DESP_ACU)
+    QTest.keyClick(t, Qt.Key_Return)
+    _app.processEvents()
+    assert t.state() == QAbstractItemView.EditingState
+    ed = _app.focusWidget()
+    ed.selectAll()
+    QTest.keyClicks(ed, '15')
+    QTest.keyClick(ed, Qt.Key_Return)
+    for _ in range(3):
+        _app.processEvents()
+    assert conn.execute("SELECT desperdicio FROM acu_items WHERE id=?",
+                        (x['ids']['agua'],)).fetchone()[0] == 15
+    v.cargar_acu(x['part'])
+    t.setFocus()
+    t.setCurrentCell(_fila(v, x['ids']['bom']), 4)
+    QTest.keyClick(t, Qt.Key_Return)
+    _app.processEvents()
+    assert t.state() == QAbstractItemView.EditingState
+
+
 def test_en_mano_de_obra_no_se_guarda(vista, conn, monkeypatch):
     import views.proyecto_view as PV
     avisos = []
