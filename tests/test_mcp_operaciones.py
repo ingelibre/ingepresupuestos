@@ -734,3 +734,15 @@ def test_validador_rechaza_nan_y_bool():
                  {"project_id": 1, "resource_id": 1, "price": -1}):
         with pytest.raises(mcp_esquemas.ErrorDeArgumentos):
             mcp_esquemas.validar("set_price", args)
+
+
+def test_validador_rechaza_caracteres_de_control():
+    """Un NUL o un tabulador vertical en una descripción se guardaba y luego
+    TODOS los Excel y Word del proyecto fallaban (openpyxl y python-docx no
+    admiten caracteres de control). Saltos de línea y tabuladores sí valen."""
+    for malo in ("a\x00b", "a\x0bb", "a\x1fb", "a\ud800b"):
+        with pytest.raises(mcp_esquemas.ErrorDeArgumentos):
+            mcp_esquemas.validar("edit_items", {"project_id": 1, "changes": [
+                {"item_id": 1, "description": malo}]})
+    mcp_esquemas.validar("set_memoria", {"project_id": 1,
+                                         "text": "1. NOMBRE\n\tCasa ñ 😀\r\n"})
