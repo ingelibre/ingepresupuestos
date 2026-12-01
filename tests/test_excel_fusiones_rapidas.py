@@ -87,3 +87,16 @@ def test_todas_las_hojas_del_libro_son_rapidas():
     wb.create_sheet('Otra')
     assert all(isinstance(ws.merged_cells, ex._RangosFusionados)
                for ws in wb.worksheets)
+
+
+def test_completo_lee_la_casilla_de_herramientas_una_vez(monkeypatch):
+    """Leer «herramientas: solo el monto» arma el formato con su tema; el
+    completo lo hacía una vez por partida (~1 s en 900 partidas)."""
+    n = [0]
+
+    def contada():
+        n[0] += 1
+        return True
+    monkeypatch.setattr(ex, '_herramientas_solo_monto', contada)
+    ex.exportar_reporte_completo(PID)
+    assert n[0] <= 2, n[0]

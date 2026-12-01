@@ -251,12 +251,17 @@ def _herramientas_solo_monto() -> bool:
     return herramientas_solo_monto()
 
 
-def _montos_herramientas(conn, partida_id) -> dict:
+def _montos_herramientas(conn, partida_id, solo_monto=None) -> dict:
     """{id de la línea: monto real} de las herramientas en %MO de una partida,
     o {} si la casilla está apagada. Los reportes completos calculan el
     parcial como cantidad × precio, que para un % no es su monto: si es lo
-    único que se imprime, tiene que ser el de verdad."""
-    if not _herramientas_solo_monto():
+    único que se imprime, tiene que ser el de verdad.
+
+    `solo_monto` es la casilla ya leída: leerla arma el formato con su tema
+    (unos ms) y en un bucle de 900 partidas pesaba un segundo."""
+    if solo_monto is None:
+        solo_monto = _herramientas_solo_monto()
+    if not solo_monto:
         return {}
     return {it['id']: it['parcial'] for it in get_acu_items(conn, partida_id)[0]
             if es_herramienta_pct(it['tipo'], it['unidad'])}
@@ -2834,6 +2839,7 @@ def exportar_reporte_completo(proyecto_id):
     ).fetchall()
 
     from core.subpartidas import usadas_en
+    solo_monto_h = _herramientas_solo_monto()
     for partida in [*partidas_hoja,
                     *usadas_en(conn, [p['id'] for p in partidas_hoja])]:
         items_acu = conn.execute(
@@ -2849,7 +2855,7 @@ def exportar_reporte_completo(proyecto_id):
         if not items_acu:
             continue
 
-        montos_h = _montos_herramientas(conn, partida['id'])
+        montos_h = _montos_herramientas(conn, partida['id'], solo_monto_h)
         ws_a.cell(ra, 1, f"Partida   {partida['item']}").font = Font(name='Inter', bold=True, size=11)
         ws_a.merge_cells(start_row=ra, start_column=2, end_row=ra, end_column=7)
         ws_a.cell(ra, 2, partida['descripcion']).font = Font(name='Inter', bold=True, size=11)
@@ -3296,6 +3302,7 @@ def exportar_pdf(proyecto_id):
     col_acu = [2.0*cm, 6.5*cm, 1.0*cm, 1.8*cm, 1.8*cm, 2.0*cm, 2.9*cm]
 
     from core.subpartidas import usadas_en
+    solo_monto_h = _herramientas_solo_monto()
     for partida in [*partidas_hoja,
                     *usadas_en(conn, [p['id'] for p in partidas_hoja])]:
         items_acu = conn.execute(
@@ -3311,7 +3318,7 @@ def exportar_pdf(proyecto_id):
         if not items_acu:
             continue
 
-        montos_h = _montos_herramientas(conn, partida['id'])
+        montos_h = _montos_herramientas(conn, partida['id'], solo_monto_h)
         acu_data = []
         from utils.formatting import texto_rendimiento
         _rt = texto_rendimiento(partida['rendimiento'], partida['unidad'],
