@@ -2141,12 +2141,13 @@ class DashboardView(QWidget):
 
         from core.database import listar_portafolios as _listar
         portafolios = _listar()
+        sin_clas = self._contar_sin_clasificar(portafolios)
+        self._pf_firma = self._firma_portafolios(portafolios, sin_clas)
 
         # Tag "Todos"
         self._portafolios_hl.addWidget(self._mk_tag_portafolio(
             None, tr("Todos"), SLATE_500,
-            sum(p['n_proyectos'] for p in portafolios) +
-            self._contar_sin_clasificar(portafolios),
+            sum(p['n_proyectos'] for p in portafolios) + sin_clas,
         ))
         # Tags de portafolios
         for p in portafolios:
@@ -2154,7 +2155,6 @@ class DashboardView(QWidget):
                 p['id'], p['nombre'], p['color'], p['n_proyectos']
             ))
         # Tag "Sin clasificar"
-        sin_clas = self._contar_sin_clasificar(portafolios)
         if sin_clas > 0 or not portafolios:
             self._portafolios_hl.addWidget(self._mk_tag_portafolio(
                 0, tr("Sin clasificar"), SLATE_300, sin_clas
@@ -2176,6 +2176,28 @@ class DashboardView(QWidget):
         )
         btn_new.clicked.connect(self._crear_portafolio)
         self._portafolios_hl.addWidget(btn_new)
+
+    def _firma_portafolios(self, portafolios: list[dict], sin_clas: int):
+        return (self._portafolio_filter, sin_clas,
+                tuple((p['id'], p['nombre'], p['color'], p['n_proyectos'])
+                      for p in portafolios))
+
+    def _refrescar_portafolios_si_cambio(self):
+        """Los conteos «Todos · N» y los de cada portafolio cambian al
+        crear, copiar, borrar o importar un proyecto, y esos caminos solo
+        llaman a `cargar_proyectos`: la barra se quedaba con el número viejo.
+        Se reconstruye solo si algo cambió (no en cada tecla del buscador)."""
+        if getattr(self, '_portafolios_hl', None) is None:
+            return
+        from core.database import listar_portafolios as _listar
+        try:
+            portafolios = _listar()
+        except Exception:
+            return
+        firma = self._firma_portafolios(
+            portafolios, self._contar_sin_clasificar(portafolios))
+        if firma != getattr(self, '_pf_firma', None):
+            self._recargar_portafolios_bar()
 
     def _contar_sin_clasificar(self, portafolios: list[dict]) -> int:
         try:
@@ -2310,6 +2332,7 @@ class DashboardView(QWidget):
 
     def cargar_proyectos(self):
         from utils.formatting import norm_busqueda
+        self._refrescar_portafolios_si_cambio()
         buscar = self.inp_buscar.text().strip()
         estado = self.cmb_estado.currentData()
         orden  = self.cmb_orden.currentIndex()
