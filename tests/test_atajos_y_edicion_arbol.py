@@ -235,6 +235,37 @@ def test_los_atajos_no_recortan_las_descripciones(monkeypatch):
     assert not cortadas, cortadas
 
 
+def test_los_atajos_caben_en_la_pantalla(monkeypatch):
+    """Con Ctrl+B y F6–F11 en todos los perfiles (3.2.8) el contenido mide
+    unos 730 px y era el mínimo del diálogo: en 1366×768, o en 1080p al
+    150 %, «Cerrar» quedaba fuera de la pantalla. Las columnas van en un
+    scroll y el diálogo no pasa del alto disponible."""
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox
+    v = _vista()
+    atajos.set_perfil('powercost')
+    v._aplicar_perfil_atajos()
+    # Una laptop de 1366×768 con la barra de tareas (la pantalla offscreen
+    # mide 800×800 y ahí cabía).
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QScreen
+    monkeypatch.setattr(QScreen, 'availableGeometry', lambda self: QRect(0, 0, 1366, 728))
+    pantalla = QRect(0, 0, 1366, 728)
+    medidas = []
+
+    def _exec(dlg):
+        dlg.show()
+        QApplication.processEvents()
+        bb = dlg.findChild(QDialogButtonBox)
+        medidas.append((dlg.height(), bb.geometry().bottom()))
+        dlg.close()
+    monkeypatch.setattr(QDialog, 'exec', _exec)
+    v._mostrar_atajos()
+    atajos.set_perfil(atajos.PREDETERMINADO)
+    alto, fondo_botones = medidas[0]
+    assert alto <= pantalla.height() - 60, (alto, pantalla.height())
+    assert fondo_botones < alto
+
+
 def test_cambiar_de_nivel_actualiza_el_rotulo_del_acu():
     """Tab / Shift+Tab renumeran la partida: el rótulo del ACU seguía con el
     código de antes.

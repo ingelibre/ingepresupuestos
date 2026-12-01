@@ -7825,7 +7825,22 @@ class ProyectoView(QWidget):
             col_vl.addStretch(1)
             cols_hbox.addWidget(col_w, 1)
 
-        vl.addLayout(cols_hbox, 1)
+        # Las columnas van en un scroll: desde la 3.2.8 (Ctrl+B y F6–F11 en
+        # todos los perfiles) el contenido mide ~730 px y, como mínimo del
+        # layout, el diálogo no bajaba de eso aunque se pidiera menos: en
+        # 1366×768, o 1080p al 150 %, «Cerrar» quedaba fuera de la pantalla.
+        from PySide6.QtWidgets import QScrollArea
+        cuerpo = QWidget()
+        cuerpo.setObjectName("atajos_cuerpo")
+        cuerpo.setLayout(cols_hbox)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setStyleSheet("QScrollArea, QWidget#atajos_cuerpo { background:#FFFFFF; }")
+        sc.viewport().setStyleSheet("background:#FFFFFF;")
+        sc.setWidget(cuerpo)
+        vl.addWidget(sc, 1)
 
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Close).setText(tr("Cerrar"))
@@ -7836,7 +7851,11 @@ class ProyectoView(QWidget):
         # El alto fijo de 540 recortaba las descripciones de dos líneas con
         # el perfil PowerCost (seis filas más por F6–F11): se pide el alto
         # que el contenido necesita a ese ancho, sin pasar de la pantalla.
-        alto = vl.totalHeightForWidth(dlg.width())
+        m = vl.contentsMargins()
+        alto = (m.top() + m.bottom() + 2 * vl.spacing()
+                + lbl_perfil.heightForWidth(dlg.width() - m.left() - m.right())
+                + cols_hbox.totalHeightForWidth(dlg.width() - m.left() - m.right())
+                + bb.sizeHint().height())
         pantalla = (self.screen() or QApplication.primaryScreen()).availableGeometry()
         dlg.resize(dlg.width(), max(dlg.height(), min(alto, pantalla.height() - 60)))
         dlg.exec()
