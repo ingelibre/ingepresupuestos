@@ -223,3 +223,25 @@ def test_las_fechas_en_negrita_del_gantt_caben_enteras():
     assert len(negritas) >= 4
     for f, col in negritas:
         assert _cabe_en_celda(t, f, col), (t.item(f, col).text(), t.columnWidth(col))
+
+
+# ── Editar proyecto ──────────────────────────────────────────────────────────
+
+def test_editar_proyecto_muestra_el_principio_de_cada_campo():
+    """setText deja el cursor al final: el Cliente, angosto, mostraba
+    «d Distrital de Ñaña» en vez de «Municipalidad Distrital de Ñaña»."""
+    from views.nuevo_proyecto_view import NuevoProyectoView
+    c = d.get_db()
+    c.execute("UPDATE proyectos SET cliente=?, administrador=?, grupo_analisis=?"
+              " WHERE id=397", ("Municipalidad Distrital de Ñaña y anexos",
+                                "Gestiones Ibéricas Construcción y Administración SL",
+                                "Grupo de análisis de prueba con nombre largo"))
+    c.commit()
+    c.close()
+    e = NuevoProyectoView(_admin(), proyecto_id=397)
+    e.resize(1366, 728)
+    e.show()
+    _VIVAS.append(e)
+    _app.processEvents()
+    for inp in (e.inp_cliente, e.inp_admin, e.inp_ubic, e.inp_sub, e.inp_grupo):
+        assert inp.cursorPosition() == 0, (inp.text(), inp.cursorPosition())
