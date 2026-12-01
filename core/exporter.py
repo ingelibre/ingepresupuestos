@@ -7,6 +7,7 @@ from openpyxl.styles import Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import WorksheetProperties, PageSetupProperties
 from openpyxl.worksheet.page import PageMargins
+from openpyxl.worksheet.cell_range import CellRange, MultiCellRange
 import os
 import re
 import io
@@ -27,6 +28,61 @@ _FONT_R  = os.path.abspath(os.path.join(_FONTS_DIR, 'Inter.ttf'))
 _FONT_B  = _FONT_R          # variable: el mismo file maneja Bold
 _FONT_RI = os.path.abspath(os.path.join(_FONTS_DIR, 'Inter-Italic.ttf'))
 _FONT_BI = _FONT_RI         # variable: el mismo file maneja Bold Italic
+
+
+# ─── Libro con fusiones rápidas ──────────────────────────────────────────────
+
+class _RangosFusionados(MultiCellRange):
+    """Las celdas combinadas de una hoja, con la misma regla que openpyxl pero
+    sin su costo cuadrático.
+
+    `ws.merge_cells` pregunta «¿este rango ya cabe en uno combinado?»
+    recorriendo TODOS los rangos de la hoja: con las ~10 000 combinaciones del
+    Excel de ACU de un presupuesto de 900 partidas eran 55 millones de
+    comparaciones (19 s). Un rango solo cabe en otro que pase por su primera
+    fila, así que basta mirar los de esa fila: mismo resultado, mismo orden."""
+
+    def __init__(self):
+        super().__init__()
+        self._por_fila = {}
+
+    def __contains__(self, coord):
+        if isinstance(coord, str):
+            coord = CellRange(coord)
+        return any(coord <= r for r in self._por_fila.get(coord.min_row, ()))
+
+    def add(self, coord):
+        cr = coord
+        if isinstance(coord, str):
+            cr = CellRange(coord)
+        elif not isinstance(coord, CellRange):
+            raise ValueError("You can only add CellRanges")
+        if cr not in self:
+            self.ranges.add(cr)
+            for fila in range(cr.min_row, cr.max_row + 1):
+                self._por_fila.setdefault(fila, []).append(cr)
+
+    def remove(self, coord):
+        if not isinstance(coord, CellRange):
+            coord = CellRange(coord)
+        self.ranges.remove(coord)
+        for fila in range(coord.min_row, coord.max_row + 1):
+            self._por_fila[fila] = [r for r in self._por_fila.get(fila, ())
+                                    if r != coord]
+
+
+class _Libro(openpyxl.Workbook):
+    """`openpyxl.Workbook` cuyas hojas combinan celdas con `_RangosFusionados`."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        for ws in self._sheets:
+            ws.merged_cells = _RangosFusionados()
+
+    def create_sheet(self, title=None, index=None):
+        ws = super().create_sheet(title, index)
+        ws.merged_cells = _RangosFusionados()
+        return ws
 
 
 # ─── Paleta del sistema de diseño (espejo del PDF) ───────────────────────────
@@ -195,12 +251,17 @@ def _herramientas_solo_monto() -> bool:
     return herramientas_solo_monto()
 
 
-def _montos_herramientas(conn, partida_id) -> dict:
+def _montos_herramientas(conn, partida_id, solo_monto=None) -> dict:
     """{id de la línea: monto real} de las herramientas en %MO de una partida,
     o {} si la casilla está apagada. Los reportes completos calculan el
     parcial como cantidad × precio, que para un % no es su monto: si es lo
-    único que se imprime, tiene que ser el de verdad."""
-    if not _herramientas_solo_monto():
+    único que se imprime, tiene que ser el de verdad.
+
+    `solo_monto` es la casilla ya leída: leerla arma el formato con su tema
+    (unos ms) y en un bucle de 900 partidas pesaba un segundo."""
+    if solo_monto is None:
+        solo_monto = _herramientas_solo_monto()
+    if not solo_monto:
         return {}
     return {it['id']: it['parcial'] for it in get_acu_items(conn, partida_id)[0]
             if es_herramienta_pct(it['tipo'], it['unidad'])}
@@ -249,7 +310,7 @@ def exportar_formula_polinomica(proyecto_id, formula_id=None):
     ).fetchall()
     conn.close()
 
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     ws = wb.active
     ws.title = "Fórmula Polinómica"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
@@ -825,7 +886,7 @@ def exportar_presupuesto(proyecto_id, sub=None):
     SPACER_H = {1: 7, 2: 6, 3: 5, 4: 4, 5: 4}
 
     # ── Workbook setup ──────────────────────────────────────────────────────
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     ws = wb.active
     ws.title = "Presupuesto"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
@@ -1235,7 +1296,7 @@ def exportar_acus(proyecto_id, sub=None):
     side_slate_300 = Side(style='thin', color=C_SLATE_300)
 
     # ── Workbook setup ──────────────────────────────────────────────────────
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     ws = wb.active
     ws.title = "ACUs"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
@@ -1601,7 +1662,7 @@ def exportar_insumos(proyecto_id, por_sub: bool = False, sub=None):
     finally:
         _conn3.close()
 
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     for _i_bloque, (_nom_sub, insumos) in enumerate(_bloques):
         ws = wb.active if _i_bloque == 0 else wb.create_sheet()
         # Excel: máx 31 caracteres y sin []:*?/\\ en el nombre de hoja.
@@ -2506,7 +2567,7 @@ def exportar_valorizacion(val_id):
         return round(v, dp) if v is not None else None
 
     from openpyxl.styles import Border, Side
-    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Valorización"
+    wb = _Libro(); ws = wb.active; ws.title = "Valorización"
     ws.sheet_view.showGridLines = False
     ws.print_options.gridLines = False; ws.print_options.gridLinesSet = True
     ws.page_setup.orientation = 'landscape'
@@ -2652,7 +2713,7 @@ def exportar_valorizacion(val_id):
 
 @con_moneda_del_proyecto
 def exportar_metrados(proyecto_id, sub=None):
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     wb.remove(wb.active)
     _hoja_metrados(wb, proyecto_id, sub=sub)
     _hoja_acero_metrados(wb, proyecto_id, sub=sub)  # solo si hay datos de acero
@@ -2664,7 +2725,7 @@ def exportar_metrados(proyecto_id, sub=None):
 
 @con_moneda_del_proyecto
 def exportar_gastos_generales(proyecto_id):
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     wb.remove(wb.active)
     _hoja_gastos_generales(wb, proyecto_id)
     buf = io.BytesIO()
@@ -2684,7 +2745,7 @@ def exportar_reporte_completo(proyecto_id):
     rubros_pie, total_final = _calcular_rubros_pie(conn, proyecto_id, totales['cd'])
     conn.close()
 
-    wb = openpyxl.Workbook()
+    wb = _Libro()
     wb.remove(wb.active)
 
     # ── 1. Presupuesto ────────────────────────────────────────────────────────
@@ -2778,6 +2839,7 @@ def exportar_reporte_completo(proyecto_id):
     ).fetchall()
 
     from core.subpartidas import usadas_en
+    solo_monto_h = _herramientas_solo_monto()
     for partida in [*partidas_hoja,
                     *usadas_en(conn, [p['id'] for p in partidas_hoja])]:
         items_acu = conn.execute(
@@ -2793,7 +2855,7 @@ def exportar_reporte_completo(proyecto_id):
         if not items_acu:
             continue
 
-        montos_h = _montos_herramientas(conn, partida['id'])
+        montos_h = _montos_herramientas(conn, partida['id'], solo_monto_h)
         ws_a.cell(ra, 1, f"Partida   {partida['item']}").font = Font(name='Inter', bold=True, size=11)
         ws_a.merge_cells(start_row=ra, start_column=2, end_row=ra, end_column=7)
         ws_a.cell(ra, 2, partida['descripcion']).font = Font(name='Inter', bold=True, size=11)
@@ -3240,6 +3302,7 @@ def exportar_pdf(proyecto_id):
     col_acu = [2.0*cm, 6.5*cm, 1.0*cm, 1.8*cm, 1.8*cm, 2.0*cm, 2.9*cm]
 
     from core.subpartidas import usadas_en
+    solo_monto_h = _herramientas_solo_monto()
     for partida in [*partidas_hoja,
                     *usadas_en(conn, [p['id'] for p in partidas_hoja])]:
         items_acu = conn.execute(
@@ -3255,7 +3318,7 @@ def exportar_pdf(proyecto_id):
         if not items_acu:
             continue
 
-        montos_h = _montos_herramientas(conn, partida['id'])
+        montos_h = _montos_herramientas(conn, partida['id'], solo_monto_h)
         acu_data = []
         from utils.formatting import texto_rendimiento
         _rt = texto_rendimiento(partida['rendimiento'], partida['unidad'],
