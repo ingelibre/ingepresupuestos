@@ -316,6 +316,7 @@ def test_pedido_cronograma_comparte_la_secuencia_de_la_app(monkeypatch):
     assert base in t and "item_id" in t and "term_days" in t and "dry_run" in t
     assert "obras provisionales" in base and "concreto armado por elementos" in base
     from core import cronograma
+    d.set_config('api_key', 'x')
     vistos = []
     monkeypatch.setattr(ai_specs, "_llamar_ia",
                         lambda p, k, max_tokens=0: (vistos.append(p), (None, "no"))[1])

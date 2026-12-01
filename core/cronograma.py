@@ -869,6 +869,8 @@ def auto_programar_ia(partidas: list, cronograma_map: dict):
         return None, "No hay partidas hoja en el proyecto."
 
     api_key = get_config('api_key', '')
+    if not api_key and get_config('ia_proveedor', '') != 'ollama':
+        return None, "No hay clave API configurada."
 
     # Numeración estilo MS Project Id (todas las filas) — alineada con el "#"
     # de la tabla y con las predecesoras que edita/lee el usuario.
@@ -916,6 +918,8 @@ def auto_programar_ia(partidas: list, cronograma_map: dict):
         deps = json.loads(text)
     except json.JSONDecodeError as e:
         return None, f"La respuesta de IA no es JSON válido: {e}"
+    if not isinstance(deps, dict):
+        return None, "La respuesta de IA no tiene el formato pedido."
 
     out = {}
     for p in order:
@@ -946,6 +950,8 @@ def cargar_feriados_ia(anios: list):
         return None, "Sin años para consultar."
 
     api_key = get_config('api_key', '')
+    if not api_key and get_config('ia_proveedor', '') != 'ollama':
+        return None, "No hay clave API configurada."
     anios_txt = ', '.join(str(a) for a in sorted(set(anios)))
 
     prompt = (
