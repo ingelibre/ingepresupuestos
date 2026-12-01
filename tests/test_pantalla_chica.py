@@ -183,3 +183,47 @@ def test_asignar_acu_sin_barra_horizontal_a_1366(pantalla):
     lbl = largas[0].lbl_desc
     assert lbl.texto_visible().endswith('…')
     assert lbl.toolTip() == lbl.text()
+
+
+# ── 3. Tarjetas del Centro de Reportes ───────────────────────────────────────
+
+def test_las_tarjetas_de_reportes_eliden_titulo_y_descripcion():
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+    from views.reportes_view import _ReportCard
+    titulo = "Desagregado del Pie de Presupuesto"
+    desc = ("Desglose del pie por rubro (GG, Supervisión, Expediente, "
+            "Liquidación) con su detalle y sustento de cada monto")
+    panel = QWidget()
+    vl = QVBoxLayout(panel)
+    card = _ReportCard('gastos_generales', titulo, desc, 'rep-presupuesto')
+    vl.addWidget(card)
+    vl.addStretch()
+    panel.resize(266, 300)
+    panel.show()
+    _pump(10)
+    _VIVAS.append(panel)
+    t, dsc = card._lbl_t, card._lbl_d
+    assert t.recortado() and t.texto_visible().endswith('…')
+    assert t.fontMetrics().horizontalAdvance(t.texto_visible()) <= t.width()
+    # Dentro de la tarjeta, no por fuera de su borde.
+    assert t.geometry().right() < card.width()
+    lineas = dsc.texto_visible().split('\n')
+    assert len(lineas) == 2 and lineas[-1].endswith('…')
+    for ln in lineas:
+        assert dsc.fontMetrics().horizontalAdvance(ln) <= dsc.width()
+    # La tarjeta tiene alto para los dos renglones y el texto entero va al tooltip.
+    assert dsc.geometry().bottom() <= card.height()
+    assert dsc.height() >= dsc.fontMetrics().lineSpacing() + dsc.fontMetrics().height()
+    from utils.tooltip import _TooltipFilter
+    tip = card.findChild(_TooltipFilter)._text
+    assert titulo in tip and desc in tip
+
+
+def test_una_descripcion_corta_no_lleva_puntos_suspensivos():
+    from widgets.label_elidido import LabelElidido
+    lbl = LabelElidido("Recursos consolidados.", lineas=2)
+    lbl.resize(300, 40)
+    _pump()
+    assert not lbl.recortado()
+    assert lbl.texto_visible() == "Recursos consolidados."
+    assert lbl.toolTip() == ''

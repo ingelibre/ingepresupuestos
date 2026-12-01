@@ -138,13 +138,18 @@ class _ReportCard(QPushButton):
         col = QVBoxLayout()
         col.setSpacing(2)
         col.setContentsMargins(0, 0, 0, 0)
-        self._lbl_t = QLabel(tr(titulo))
+        # Título en una línea y descripción en dos, con «…» si no caben: con
+        # QLabel a secas «Desagregado del Pie de Presupuesto» se salía de la
+        # tarjeta y la tercera línea de la descripción quedaba cortada por
+        # el alto fijo. El texto entero va en el tooltip de la tarjeta.
+        from widgets.label_elidido import LabelElidido
+        self._lbl_t = LabelElidido(tr(titulo), tooltip=False)
         self._lbl_t.setStyleSheet(f"color:{SLATE_900}; font-size:13px; font-weight:600;")
-        self._lbl_d = QLabel(tr(descripcion))
+        self._lbl_d = LabelElidido(tr(descripcion), lineas=2, tooltip=False)
         self._lbl_d.setStyleSheet(f"color:{SLATE_500}; font-size:11px;")
-        self._lbl_d.setWordWrap(True)
+        self._lbl_d.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         col.addWidget(self._lbl_t)
-        col.addWidget(self._lbl_d)
+        col.addWidget(self._lbl_d, stretch=1)
         hl.addLayout(col, stretch=1)
 
         self._press_pos: QPoint | None = None
@@ -152,7 +157,8 @@ class _ReportCard(QPushButton):
         # Pista de descubrimiento: la tarjeta se puede arrastrar para
         # reordenar (y ese orden gobierna el Reporte Completo).
         from utils.tooltip import set_tooltip
-        set_tooltip(self, tr("Clic para ver el reporte.") + "\n↕ "
+        set_tooltip(self, tr(titulo) + "\n" + tr(descripcion) + "\n\n"
+                    + tr("Clic para ver el reporte.") + "\n↕ "
                     + tr("Arrastra para cambiar el orden — también define "
                          "el orden de las secciones del Reporte Completo."))
 

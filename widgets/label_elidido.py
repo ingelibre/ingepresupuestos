@@ -47,8 +47,28 @@ class LabelElidido(QLabel):
     def recortado(self) -> bool:
         return self._cortado
 
+    def _alto(self) -> int:
+        """Alto de `lineas` renglones, haya el texto que haya: las filas de
+        tarjetas quedan parejas aunque una descripción sea corta."""
+        fm = self.fontMetrics()
+        m = self.contentsMargins()
+        return (fm.lineSpacing() * (self._lineas - 1) + fm.height()
+                + m.top() + m.bottom() + 2 * self.margin())
+
+    # Con varios renglones se comporta como un QLabel con setWordWrap ante
+    # el layout (alto por ancho): así una tarjeta que es QPushButton —que
+    # no toma su alto del layout— lo recibe igual que antes.
+    def hasHeightForWidth(self) -> bool:
+        return self._lineas > 1
+
+    def heightForWidth(self, ancho: int) -> int:
+        return self._alto() if self._lineas > 1 else -1
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), self._alto())
+
     def minimumSizeHint(self) -> QSize:
-        return QSize(0, super().minimumSizeHint().height())
+        return QSize(0, self._alto())
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
