@@ -1867,7 +1867,11 @@ def _procesar_cuerpo_html_spec(spec: str) -> str:
             tag = match.group(1)
             attrs = match.group(2) or ''
             m_align = re.search(r'\balign\s*=\s*"([^"]+)"', attrs, re.IGNORECASE)
-            ya_alineado = m_align and m_align.group(1).lower() in ('center', 'right')
+            # `align="left"` es la izquierda que eligió el usuario en el
+            # editor (`proyecto_view._html_del_editor`): se respeta. El
+            # `text-align:left` de estilo (títulos de `a_html`) se justifica
+            # como siempre.
+            ya_alineado = m_align and m_align.group(1).lower() in ('center', 'right', 'left')
             if 'style="' in attrs.lower():
                 def _fix_style(sm):
                     s = _strip_text_align(sm.group(1))
@@ -1991,7 +1995,11 @@ def _chunk_especificacion_partida(p: dict, spec: str) -> str:
             tag = match.group(1)
             attrs = match.group(2) or ''
             m_align = re.search(r'\balign\s*=\s*"([^"]+)"', attrs, re.IGNORECASE)
-            ya_alineado = m_align and m_align.group(1).lower() in ('center', 'right')
+            # `align="left"` es la izquierda que eligió el usuario en el
+            # editor (`proyecto_view._html_del_editor`): se respeta. El
+            # `text-align:left` de estilo (títulos de `a_html`) se justifica
+            # como siempre.
+            ya_alineado = m_align and m_align.group(1).lower() in ('center', 'right', 'left')
             if 'style="' in attrs.lower():
                 def _fix_style(sm):
                     s = _strip_text_align(sm.group(1))

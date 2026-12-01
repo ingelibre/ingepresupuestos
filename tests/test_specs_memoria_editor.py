@@ -1,0 +1,194 @@
+"""Editores de especificaciones y memoria descriptiva: alineación, guardado y
+solo lectura (pendientes de la caza de bugs de la 3.2.8, 1-12-2026).
+
+Cada prueba arma un proyecto desde cero sobre una copia temporal del seed,
+nunca la BD activa. La IA se simula: nunca hay red ni claves.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest                                               # noqa: E402
+from PySide6.QtCore import Qt                               # noqa: E402
+from PySide6.QtGui import QTextCursor                       # noqa: E402
+from PySide6.QtWidgets import QApplication                  # noqa: E402
+
+import core.database as d                                   # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+SEED = os.path.join(os.path.dirname(__file__), '..', 'presupuestos_seed.db')
+_fd, _tmpdb = tempfile.mkstemp(suffix='_specs_memoria_test.db')
+os.close(_fd)
+shutil.copy(SEED, _tmpdb)
+d.DB_PATH = _tmpdb
+d.init_db()
+
+from core import partidas_ops as ops                        # noqa: E402
+
+_VIVAS = []
+
+
+def teardown_module(_m):
+    for w in _VIVAS:
+        w.hide()
+        w.deleteLater()
+    QApplication.processEvents()
+
+
+def _sql(q, *a):
+    conn = d.get_db()
+    try:
+        r = conn.execute(q, a).fetchall()
+        conn.commit()
+        return [tuple(x) for x in r]
+    finally:
+        conn.close()
+
+
+def _proyecto(nombre='ZZ specs', estado='elaboracion'):
+    c = d.get_db()
+    pid = c.execute(
+        "INSERT INTO proyectos (nombre, jornada_laboral, plazo, gf_pct,"
+        " utilidad_pct, igv_pct, moneda, estado)"
+        " VALUES (?,8,60,10,5,18,'Soles',?)", (nombre, estado)).lastrowid
+    ops.insertar_titulo(c, pid, '01', 'ESTRUCTURAS', None)
+    ids = [ops.insertar_partida(c, pid, item, desc, 'm3', None)
+           for item, desc in (('01.01', 'ZZ ZAPATAS'), ('01.02', 'ZZ MUROS'))]
+    c.commit()
+    c.close()
+    return pid, ids
+
+
+def _vista(pid):
+    from views.proyecto_view import ProyectoView
+    from models.usuario import Usuario
+    v = ProyectoView(pid, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    _VIVAS.append(v)
+    QApplication.processEvents()
+    return v
+
+
+def _spec(p):
+    return _sql("SELECT especificaciones FROM partidas WHERE id=?", p)[0][0] or ''
+
+
+def _memoria(pid):
+    return _sql("SELECT memoria_descriptiva FROM proyectos WHERE id=?", pid)[0][0] or ''
+
+
+def _cursor_en_bloque(edit, n):
+    c = edit.textCursor()
+    c.setPosition(edit.document().findBlockByNumber(n).position())
+    edit.setTextCursor(c)
+
+
+_IZQ = next(a for _i, t, a in __import__('views.proyecto_view', fromlist=['x'])
+            ._ALINEACIONES_TEXTO if t == "Alinear izquierda")
+
+
+# ── 1. «Alinear izquierda» llega al PDF y al Word ───────────────────────────
+
+LARGO = ("Texto bastante largo para que ocupe varias líneas en el reporte y se "
+         "note si sale justificado o a la izquierda. ") * 4
+
+
+def _spec_con_izquierda():
+    """Partida con tres párrafos: el 1.º alineado a la izquierda por el
+    usuario, el 2.º sin tocar y el 3.º centrado."""
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v.txt_spec.setHtml(f'<p>IZQ {LARGO}</p><p>JUS {LARGO}</p><p>CEN corto</p>')
+    _cursor_en_bloque(v.txt_spec, 0)
+    v._spec_align(_IZQ)
+    _cursor_en_bloque(v.txt_spec, 2)
+    v._spec_align(Qt.AlignHCenter)
+    v._guardar_spec()
+    return pid, p, v
+
+
+def test_alinear_izquierda_se_guarda_y_vuelve_al_editor():
+    pid, p, v = _spec_con_izquierda()
+    html = _spec(p)
+    assert html.count('align="left"') == 1
+    # Vuelve a cargarse como izquierda explícita y se conserva al regrabar.
+    v.cargar_acu(p)
+    al = v.txt_spec.document().findBlockByNumber(0).blockFormat().alignment()
+    assert al & Qt.AlignAbsolute
+    v._guardar_spec()
+    assert _spec(p).count('align="left"') == 1
+
+
+def test_alinear_izquierda_sale_a_la_izquierda_en_word(tmp_path):
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from core import word_reports as wr
+    pid, p, _v = _spec_con_izquierda()
+    out = str(tmp_path / 'specs.docx')
+    wr.generar_word('especificaciones', pid, out)
+    pars = {x.text[:3]: x.alignment for x in Document(out).paragraphs
+            if x.text[:3] in ('IZQ', 'JUS', 'CEN')}
+    assert pars == {'IZQ': WD_ALIGN_PARAGRAPH.LEFT,
+                    'JUS': WD_ALIGN_PARAGRAPH.JUSTIFY,
+                    'CEN': WD_ALIGN_PARAGRAPH.CENTER}
+
+
+def test_alinear_izquierda_sale_a_la_izquierda_en_pdf():
+    """El HTML del PDF lo respeta: el párrafo izquierdo conserva su
+    `align="left"`; el que nadie tocó sigue justificado."""
+    import re
+    from core import pdf_reports as pr
+    pid, p, _v = _spec_con_izquierda()
+    html = pr._chunk_especificacion_partida(
+        {'item': '01.01', 'descripcion': 'ZZ', 'es_titulo': 0}, _spec(p))
+    tag_izq = re.search(r'<p[^>]*>IZQ', html).group(0)
+    tag_jus = re.search(r'<p[^>]*>JUS', html).group(0)
+    assert 'align="left"' in tag_izq and 'justify' not in tag_izq
+    assert 'justify' in tag_jus
+
+
+def test_memoria_alinear_izquierda_en_pdf_y_word(tmp_path):
+    import re
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from core import pdf_reports as pr, word_reports as wr
+    pid, _ids = _proyecto()
+    v = _vista(pid)
+    v.txt_memoria.setHtml(f'<p>IZQ {LARGO}</p><p>JUS {LARGO}</p>')
+    _cursor_en_bloque(v.txt_memoria, 0)
+    v._mem_align(_IZQ)
+    v._guardar_memoria()
+    html = pr._procesar_cuerpo_html_spec(_memoria(pid))
+    assert 'align="left"' in re.search(r'<p[^>]*>IZQ', html).group(0)
+    assert 'justify' in re.search(r'<p[^>]*>JUS', html).group(0)
+    out = str(tmp_path / 'memoria.docx')
+    wr.generar_word('memoria_descriptiva', pid, out)
+    pars = {x.text[:3]: x.alignment for x in Document(out).paragraphs
+            if x.text[:3] in ('IZQ', 'JUS')}
+    assert pars == {'IZQ': WD_ALIGN_PARAGRAPH.LEFT,
+                    'JUS': WD_ALIGN_PARAGRAPH.JUSTIFY}
+
+
+def test_titulo_de_la_ia_y_parrafo_siguiente_siguen_justificados():
+    """Los títulos de `a_html` traen `text-align:left` de estilo: no cuentan
+    como «izquierda del usuario», ni el párrafo que se escribe tras ellos."""
+    from core.textos_spec import a_html
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v.txt_spec.setHtml(a_html('1. DESCRIPCIÓN\nTexto de la IA.'))
+    c = v.txt_spec.textCursor()
+    c.setPosition(v.txt_spec.document().findBlockByNumber(0).position())
+    c.movePosition(QTextCursor.EndOfBlock)
+    v.txt_spec.setTextCursor(c)
+    v.txt_spec.textCursor().insertBlock()
+    v.txt_spec.textCursor().insertText('Escrito tras el título')
+    v._guardar_spec()
+    assert 'align="left"' not in _spec(p)

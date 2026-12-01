@@ -66,11 +66,47 @@ from utils.formatting import ITEM_TRAMOS_POR_LINEA, separadores as _separadores
 
 # Botones de alineación de Especificaciones y Memoria: (icono, tooltip, Qt).
 _ALINEACIONES_TEXTO = (
-    ('format-justify-left',   N_("Alinear izquierda"), Qt.AlignLeft),
+    # Izquierda EXPLÍCITA = AlignLeft | AlignAbsolute: así se distingue del
+    # párrafo que nadie alineó (los reportes lo justifican) y del
+    # `text-align:left` que pone `a_html` a los títulos. Ver `_html_del_editor`.
+    ('format-justify-left',   N_("Alinear izquierda"), Qt.AlignLeft | Qt.AlignAbsolute),
     ('format-justify-center', N_("Centrar"),           Qt.AlignHCenter),
     ('format-justify-right',  N_("Alinear derecha"),   Qt.AlignRight),
     ('format-justify-fill',   N_("Justificar"),        Qt.AlignJustify),
 )
+
+# Marca temporal de bloque para `_html_del_editor` (no se guarda).
+_ESTADO_IZQ_EXPLICITA = 0x1A11E7
+
+
+def _html_del_editor(doc) -> str:
+    """`toHtml()` del editor de especificaciones/memoria, pero con
+    `align="left"` en los párrafos que el usuario alineó a la izquierda.
+
+    Qt no escribe nunca la alineación izquierda (`emitAlignment` la omite) y
+    los reportes justifican el párrafo sin alineación, así que «Alinear
+    izquierda» no tenía efecto en el PDF ni en el Word. Se marca en una COPIA
+    del documento cada bloque con izquierda explícita (AlignLeft |
+    AlignAbsolute, lo que pone el botón y lo que Qt lee de `align="left"`) y
+    la marca se cambia por el atributo. Los que nadie alineó siguen sin
+    atributo → justificados, como siempre."""
+    import re as _re
+    copia = doc.clone()
+    blk = copia.begin()
+    marcados = 0
+    while blk.isValid():
+        al = blk.blockFormat().alignment()
+        if (al & Qt.AlignAbsolute) and (al & Qt.AlignHorizontal_Mask) & Qt.AlignLeft:
+            blk.setUserState(_ESTADO_IZQ_EXPLICITA)
+            marcados += 1
+        blk = blk.next()
+    html = copia.toHtml()
+    if not marcados:
+        return html
+    marca = f'-qt-user-state:{_ESTADO_IZQ_EXPLICITA};'
+    return _re.sub(r'<(\w+)([^>]*?)\s*' + _re.escape(marca) + r'([^>]*)>',
+                   r'<\1 align="left"\2\3>', html)
+
 
 BLUE_500  = _C.brand            # naranja marca (legacy name)
 BLUE_700  = _C.brand_hover
@@ -5735,7 +5771,7 @@ class ProyectoView(QWidget):
         if not self._require_editable(N_('editar la memoria descriptiva'), 'specs'):
             return
         # Guardar como HTML para conservar el formato (negrita/cursiva/listas).
-        valor = self.txt_memoria.toHtml() if self.txt_memoria.toPlainText().strip() else ''
+        valor = _html_del_editor(self.txt_memoria.document()) if self.txt_memoria.toPlainText().strip() else ''
         conn = get_db()
         conn.execute("UPDATE proyectos SET memoria_descriptiva=? WHERE id=?",
                      (valor, self.pid))
@@ -5757,7 +5793,7 @@ class ProyectoView(QWidget):
             if texto:
                 # Renderizar (negritas en títulos) y persistir como HTML.
                 self._memoria_set_texto(texto)
-                html = self.txt_memoria.toHtml()
+                html = _html_del_editor(self.txt_memoria.document())
                 conn = get_db()
                 conn.execute("UPDATE proyectos SET memoria_descriptiva=? WHERE id=?",
                              (html, self.pid))
@@ -5810,7 +5846,7 @@ class ProyectoView(QWidget):
         nuevas = lineas[:ini] + [nuevo, ''] + lineas[fin:]
         nuevo_texto = '\n'.join(nuevas).strip()
         self._memoria_set_texto(nuevo_texto)
-        html = self.txt_memoria.toHtml()
+        html = _html_del_editor(self.txt_memoria.document())
         conn = get_db()
         conn.execute("UPDATE proyectos SET memoria_descriptiva=? WHERE id=?",
                      (html, self.pid))
@@ -11401,7 +11437,7 @@ class ProyectoView(QWidget):
             return
         conn = get_db()
         conn.execute("UPDATE partidas SET especificaciones=? WHERE id=?",
-                     (self.txt_spec.toHtml(), self._partida_actual_id))
+                     (_html_del_editor(self.txt_spec.document()), self._partida_actual_id))
         conn.commit()
         conn.close()
         self._spec_modificada = False
