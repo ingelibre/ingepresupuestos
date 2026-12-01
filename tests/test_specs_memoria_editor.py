@@ -354,3 +354,87 @@ def test_en_solo_lectura_no_se_guarda_nada(monkeypatch):
     assert 'No debe guardarse' not in _spec(p)
     assert 'Tampoco esto' not in _memoria(pid)
     assert v.txt_spec.isReadOnly()
+
+
+# ── 5. «Ampliar sección» conserva el resto de la memoria ────────────────────
+
+def _png_b64():
+    import base64
+    from PySide6.QtCore import QBuffer, QByteArray, QIODeviceBase
+    from PySide6.QtGui import QImage, QColor
+    img = QImage(8, 8, QImage.Format_RGB32)
+    img.fill(QColor('#F37329'))
+    ba = QByteArray()
+    buf = QBuffer(ba)
+    buf.open(QIODeviceBase.WriteOnly)
+    img.save(buf, 'PNG')
+    buf.close()
+    return base64.b64encode(bytes(ba)).decode('ascii')
+
+
+def test_ampliar_seccion_solo_cambia_esa_seccion(monkeypatch):
+    """Rehacía TODA la memoria desde texto plano: se perdían las imágenes y
+    el formato de las demás secciones. La IA está simulada (sin red)."""
+    import core.ai_specs as ai
+    import views.proyecto_view as pv
+    pid, _ids = _proyecto()
+    v = _vista(pid)
+    img = _png_b64()
+    v.txt_memoria.setHtml(
+        '<p><b>1. ANTECEDENTES</b></p>'
+        f'<p>Texto con <i>cursiva</i> y foto <img src="data:image/png;base64,{img}" width="8"/></p>'
+        '<p></p>'
+        '<p><b>2. OBJETIVOS</b></p><p>Objetivo corto.</p><p></p>'
+        '<p><b>3. JUSTIFICACION</b></p><p align="center"><u>Centrado subrayado</u></p>')
+    v._guardar_memoria()
+
+    pedidos = []
+
+    def _falsa(proyecto_id, numero, nombre, contenido, extra=None):
+        pedidos.append((numero, contenido))
+        return ('2. OBJETIVOS\nObjetivo ampliado uno.\nObjetivo ampliado dos.', None)
+    monkeypatch.setattr(ai, 'ampliar_seccion_memoria', _falsa)
+    monkeypatch.setattr(pv._WorkerAmpliarSeccion, 'start', lambda s: s.run())
+    monkeypatch.setattr(pv._DialogAmpliarSeccion, 'exec',
+                        lambda s: (s._generar(), s.result())[1])
+
+    v.cmb_memoria_seccion.setCurrentIndex(v.cmb_memoria_seccion.findData(2))
+    v._ampliar_seccion_memoria()
+
+    assert pedidos == [(2, '2. OBJETIVOS\nObjetivo corto.')]
+    html = _memoria(pid)
+    txt = v.txt_memoria.toPlainText()
+    assert 'Objetivo corto' not in txt
+    assert 'Objetivo ampliado uno.' in txt and 'Objetivo ampliado dos.' in txt
+    # Lo demás sigue: la imagen, la cursiva, el centrado y el subrayado.
+    assert f'base64,{img}' in html
+    assert 'font-style:italic' in html and 'text-decoration: underline' in html
+    assert 'align="center"' in html
+    # Orden de las secciones intacto; la 3 sigue en su propio párrafo.
+    bloques = txt.split('\n')
+    i2 = bloques.index('2. OBJETIVOS')
+    i3 = bloques.index('3. JUSTIFICACION')
+    assert bloques.index('1. ANTECEDENTES') < i2 < i3
+    assert bloques[i3 - 1] == 'Objetivo ampliado dos.'
+
+
+def test_ampliar_la_ultima_seccion(monkeypatch):
+    import core.ai_specs as ai
+    import views.proyecto_view as pv
+    pid, _ids = _proyecto()
+    v = _vista(pid)
+    img = _png_b64()
+    v.txt_memoria.setHtml(
+        f'<p><b>1. ANTECEDENTES</b></p><p>Con foto <img src="data:image/png;base64,{img}"/></p>'
+        '<p><b>2. OBJETIVOS</b></p><p>Viejo.</p>')
+    v._guardar_memoria()
+    monkeypatch.setattr(ai, 'ampliar_seccion_memoria',
+                        lambda *a, **k: ('2. OBJETIVOS\nNuevo y largo.', None))
+    monkeypatch.setattr(pv._WorkerAmpliarSeccion, 'start', lambda s: s.run())
+    monkeypatch.setattr(pv._DialogAmpliarSeccion, 'exec',
+                        lambda s: (s._generar(), s.result())[1])
+    v.cmb_memoria_seccion.setCurrentIndex(v.cmb_memoria_seccion.findData(2))
+    v._ampliar_seccion_memoria()
+    txt = v.txt_memoria.toPlainText()
+    assert 'Viejo.' not in txt and txt.rstrip().endswith('Nuevo y largo.')
+    assert f'base64,{img}' in _memoria(pid)

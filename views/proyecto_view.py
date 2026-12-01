@@ -5865,21 +5865,23 @@ class ProyectoView(QWidget):
                     self.lbl_memoria_estado.setStyleSheet(
                         "font-size:10px; color:#68B723; border:none;")
 
-    def _extraer_seccion_memoria(self, texto: str, numero: int):
-        """Devuelve (contenido, ini_linea, fin_linea, lineas) de la sección
-        `numero` del documento (encabezado «N. …» hasta el siguiente «N+1. …»),
+    def _rango_seccion_memoria(self, numero: int):
+        """Bloques del editor de la sección `numero` de la memoria: el del
+        encabezado «N. …» y el del siguiente «N+1. …» (None si es la última),
         o None si no se encuentra."""
         import re as _re
-        lineas = texto.split('\n')
         pat_ini = _re.compile(rf'^\s*{numero}\.\s')
         pat_fin = _re.compile(rf'^\s*{numero + 1}\.\s')
-        ini = next((i for i, l in enumerate(lineas) if pat_ini.match(l)), None)
-        if ini is None:
-            return None
-        fin = next((i for i in range(ini + 1, len(lineas)) if pat_fin.match(lineas[i])),
-                   len(lineas))
-        contenido = '\n'.join(lineas[ini:fin]).strip()
-        return contenido, ini, fin, lineas
+        ini = None
+        blk = self.txt_memoria.document().begin()
+        while blk.isValid():
+            if ini is None:
+                if pat_ini.match(blk.text()):
+                    ini = blk
+            elif pat_fin.match(blk.text()):
+                return ini, blk
+            blk = blk.next()
+        return (ini, None) if ini is not None else None
 
     def _ampliar_seccion_memoria(self):
         if not self._require_editable(N_('ampliar la memoria descriptiva'), 'specs'):
@@ -5891,28 +5893,43 @@ class ProyectoView(QWidget):
             return
         numero = self.cmb_memoria_seccion.currentData()
         nombre = _SECCIONES_MEMORIA[numero - 1]
-        bloque = self._extraer_seccion_memoria(texto, numero)
-        if bloque is None:
+        rango = self._rango_seccion_memoria(numero)
+        if rango is None:
             QMessageBox.information(self, tr("Ampliar sección"),
                 tr("No se encontró la sección «{numero}. {nombre}» en la memoria.\nGenérala con IA primero o revisa que el encabezado empiece con «{numero}.».").format(numero=numero, nombre=nombre.title()))
             return
-        contenido, ini, fin, lineas = bloque
+        ini, fin = rango
+        doc = self.txt_memoria.document()
+        desde = ini.position()
+        # Hasta el final del último bloque con contenido de la sección: las
+        # líneas en blanco que la separan de la siguiente no se tocan.
+        lineas = []
+        ultimo = ini
+        blk = ini
+        while blk.isValid() and (fin is None or blk != fin):
+            lineas.append(blk.text())
+            if blk.text().strip():
+                ultimo = blk
+            blk = blk.next()
+        hasta = ultimo.position() + ultimo.length() - 1
+        contenido = '\n'.join(lineas).strip()
         dlg = _DialogAmpliarSeccion(self, self.pid, numero, nombre, contenido)
         if dlg.exec() != QDialog.Accepted:
             return
         nuevo = (dlg.resultado() or '').strip()
         if not nuevo:
             return
-        nuevas = lineas[:ini] + [nuevo, ''] + lineas[fin:]
-        nuevo_texto = '\n'.join(nuevas).strip()
-        self._memoria_set_texto(nuevo_texto)
-        html = _html_del_editor(self.txt_memoria.document())
-        conn = get_db()
-        conn.execute("UPDATE proyectos SET memoria_descriptiva=? WHERE id=?",
-                     (html, self.pid))
-        conn.commit()
-        conn.close()
-        self._proy['memoria_descriptiva'] = html
+        # Solo se reemplaza la sección, dentro del documento: el resto
+        # conserva su HTML (imágenes, negritas, listas, alineación). Antes se
+        # rehacía TODA la memoria desde el texto plano y eso se perdía.
+        cur = QTextCursor(doc)
+        cur.beginEditBlock()
+        cur.setPosition(desde)
+        cur.setPosition(hasta, QTextCursor.KeepAnchor)
+        cur.removeSelectedText()
+        cur.insertHtml(self._plain_to_html_spec(nuevo))
+        cur.endEditBlock()
+        self._escribir_memoria()
         if getattr(self, 'lbl_memoria_estado', None):
             self.lbl_memoria_estado.setText(tr("✓ Sección ampliada"))
             self.lbl_memoria_estado.setStyleSheet(
