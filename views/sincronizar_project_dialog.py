@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from core.msproject_importer import resumen
 from utils.i18n import N_, tr
 from utils.theme import BTN_PRIMARY_SS, btn_secondary
+from utils.pantalla import acotar_a_pantalla
 
 SLATE_700 = "#2E3C52"
 SLATE_500 = "#485A6C"
@@ -47,7 +48,7 @@ class SincronizarProjectDialog(QDialog):
         self.setWindowTitle(tr("Sincronizar con Microsoft Project"))
         self.setWindowModality(Qt.WindowModal)
         self.setMinimumSize(720, 420)
-        self.resize(860, 560)
+        acotar_a_pantalla(self, 860, 560)
         self.setStyleSheet(f"QDialog {{ background:{SILVER_100}; }}")
         self._build(archivo)
 

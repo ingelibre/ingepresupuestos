@@ -125,3 +125,61 @@ def test_a_1366_px_el_menu_cabe_entero_sin_desborde(idioma):
     v = _vista(1366, 728)
     assert v._barra_menu.botones_ocultos() == []
     assert not v._barra_menu._mas.isVisible()
+
+
+# ── 2. Diálogos acotados a la pantalla ───────────────────────────────────────
+
+def _cabe(dlg, ancho, alto):
+    assert dlg.width() <= ancho and dlg.height() <= alto, (dlg.width(), dlg.height())
+    assert dlg.minimumWidth() <= ancho and dlg.minimumHeight() <= alto
+
+
+def test_acotar_a_pantalla_respeta_el_tamano_si_cabe(pantalla):
+    from PySide6.QtWidgets import QDialog
+    from utils.pantalla import acotar_a_pantalla
+    pantalla(1366, 728)
+    dlg = QDialog()
+    dlg.setMinimumSize(900, 540)
+    acotar_a_pantalla(dlg, 1060, 620)
+    assert (dlg.width(), dlg.height()) == (1060, 620)
+    assert (dlg.minimumWidth(), dlg.minimumHeight()) == (900, 540)
+
+
+def test_el_dialogo_fsr_cabe_en_una_pantalla_al_200(pantalla):
+    from views.cuadrillas_tab import ParametrosFSRDialog
+    pantalla(960, 500)
+    dlg = ParametrosFSRDialog(PID)
+    _VIVAS.append(dlg)
+    _cabe(dlg, 960, 500)
+
+
+def _asignar():
+    from views.agregar_partida_dialog import AsignarAcuDialog
+    c = d.get_db()
+    ids = [r[0] for r in c.execute(
+        "SELECT id FROM partidas WHERE proyecto_id=? AND es_titulo=0 LIMIT 2", (PID,))]
+    c.close()
+    dlg = AsignarAcuDialog(PID, ids)
+    _VIVAS.append(dlg)
+    return dlg
+
+
+def test_asignar_acu_cabe_en_una_pantalla_al_200(pantalla):
+    pantalla(960, 500)
+    _cabe(_asignar(), 960, 500)
+
+
+def test_asignar_acu_sin_barra_horizontal_a_1366(pantalla):
+    pantalla(1366, 728)
+    dlg = _asignar()
+    dlg.show()
+    _pump(10)
+    assert dlg._cu_rows, "la biblioteca del seed trae ACU"
+    sb = dlg._scroll_bib.horizontalScrollBar()
+    assert sb.maximum() == 0
+    # La descripción larga se elide con «…» y entera en el tooltip.
+    largas = [f for f in dlg._cu_rows if f.lbl_desc.recortado()]
+    assert largas, "alguna descripción del seed no cabe en la lista"
+    lbl = largas[0].lbl_desc
+    assert lbl.texto_visible().endswith('…')
+    assert lbl.toolTip() == lbl.text()

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from utils.icons import icon
+from utils.pantalla import acotar_minimo
 
 
 # ── Paleta (consistente con dashboard/recursos) ──────────────────────────────
@@ -1562,6 +1563,7 @@ class _SelectPptoDialog(QDialog):
             Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint
         )
         self.setMinimumSize(780, 560)
+        acotar_minimo(self)
         self.setStyleSheet(f"QDialog {{ background:{SILVER_100}; }}")
 
         root = QVBoxLayout(self)

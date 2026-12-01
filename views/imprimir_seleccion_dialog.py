@@ -27,6 +27,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog
 
 from utils.theme import BTN_PRIMARY_SS
 from utils.i18n import tr, N_
+from utils.pantalla import acotar_a_pantalla
 
 SLATE_700 = "#273445"
 SLATE_500 = "#485A6C"
@@ -163,7 +164,7 @@ class VistaPreviaDialog(QDialog):
         self._nombre_archivo = nombre_archivo
         self.setWindowTitle(tr("Vista previa — {titulo}").format(titulo=titulo))
         self.setWindowModality(Qt.WindowModal)
-        self.resize(880, 720)
+        acotar_a_pantalla(self, 880, 720)
         self.setStyleSheet(f"QDialog {{ background:{WHITE}; }}")
         self._build()
 

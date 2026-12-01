@@ -20,6 +20,7 @@ from core.database import get_db, get_config
 from models.usuario import Usuario
 from utils.i18n import N_, tr
 from utils.icons import icon, icon_colored
+from utils.pantalla import acotar_a_pantalla
 
 # ── Paleta Elementary ─────────────────────────────────────────────────────────
 BLUE_500  = "#F37329"
@@ -253,7 +254,7 @@ class _DialogMapa(QDialog):
         self._elev_worker = None
         self.setWindowTitle(tr("Ubicar el proyecto en el mapa"))
         self.setWindowModality(Qt.ApplicationModal)  # bloquea la app sin acoplar geometría
-        self.resize(760, 580)
+        acotar_a_pantalla(self, 760, 580)
         vl = QVBoxLayout(self)
         vl.setContentsMargins(12, 12, 12, 12)
         vl.setSpacing(8)

@@ -35,6 +35,7 @@ from utils.theme import (
     input_default, tinte,
 )
 from widgets.flow_layout import FlowLayout
+from utils.pantalla import acotar_a_pantalla
 
 _ESTADOS = {
     'disponible': N_("No instalado"),
@@ -172,7 +173,7 @@ class ConsentimientoDialog(QDialog):
         self.info = info
         self.setWindowTitle(tr("Activar «{nombre}»").format(nombre=info.nombre))
         self.setWindowModality(Qt.WindowModal)
-        self.resize(720, 560)
+        acotar_a_pantalla(self, 720, 560)
         vl = QVBoxLayout(self)
         vl.setContentsMargins(20, 18, 20, 16)
         vl.setSpacing(10)

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from utils.i18n import N_, tr
+from utils.pantalla import acotar_a_pantalla
 
 # (etiqueta española, código interno) — mismo orden que el menú de la flecha.
 TIPOS_DEP = [
@@ -68,7 +69,7 @@ class PredecesorasDialog(QDialog):
         self._pid = target_pid
         self.setWindowTitle(tr("Predecesoras"))
         self.setWindowModality(Qt.WindowModal)
-        self.resize(720, 560)
+        acotar_a_pantalla(self, 720, 560)
 
         self._candidatos = self._construir_candidatos()
         self._build_ui()

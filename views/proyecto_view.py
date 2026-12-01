@@ -63,6 +63,7 @@ from utils import partidas_clipboard as _pclip
 # ── Paleta — aliases de tokens centralizados (utils/theme.py) ────────────────
 from utils.theme import C as _C, nivel_fg as _nivel_fg, nivel_bg as _nivel_bg, NIVEL_MAX as _NIVEL_MAX
 from utils.formatting import ITEM_TRAMOS_POR_LINEA, separadores as _separadores
+from utils.pantalla import acotar_minimo
 
 # Botones de alineación de Especificaciones y Memoria: (icono, tooltip, Qt).
 _ALINEACIONES_TEXTO = (
@@ -14943,6 +14944,7 @@ class _DialogSugerirPartidas(QDialog):
         self.setWindowTitle(tr("Sugerir partidas para el proyecto"))
         self.setWindowModality(Qt.ApplicationModal)
         self.setMinimumSize(720, 560)
+        acotar_minimo(self)
         self.setStyleSheet(
             "QDialog { background:#FFFFFF; color:#1F2A38; }"
             "QLabel { color:#1F2A38; background:transparent; font-size:11px; }"

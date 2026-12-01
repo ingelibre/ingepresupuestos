@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from core.ai_specs import validar_proyecto, chat_proyecto_asistente
 from utils.i18n import tr
+from utils.pantalla import acotar_minimo
 
 SLATE_700  = "#273445"
 SLATE_500  = "#485A6C"
@@ -62,6 +63,7 @@ class ValidadorDialog(QDialog):
             | Qt.WindowMinMaxButtonsHint
         )
         self.setMinimumSize(720, 600)
+        acotar_minimo(self)
         self.setStyleSheet(f"QDialog {{ background:{SILVER_100}; }}")
 
         root = QVBoxLayout(self)
@@ -223,6 +225,7 @@ class AsistenteDialog(QDialog):
             | Qt.WindowMinMaxButtonsHint
         )
         self.setMinimumSize(680, 600)
+        acotar_minimo(self)
         self.setStyleSheet(f"QDialog {{ background:{SILVER_100}; }}")
 
         self._historial: list[dict] = []

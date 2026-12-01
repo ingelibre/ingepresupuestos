@@ -54,6 +54,7 @@ from utils.formatting import fmt, fmt_doc, parse_num, ITEM_TRAMOS_POR_LINEA
 from utils.i18n import N_, tr
 from utils.icons import qss_icon_url
 from utils.theme import nivel_fg as _nivel_fg
+from utils.pantalla import acotar_a_pantalla
 
 
 # ── Paleta consistente con proyecto_view.py ────────────────────────────────
@@ -675,7 +676,7 @@ class _DialogExportarGanttPdf(QDialog):
         self.setWindowTitle(tr("Exportar Gantt"))
         self.setMinimumWidth(560)
         self.setMinimumHeight(720)
-        self.resize(580, 740)
+        acotar_a_pantalla(self, 580, 740)
         self.setModal(True)
         # Forzar paleta clara (evita que en temas oscuros se herede el fondo
         # gris/negro del sistema en labels/radios/checks).
@@ -3105,7 +3106,7 @@ class GanttWidget(QWidget):
         dlg = QDialog(self)
         dlg.setWindowTitle(tr("Vista previa — Gantt"))
         dlg.setWindowModality(Qt.ApplicationModal)
-        dlg.resize(1200, 820)
+        acotar_a_pantalla(dlg, 1200, 820)
         vl = QVBoxLayout(dlg)
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(0)
@@ -8294,7 +8295,7 @@ class ValorizadoWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
             dlg = QDialog(self)
             dlg.setWindowTitle(tr("Vista previa — Cronograma Valorizado"))
             dlg.setWindowModality(Qt.ApplicationModal)
-            dlg.resize(1100, 800)
+            acotar_a_pantalla(dlg, 1100, 800)
 
             v = QVBoxLayout(dlg)
             v.setContentsMargins(8, 8, 8, 8)
@@ -9788,7 +9789,7 @@ class CurvaSWidget(_PeriodosMixin, QWidget):
             dlg = QDialog(self)
             dlg.setWindowTitle(tr("Vista previa — Curva S"))
             dlg.setWindowModality(Qt.ApplicationModal)
-            dlg.resize(1100, 800)
+            acotar_a_pantalla(dlg, 1100, 800)
             vv = QVBoxLayout(dlg)
             vv.setContentsMargins(8, 8, 8, 8); vv.setSpacing(6)
             tb = QHBoxLayout()
@@ -11640,7 +11641,7 @@ class InsumosWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
             dlg = QDialog(self)
             dlg.setWindowTitle(tr("Vista previa — Adquisición de Insumos"))
             dlg.setWindowModality(Qt.ApplicationModal)
-            dlg.resize(1100, 800)
+            acotar_a_pantalla(dlg, 1100, 800)
             v = QVBoxLayout(dlg); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
             tb = QHBoxLayout()
             bn = (f"QPushButton {{ background:white; color:{SLATE_700};"

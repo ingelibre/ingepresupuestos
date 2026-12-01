@@ -29,6 +29,7 @@ from core import diccionario_iu as DIC
 from core.indices_inei import catalogo
 from utils.i18n import tr
 from utils.icons import icon
+from utils.pantalla import acotar_a_pantalla
 
 SLATE_700 = "#273445"
 SLATE_500 = "#485A6C"
@@ -47,7 +48,7 @@ class DiccionarioIUDialog(QDialog):
                  proyecto_nombre: str = ''):
         super().__init__(parent)
         self.setWindowTitle(tr("Diccionario de índices unificados"))
-        self.resize(1000, 620)
+        acotar_a_pantalla(self, 1000, 620)
         # Cuando se llega desde un proyecto, lo que interesa son SUS insumos:
         # la biblioteca global trae miles que no tienen que ver con la obra.
         self._pid = proyecto_id

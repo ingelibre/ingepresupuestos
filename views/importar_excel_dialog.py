@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from core import importar_excel_insumos as imp
 from utils.icons import icon
 from utils.theme import BTN_PRIMARY_SS, C, F_PX, R, W, btn_secondary
+from utils.pantalla import acotar_a_pantalla
 
 # Filas de la vista previa. Las suficientes para ver el patrón sin que el
 # diálogo crezca: el resumen de abajo da el total.
@@ -90,7 +91,7 @@ class ImportarExcelDialog(QDialog):
         self.setWindowTitle(tr("Importar insumos desde Excel"))
         self.setWindowModality(Qt.WindowModal)
         self.setMinimumSize(860, 600)
-        self.resize(1000, 700)
+        acotar_a_pantalla(self, 1000, 700)
         self.setStyleSheet(f"QDialog {{ background:{C.bg}; }}")
         self._build()
         self._cargar_hoja(imp.hoja_inicial(libro))
