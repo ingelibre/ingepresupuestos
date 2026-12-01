@@ -7770,16 +7770,15 @@ def _html_valorizacion(val: dict, proy: dict, filas: list, resumen: dict) -> str
              f'<td style="{ds_css}">{cel_desc}</td>',
              f'<td style="{it_css}text-align:center">'
              f'{"" if es_tit else escape(f.get("unidad") or "")}</td>']
-        # El hueco donde la celda de la izquierda es texto o cifra (Und, otra
-        # columna de valor); tras una divisoria de grupo la barra ya separa.
-        previa = None
+        # El hueco en TODAS las celdas de valor: también tras una divisoria
+        # de grupo, donde la barra (2 px) no separa nada y el metrado más
+        # ancho de la columna quedaba a 1,9 pt de ella («|216.00»).
         for col in layout:
             if col is SEP:
-                r.append(SEP_TD); previa = SEP; continue
+                r.append(SEP_TD); continue
             grp, fld = col
-            r.append(f'<td width="{_W[fld]}" style="{cell_css(grp, previa is not SEP)}">'
+            r.append(f'<td width="{_W[fld]}" style="{cell_css(grp, True)}">'
                      f'{_valor(f, grp, fld, es_tit)}</td>')
-            previa = col
         return '<tr>' + ''.join(r) + '</tr>'
 
     for f in filas:
