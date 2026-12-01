@@ -35,8 +35,11 @@ _VIVAS = []
 
 def teardown_module(_m):
     for w in _VIVAS:
-        w.hide()
-        w.deleteLater()
+        try:
+            w.hide()
+            w.deleteLater()
+        except RuntimeError:
+            pass                 # la cerró `_cerrar_proyecto_tab`
     QApplication.processEvents()
 
 
@@ -224,3 +227,130 @@ def test_al_volver_a_elaboracion_la_barra_se_reactiva():
     v._recalcular_estado_flags()
     v._aplicar_modo_solo_lectura()
     assert v._spec_toolbar.isEnabled() and v._mem_toolbar.isEnabled()
+
+
+# ── 2. Lo escrito en specs y memoria no se pierde ───────────────────────────
+
+def _escribir(edit, texto):
+    """Como el usuario: con el cursor al final (dispara textChanged)."""
+    c = edit.textCursor()
+    c.movePosition(QTextCursor.End)
+    edit.setTextCursor(c)
+    edit.textCursor().insertText(texto)
+
+
+def _ctrl_s(widget):
+    """Ctrl+S como lo entrega Qt: primero ShortcutOverride, luego la tecla."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    ov = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_S, Qt.ControlModifier, 's')
+    QApplication.sendEvent(widget, ov)
+    assert ov.isAccepted()           # el QShortcut del bloc no se lo lleva
+    QApplication.sendEvent(
+        widget, QKeyEvent(QEvent.KeyPress, Qt.Key_S, Qt.ControlModifier, 's'))
+
+
+def test_ctrl_s_guarda_la_especificacion_y_la_memoria():
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    _escribir(v.txt_spec, 'Spec escrita')
+    _ctrl_s(v.txt_spec)
+    assert 'Spec escrita' in _spec(p) and not v._spec_modificada
+    _escribir(v.txt_memoria, 'Memoria escrita')
+    _ctrl_s(v.txt_memoria)
+    assert 'Memoria escrita' in _memoria(pid) and not v._memoria_modificada
+
+
+def test_autoguardado_tras_dejar_de_escribir():
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    _escribir(v.txt_spec, 'Spec sola')
+    _escribir(v.txt_memoria, 'Memoria sola')
+    assert v._timer_textos.isActive()
+    assert 'Spec sola' not in _spec(p)
+    v._timer_textos.timeout.emit()          # pasaron los 2 s
+    assert 'Spec sola' in _spec(p)
+    assert 'Memoria sola' in _memoria(pid)
+
+
+def test_al_salir_del_editor_se_guarda():
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QFocusEvent
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    _escribir(v.txt_spec, 'Al salir')
+    QApplication.sendEvent(v.txt_spec, QFocusEvent(QEvent.FocusOut, Qt.TabFocusReason))
+    assert 'Al salir' in _spec(p)
+
+
+def test_antes_de_generar_reportes_se_guarda():
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    _escribir(v.txt_spec, 'Para el reporte')
+    _escribir(v.txt_memoria, 'Memoria al reporte')
+    v._reportes_view_para_generar()          # Ctrl+P y el Centro pasan por aquí
+    assert 'Para el reporte' in _spec(p)
+    assert 'Memoria al reporte' in _memoria(pid)
+
+
+def test_al_cerrar_la_pestana_o_la_app_se_guarda():
+    from views.main_window import MainWindow
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.setProperty("vista_nombre", f"proyecto_{pid}")
+    v.tree.setCurrentItem(v._id_to_item[p])
+
+    class _Falsa:                            # solo lo que usan los dos métodos
+        pass
+    mw = _Falsa()
+    from PySide6.QtWidgets import QStackedWidget
+    mw.stack = QStackedWidget()
+    mw.stack.addWidget(v)
+    mw._proyectos_abiertos = [{'pid': pid}]
+    mw._ir_a_dashboard = lambda: None
+    mw._abrir_proyecto = lambda _p: None
+    mw._notificar_tabs_proyectos = lambda: None
+    _escribir(v.txt_spec, 'Cierre de pestaña')
+    v._timer_textos.stop()
+    MainWindow._cerrar_proyecto_tab(mw, pid)
+    assert 'Cierre de pestaña' in _spec(p)
+
+    # Cierre de la app: otra vista con memoria sin guardar.
+    pid2, _ids = _proyecto('ZZ cierre app')
+    v2 = _vista(pid2)
+    mw.stack.addWidget(v2)
+    _escribir(v2.txt_memoria, 'Cierre de la app')
+    v2._timer_textos.stop()
+    from PySide6.QtGui import QCloseEvent
+    import core.backup as bk
+    orig = (bk.crear_backup, bk.rotar_backups)
+    bk.crear_backup, bk.rotar_backups = (lambda *a, **k: None), (lambda *a, **k: None)
+    try:
+        mw.findChildren = lambda *_a: []
+        try:
+            MainWindow.closeEvent(mw, QCloseEvent())
+        except (TypeError, AttributeError):
+            pass                             # super().closeEvent de la falsa
+    finally:
+        bk.crear_backup, bk.rotar_backups = orig
+    assert 'Cierre de la app' in _memoria(pid2)
+
+
+def test_en_solo_lectura_no_se_guarda_nada(monkeypatch):
+    """Si el proyecto pasó a «Aprobado» (desde Inicio) con texto pendiente,
+    ni el autoguardado ni Ctrl+S escriben."""
+    pid, (p, _o) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    _escribir(v.txt_spec, 'No debe guardarse')
+    _escribir(v.txt_memoria, 'Tampoco esto')
+    _sql("UPDATE proyectos SET estado='aprobado' WHERE id=?", pid)
+    v.guardar_textos_pendientes()
+    _ctrl_s(v.txt_spec)
+    assert 'No debe guardarse' not in _spec(p)
+    assert 'Tampoco esto' not in _memoria(pid)
+    assert v.txt_spec.isReadOnly()

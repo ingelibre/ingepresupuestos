@@ -1986,6 +1986,35 @@ class _StyledLineEdit(QLineEdit):
         menu = self.createStandardContextMenu()
         menu.exec(event.globalPos())
 
+class _TextoGuardableFilter(QObject):
+    """Editores de especificaciones y memoria: Ctrl+S guarda ESE editor
+    (antes el atajo era solo del bloc de Tuxia) y al salir del editor se
+    guarda lo pendiente. El ShortcutOverride aceptado hace que Ctrl+S llegue
+    como tecla al editor en vez de disparar el QShortcut del bloc."""
+
+    def __init__(self, al_guardar, al_salir, parent=None):
+        super().__init__(parent)
+        self._al_guardar = al_guardar
+        self._al_salir = al_salir
+
+    @staticmethod
+    def _es_ctrl_s(ev) -> bool:
+        return (ev.key() == Qt.Key_S
+                and (ev.modifiers() & ~Qt.KeypadModifier) == Qt.ControlModifier)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.ShortcutOverride and self._es_ctrl_s(ev):
+            ev.accept()
+            return True
+        if t == QEvent.KeyPress and self._es_ctrl_s(ev):
+            self._al_guardar()
+            return True
+        if t == QEvent.FocusOut:
+            self._al_salir()
+        return False
+
+
 class _HandleDragFilter(QObject):
     """Detecta arrastre desde el handle ⠿ e inicia drag en el QListWidget padre."""
     def __init__(self, list_widget, row_idx: int, parent=None):
@@ -2147,6 +2176,13 @@ class ProyectoView(QWidget):
         self._acu_loading = False
         self._met_loading = False
         self._spec_modificada = False
+        self._memoria_modificada = False
+        # Autoguardado diferido de especificaciones y memoria: 2 s después
+        # de dejar de escribir (ver `guardar_textos_pendientes`).
+        self._timer_textos = QTimer(self)
+        self._timer_textos.setSingleShot(True)
+        self._timer_textos.setInterval(2000)
+        self._timer_textos.timeout.connect(self.guardar_textos_pendientes)
         self._con_planilla: set[int] = set()
 
         self._layout_user_set = False
@@ -3938,6 +3974,9 @@ class ProyectoView(QWidget):
         )
         self.txt_spec.textChanged.connect(self._on_spec_modificada)
         self.txt_spec.cursorPositionChanged.connect(self._spec_actualizar_toolbar)
+        self._filtro_spec = _TextoGuardableFilter(
+            self._guardar_spec, self.guardar_textos_pendientes, self)
+        self.txt_spec.installEventFilter(self._filtro_spec)
         vl.addWidget(self.txt_spec, stretch=1)
         return w
 
@@ -5685,6 +5724,9 @@ class ProyectoView(QWidget):
         self._memoria_set_texto(self._proy.get('memoria_descriptiva') or '')
         self.txt_memoria.textChanged.connect(self._on_memoria_editada)
         self.txt_memoria.cursorPositionChanged.connect(self._mem_actualizar_toolbar)
+        self._filtro_memoria = _TextoGuardableFilter(
+            self._guardar_memoria, self.guardar_textos_pendientes, self)
+        self.txt_memoria.installEventFilter(self._filtro_memoria)
         vl.addWidget(self.txt_memoria, stretch=1)
         return w
 
@@ -5769,17 +5811,24 @@ class ProyectoView(QWidget):
         else:
             self.txt_memoria.setHtml(self._plain_to_html_spec(v))
         self.txt_memoria.blockSignals(False)
+        # Lo cargado es lo de la BD (o lo que se graba enseguida): nada pendiente.
+        self._memoria_modificada = False
 
     def _on_memoria_editada(self):
         if not self._ed_specs:
             return
+        self._memoria_modificada = True
         if getattr(self, 'lbl_memoria_estado', None):
             self.lbl_memoria_estado.setText(tr("● Sin guardar"))
             self.lbl_memoria_estado.setStyleSheet("font-size:10px; color:#C0621A; border:none;")
+        self._timer_textos.start()
 
     def _guardar_memoria(self):
         if not self._require_editable(N_('editar la memoria descriptiva'), 'specs'):
             return
+        self._escribir_memoria()
+
+    def _escribir_memoria(self):
         # Guardar como HTML para conservar el formato (negrita/cursiva/listas).
         valor = _html_del_editor(self.txt_memoria.document()) if self.txt_memoria.toPlainText().strip() else ''
         conn = get_db()
@@ -5788,6 +5837,7 @@ class ProyectoView(QWidget):
         conn.commit()
         conn.close()
         self._proy['memoria_descriptiva'] = valor
+        self._memoria_modificada = False
         self.txt_memoria.document().setModified(False)
         if getattr(self, 'lbl_memoria_estado', None):
             self.lbl_memoria_estado.setText(tr("✓ Guardado"))
@@ -6201,6 +6251,50 @@ class ProyectoView(QWidget):
         return (get_decimales_ppto(), get_decimales_metrado(),
                 tuple(get_decimales_cant_acu(t) for t in ('MO', 'MAT', 'EQ', 'SC')))
 
+    def guardar_textos_pendientes(self) -> None:
+        """Guarda lo escrito y aún no guardado en la especificación de la
+        partida a la vista y en la memoria descriptiva. Lo llaman el
+        autoguardado diferido, la salida del editor, el cambio de pantalla,
+        los reportes y el cierre de la pestaña o de la app (antes solo se
+        guardaba la spec al cambiar de partida y la memoria con su botón).
+        En solo lectura (estado distinto de elaboración) no guarda nada."""
+        try:
+            t = getattr(self, '_timer_textos', None)
+            if t is not None:
+                t.stop()
+            if not (getattr(self, '_spec_modificada', False)
+                    or getattr(self, '_memoria_modificada', False)):
+                return
+            if not self._specs_editables_sin_aviso():
+                return
+            if self._spec_modificada and self._partida_actual_id:
+                self._guardar_spec()
+            if self._memoria_modificada and getattr(self, 'txt_memoria', None):
+                self._escribir_memoria()
+        except RuntimeError:
+            pass        # la pestaña ya se está destruyendo
+
+    def _specs_editables_sin_aviso(self) -> bool:
+        """Como `_require_editable(…, 'specs')` pero sin mensaje: mira el
+        estado REAL en la BD (pudo cambiarse desde Inicio)."""
+        try:
+            conn = get_db()
+            row = conn.execute("SELECT estado FROM proyectos WHERE id=?",
+                               (self.pid,)).fetchone()
+            conn.close()
+            if row and (row['estado'] or 'elaboracion') != self._estado:
+                self._proy['estado'] = row['estado']
+                self._recalcular_estado_flags()
+                self._aplicar_modo_solo_lectura()
+        except Exception:
+            pass
+        return bool(self._ed_specs)
+
+    def hideEvent(self, event):
+        # Ir a Inicio, a Exportar u otro proyecto oculta esta vista.
+        self.guardar_textos_pendientes()
+        super().hideEvent(event)
+
     def showEvent(self, event):
         super().showEvent(event)
         pintados = getattr(self, '_decimales_pintados', None)
@@ -6360,6 +6454,10 @@ class ProyectoView(QWidget):
             self.lbl_spec_estado.setText("")
 
     def cargar_acu(self, part_id: int):
+        # Lo escrito en la especificación de la partida a la vista se guarda
+        # antes de que el editor se recargue (con esta u otra partida).
+        if self._spec_modificada and self._partida_actual_id:
+            self._guardar_spec()
         self._partida_actual_id = part_id
         conn = get_db()
         partida = conn.execute("SELECT * FROM partidas WHERE id=?", (part_id,)).fetchone()
@@ -8424,6 +8522,7 @@ class ProyectoView(QWidget):
     def _imprimir_seleccion(self, pids: list):
         """Abre el flujo de impresión de las partidas seleccionadas."""
         from views.imprimir_seleccion_dialog import imprimir_seleccion
+        self.guardar_textos_pendientes()
         imprimir_seleccion(self, self.pid, pids)
 
     def _copiar_partidas_seleccionadas(self):
@@ -9886,6 +9985,8 @@ class ProyectoView(QWidget):
         """Tuxia (icono flotante) solo se muestra en la vista principal.
         En cronograma se oculta porque el footer del Gantt ya tiene su
         botón "Ayúdame" con el icono de Tuxia (evita redundancia)."""
+        # Cronograma, Pie, Reportes…: lo escrito en specs/memoria se guarda.
+        self.guardar_textos_pendientes()
         if not hasattr(self, '_tuxia') or self._tuxia is None:
             return
         if idx == 0:
@@ -11359,6 +11460,7 @@ class ProyectoView(QWidget):
         self._spec_modificada = True
         self.lbl_spec_estado.setText(tr("● Sin guardar"))
         self.lbl_spec_estado.setStyleSheet("font-size:10px; color:#F37329; border:none;")
+        self._timer_textos.start()
 
     def _spec_actualizar_toolbar(self):
         """Sincroniza el estado de los botones de formato con el cursor."""
@@ -12008,6 +12110,8 @@ class ProyectoView(QWidget):
         falta SIN arrancar su vista previa. Si el usuario ya la tiene abierta,
         es la misma instancia, así que Ctrl+P imprime con lo que él configuró
         allí (período, papel, una sola hoja…)."""
+        # Los reportes leen la BD: lo escrito en specs/memoria va primero.
+        self.guardar_textos_pendientes()
         if not hasattr(self, '_reportes_view') or self._reportes_view is None:
             from views.reportes_view import ReportesView
             self._reportes_view = ReportesView(
