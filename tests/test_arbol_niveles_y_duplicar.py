@@ -150,6 +150,30 @@ def test_el_nivel_elegido_sobrevive_a_la_recarga():
     assert all(root.child(i).isExpanded() for i in range(root.childCount()))
 
 
+def test_el_filtro_del_buscador_sobrevive_a_la_recarga():
+    """Con texto en «Buscar…», recargar el árbol (cualquier edición lo hace)
+    debe seguir mostrando solo lo que coincide; antes reaparecía todo con
+    el texto todavía en la caja."""
+    v = _vista()
+
+    def visibles():
+        out, pila = [], [v.tree.invisibleRootItem()]
+        while pila:
+            n = pila.pop()
+            for i in range(n.childCount()):
+                c = n.child(i)
+                if not c.isHidden() and not c.data(0, Qt.UserRole + 1):
+                    out.append(c.text(1))
+                pila.append(c)
+        return sorted(out)
+
+    v.inp_buscar.setText('cartel')
+    antes = visibles()
+    assert antes and all('CARTEL' in t.upper() for t in antes)
+    v.recargar_partidas()
+    assert visibles() == antes
+
+
 def _primera(v, titulo: bool):
     pila = [v.tree.invisibleRootItem()]
     while pila:

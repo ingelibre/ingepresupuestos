@@ -5933,6 +5933,12 @@ class ProyectoView(QWidget):
         elif getattr(self, '_rama_visible', None) in self._id_to_item:
             expandir_solo_rama(self.tree.invisibleRootItem(),
                                self._id_to_item[self._rama_visible])
+        # El filtro del buscador también: el árbol se rehace con todo visible
+        # y el texto seguía en la caja, pero tras cualquier edición se veía
+        # el presupuesto entero.
+        _busca = getattr(self, 'inp_buscar', None)
+        if _busca is not None and _busca.text().strip():
+            self._buscar_partida(_busca.text())
         self.tree.resizeColumnToContents(0)   # ajustar col Ítem al contenido
         self._ajustar_anchos_numericos()
         if _id_sel in self._id_to_item:
