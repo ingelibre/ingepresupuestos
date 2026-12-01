@@ -9434,6 +9434,8 @@ class ProyectoView(QWidget):
             self.tbl_acu.selectRow(nueva)
 
     def _eliminar_acu_item(self, acu_id: int):
+        if not self._require_editable(N_("eliminar insumos del ACU")):
+            return
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar recurso"))
         msg.setText(tr("¿Eliminar este recurso del análisis de costos?"))
@@ -9567,6 +9569,8 @@ class ProyectoView(QWidget):
     def _pegar_acu(self):
         """Ctrl+V — pega los items del portapapeles en la partida activa."""
         if not self._acu_clipboard:
+            return
+        if not self._require_editable(N_("pegar insumos en el ACU")):
             return
         if self._partida_actual_id is None:
             QMessageBox.information(self, tr("Pegar"), tr("Seleccione una partida primero."))
