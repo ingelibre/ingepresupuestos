@@ -309,14 +309,29 @@ def _do_import(conn: sqlite3.Connection, pid_origen: int) -> int:
                 "ORDER BY id LIMIT 1",
                 (d.get('tipo'), desc_n, und_n)
             ).fetchone()
-        # 3. Si no, por código exacto en destino.
+        # 3. Si no, por código exacto en destino — solo si es el mismo tipo
+        #    de insumo con la misma unidad. Los códigos de los insumos que
+        #    crea el usuario salen de un correlativo por índice INEI
+        #    (`_siguiente_codigo_inei`): en otra instalación el mismo código
+        #    es casi siempre OTRO insumo, y el ACU importado acababa con,
+        #    p. ej., un operador de grúa (MO, hh) en lugar de un aditivo.
+        codigo_ocupado = False
         if not match and cod:
-            match = conn.execute(
-                "SELECT id FROM recursos WHERE codigo=?", (cod,)
-            ).fetchone()
+            for cand in conn.execute(
+                    "SELECT id, tipo, unidad FROM recursos WHERE codigo=?"
+                    " ORDER BY id", (cod,)).fetchall():
+                codigo_ocupado = True
+                if (cand['tipo'] == d.get('tipo')
+                        and (cand['unidad'] or '').strip().lower()
+                        == und_n.lower()):
+                    match = cand
+                    break
         if match:
             map_recurso[rec_orig_id] = match[0]
         else:
+            if codigo_ocupado:
+                d['codigo'] = _siguiente_codigo_inei(
+                    conn, d.get('indice_inei') or cod[:2] or '47')
             vals = [d.get(c) for c in cols_rec_comunes]
             ph = ",".join("?" * len(cols_rec_comunes))
             cur = conn.execute(

@@ -161,6 +161,42 @@ def test_viaja_al_exportar_e_importar_el_proyecto_db(tmp_path):
         'administrador'] == 'Ana'
 
 
+def test_importar_db_no_confunde_insumos_con_el_mismo_codigo(tmp_path):
+    """En otra instalación el mismo código suele ser OTRO insumo: los que
+    crea el usuario salen de un correlativo por índice INEI. Importar un
+    .db no debe poner ese otro insumo en el ACU (antes, un aditivo MAT gal
+    llegaba como un operador MO hh, con otro PU)."""
+    from core.exporter import exportar_proyecto_db
+    from core.ingepresupuestos_db_importer import importar_proyecto_db_directo
+    part = sql("SELECT id FROM partidas WHERE proyecto_id=? AND es_titulo=0"
+               " ORDER BY item LIMIT 1", PID)[0]['id']
+    conn = d.get_db()
+    rid = conn.execute("INSERT INTO recursos (codigo, descripcion, tipo, unidad,"
+                       " precio, indice_inei) VALUES ('4799999','ZZ ADITIVO','MAT',"
+                       "'gal',50,'47')").lastrowid
+    conn.execute("INSERT INTO acu_items (partida_id, recurso_id, cantidad, precio)"
+                 " VALUES (?,?,0.5,50)", (part, rid))
+    d._recalcular_pu(conn, part)
+    conn.commit()
+    conn.close()
+    ruta = str(tmp_path / 'obra.db')
+    exportar_proyecto_db(PID, ruta)
+    # «La otra instalación»: ese código es otro insumo.
+    sql("UPDATE recursos SET descripcion='ZZ OPERADOR DE GRUA', tipo='MO',"
+        " unidad='hh' WHERE id=?", rid)
+    nuevo = importar_proyecto_db_directo(ruta, PID)
+    filas = sql("SELECT r.descripcion, r.tipo, r.unidad FROM acu_items ai"
+                " JOIN recursos r ON r.id=ai.recurso_id JOIN partidas p ON"
+                " p.id=ai.partida_id WHERE p.proyecto_id=? AND r.descripcion"
+                " LIKE 'ZZ %'", nuevo)
+    assert [tuple(f.values()) for f in filas] == [('ZZ ADITIVO', 'MAT', 'gal')]
+    conn = d.get_db()
+    try:
+        assert d.partidas_pu_inconsistente(conn, nuevo) == []
+    finally:
+        conn.close()
+
+
 def test_viaja_al_convertir_un_sub_presupuesto_en_proyecto():
     from views.proyecto_view import ProyectoView
     sql("UPDATE proyectos SET administrador='Ana' WHERE id=?", PID)
