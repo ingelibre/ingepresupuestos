@@ -863,6 +863,8 @@ def init_db():
         # PU de la partida al cerrar la valorización: lo cerrado no cambia
         # aunque después se reajuste el presupuesto. NULL = abierta.
         ('vd_pu_cerrado', "ALTER TABLE valorizacion_detalle ADD COLUMN pu_cerrado REAL"),
+        # Repartir el valorizado por días laborables (1) o calendario (0).
+        ('reparto_laborable', "ALTER TABLE proyectos ADD COLUMN reparto_laborable INTEGER DEFAULT 0"),
     ]:
         try:
             conn.execute(ddl)

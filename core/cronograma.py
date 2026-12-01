@@ -694,21 +694,43 @@ def corte_fin_de_mes(proy: dict, period_days: int) -> bool:
     return period_days == 30 and (proy.get('corte_mes') or '') == 'cal'
 
 
+def reparto_laborable(proy: dict) -> bool:
+    """Opción del proyecto (`proyectos.reparto_laborable`): repartir el monto
+    de cada partida entre sus días LABORABLES (como cuenta la duración el
+    CPM) en vez de entre los días calendario de su barra. Apagada por
+    defecto: encenderla cambia las cifras de cada período (no el total)."""
+    return bool(int(proy.get('reparto_laborable') or 0))
+
+
+class Ventanas(list):
+    """Lista de ventanas (día_ini, día_fin) que lleva, si el proyecto reparte
+    por días laborables, el conjunto de días no laborables con que repartir.
+    Así `distribuir_ventanas` lo recibe sin cambiar a sus llamadores."""
+    no_laborables = None
+
+
 def ventanas_periodos(proy: dict, n_dias: int, period_days: int) -> list:
     """[(día_ini, día_fin)] 1-based de cada período hasta cubrir `n_dias`."""
     if corte_fin_de_mes(proy, period_days):
         from core.curva_s import _ventanas
-        return _ventanas('mes_cal', fecha_dia1(proy).date(), n_dias)[0]
-    n_dias = max(n_dias, period_days)
-    n = max(1, (n_dias + period_days - 1) // period_days)
-    return [(i * period_days + 1, (i + 1) * period_days) for i in range(n)]
+        out = Ventanas(_ventanas('mes_cal', fecha_dia1(proy).date(), n_dias)[0])
+    else:
+        n_dias = max(n_dias, period_days)
+        n = max(1, (n_dias + period_days - 1) // period_days)
+        out = Ventanas((i * period_days + 1, (i + 1) * period_days)
+                       for i in range(n))
+    if reparto_laborable(proy):
+        fin = max((e for _, e in out), default=n_dias)
+        out.no_laborables = dias_no_laborables(proy, fin + 400)
+    return out
 
 
 def distribuir_ventanas(segs_json: str, ini: int, dur: int, parcial: float,
                         ventanas: list) -> list:
     """`distribuir_periodos` sobre las ventanas de `ventanas_periodos`."""
     from core.curva_s import _distribuir_ventanas
-    return _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas)
+    return _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas,
+                                getattr(ventanas, 'no_laborables', None))
 
 
 def nombre_mes_corte(proy: dict, ventana: tuple) -> str:

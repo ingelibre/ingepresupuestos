@@ -83,10 +83,15 @@ def _segmentos_en(segs: list, ini) -> list:
     return [{**s, 'inicio_dia': (s.get('inicio_dia', 1) or 1) + off} for s in segs]
 
 
-def _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas) -> list:
+def _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas,
+                         no_laborables=None) -> list:
     """Distribuye `parcial` en ventanas arbitrarias (s, e) según el schedule,
     proporcional a la superposición con los segmentos (generaliza
-    cronograma.distribuir_periodos a ventanas de largo variable)."""
+    cronograma.distribuir_periodos a ventanas de largo variable).
+
+    Con `no_laborables` (un set de días, aunque esté vacío) cada segmento
+    reparte su parte en partes iguales entre sus `duracion` días LABORABLES
+    desde `inicio_dia`, saltando los no laborables como hace el CPM."""
     segs = []
     if segs_json:
         try:
@@ -106,6 +111,19 @@ def _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas) -> list:
         if s_dur <= 0:
             continue
         sp = parcial * s_dur / total_dur
+        if no_laborables is not None:
+            from bisect import bisect_right
+            inicios = [w[0] for w in ventanas]
+            dia, puestos = s_ini, 0
+            por_dia = sp / s_dur
+            while puestos < s_dur:
+                if dia not in no_laborables:
+                    i = bisect_right(inicios, dia) - 1
+                    if i >= 0 and dia <= ventanas[i][1]:
+                        out[i] += por_dia
+                    puestos += 1
+                dia += 1
+            continue
         tE = s_ini + s_dur - 1
         for i, (wS, wE) in enumerate(ventanas):
             ov = max(0, min(wE, tE) - max(wS, s_ini) + 1)

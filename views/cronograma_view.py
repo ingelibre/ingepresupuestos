@@ -337,6 +337,24 @@ class CronogramaView(QWidget):
         self._proy['corte_mes'] = (row['corte_mes'] if row else '') or ''
         return self._proy['corte_mes']
 
+    def reparto_laborable(self) -> bool:
+        """Si el valorizado se reparte por días laborables (leído de la base,
+        como `corte_mes`)."""
+        conn = get_db()
+        row = conn.execute("SELECT reparto_laborable FROM proyectos WHERE id=?",
+                           (self.pid,)).fetchone()
+        conn.close()
+        self._proy['reparto_laborable'] = int((row['reparto_laborable'] if row else 0) or 0)
+        return bool(self._proy['reparto_laborable'])
+
+    def set_reparto_laborable(self, on: bool):
+        conn = get_db()
+        conn.execute("UPDATE proyectos SET reparto_laborable=? WHERE id=?",
+                     (1 if on else 0, self.pid))
+        conn.commit()
+        conn.close()
+        self._proy['reparto_laborable'] = 1 if on else 0
+
     def set_corte_mes(self, corte: str):
         conn = get_db()
         conn.execute("UPDATE proyectos SET corte_mes=? WHERE id=?", (corte, self.pid))
@@ -7305,6 +7323,28 @@ class _PeriodosMixin:
         cmb.setCurrentIndex(1)  # espejo de _period_days=30
         cmb.currentIndexChanged.connect(self._on_periodo)
 
+    def _crear_chk_laborables(self):
+        """Casilla «Por días laborables»: opción del PROYECTO
+        (`proyectos.reparto_laborable`), como el corte de mes."""
+        from PySide6.QtWidgets import QCheckBox
+        chk = QCheckBox(tr("Por días laborables"))
+        chk.setToolTip(tr(
+            "Reparte el monto de cada partida entre sus días laborables (sin "
+            "domingos ni feriados), como cuenta la duración el cronograma. "
+            "Apagada, se reparte entre los días calendario de su barra. El "
+            "total no cambia; sí lo que cae en cada período. Vale para todos "
+            "los cronogramas de este presupuesto y sus reportes."))
+        chk.setStyleSheet(
+            f"QCheckBox {{ color:{SLATE_500}; font-size:11px; padding:0 8px; }}")
+        chk.setChecked(self._cv.reparto_laborable())
+        chk.toggled.connect(self._on_reparto_laborable)
+        self._chk_laborables = chk
+        return chk
+
+    def _on_reparto_laborable(self, on: bool):
+        self._cv.set_reparto_laborable(on)
+        self.cargar()
+
     def _on_periodo(self, idx: int):
         self._period_days = 7 if idx == 0 else 30
         if idx > 0:
@@ -7319,6 +7359,12 @@ class _PeriodosMixin:
             self._cmb_per.blockSignals(True)
             self._cmb_per.setCurrentIndex(idx)
             self._cmb_per.blockSignals(False)
+        chk = getattr(self, '_chk_laborables', None)
+        lab = self._cv.reparto_laborable()
+        if chk is not None and chk.isChecked() != lab:
+            chk.blockSignals(True)
+            chk.setChecked(lab)
+            chk.blockSignals(False)
         self._ventanas = ventanas_periodos(self._cv._proy, n_dias, self._period_days)
         return self._ventanas
 
@@ -7401,6 +7447,7 @@ class ValorizadoWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
             f" border:1px solid {SILVER_300}; border-radius:4px; }}"
         )
         tb_hl.addWidget(cmb)
+        tb_hl.addWidget(self._crear_chk_laborables())
 
         # Toggle: mostrar fechas de inicio/fin de cada período en el header
         from PySide6.QtWidgets import QCheckBox
@@ -9038,6 +9085,7 @@ class CurvaSWidget(_PeriodosMixin, QWidget):
             f" border:1px solid {SILVER_300}; border-radius:4px; }}"
         )
         tb_hl.addWidget(cmb)
+        tb_hl.addWidget(self._crear_chk_laborables())
 
         from PySide6.QtWidgets import QCheckBox
         chk_fechas = QCheckBox(tr("Mostrar fechas"))
@@ -10902,6 +10950,7 @@ class InsumosWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
             f" border:1px solid {SILVER_300}; border-radius:4px; }}"
         )
         tb_hl.addWidget(cmb)
+        tb_hl.addWidget(self._crear_chk_laborables())
 
         from PySide6.QtWidgets import QCheckBox as _QChk
         chk_fechas = _QChk(tr("Mostrar fechas"))

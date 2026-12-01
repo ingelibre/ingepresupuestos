@@ -3416,5 +3416,7 @@
  "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "O PDF ficou incompleto: não foi possível gravá-lo inteiro (disco cheio?).",
  "Al cerrar, la valorización queda congelada: no se podrá editar su metrado y su valor se queda con los precios unitarios de hoy, aunque después cambie el presupuesto. ¿Continuar?": "Ao fechar, a medição fica congelada: não será possível editar seu quantitativo e seu valor fica com os preços unitários de hoje, mesmo que o orçamento mude depois. Continuar?",
  "El período se cruza con la Valorización N°{numero} ({desde} a {hasta}): el avance de esos días se contaría dos veces.": "O período se sobrepõe à Medição Nº {numero} ({desde} a {hasta}): o avanço desses dias seria contado duas vezes.",
- "La fecha de inicio es posterior a la de fin.": "A data de início é posterior à de término."
+ "La fecha de inicio es posterior a la de fin.": "A data de início é posterior à de término.",
+ "Por días laborables": "Por dias úteis",
+ "Reparte el monto de cada partida entre sus días laborables (sin domingos ni feriados), como cuenta la duración el cronograma. Apagada, se reparte entre los días calendario de su barra. El total no cambia; sí lo que cae en cada período. Vale para todos los cronogramas de este presupuesto y sus reportes.": "Distribui o valor de cada serviço entre seus dias úteis (sem domingos nem feriados), como o cronograma conta a duração. Desligada, distribui entre os dias corridos da barra. O total não muda; muda o que cai em cada período. Vale para todos os cronogramas deste orçamento e seus relatórios."
 }

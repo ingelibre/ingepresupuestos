@@ -3417,5 +3417,7 @@
  "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "The PDF is incomplete: it could not be written in full (disk full?).",
  "Al cerrar, la valorización queda congelada: no se podrá editar su metrado y su valor se queda con los precios unitarios de hoy, aunque después cambie el presupuesto. ¿Continuar?": "When closed, the valuation is frozen: its quantities can no longer be edited and its value keeps today's unit prices, even if the budget changes later. Continue?",
  "El período se cruza con la Valorización N°{numero} ({desde} a {hasta}): el avance de esos días se contaría dos veces.": "The period overlaps Valuation No. {numero} ({desde} to {hasta}): the progress of those days would be counted twice.",
- "La fecha de inicio es posterior a la de fin.": "The start date is after the end date."
+ "La fecha de inicio es posterior a la de fin.": "The start date is after the end date.",
+ "Por días laborables": "By working days",
+ "Reparte el monto de cada partida entre sus días laborables (sin domingos ni feriados), como cuenta la duración el cronograma. Apagada, se reparte entre los días calendario de su barra. El total no cambia; sí lo que cae en cada período. Vale para todos los cronogramas de este presupuesto y sus reportes.": "Spreads each item's amount over its working days (no Sundays or holidays), the way the schedule counts duration. When off, it is spread over the calendar days of its bar. The total does not change; what falls in each period does. Applies to all schedules of this budget and their reports."
 }
