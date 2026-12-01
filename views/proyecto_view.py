@@ -89,6 +89,12 @@ _MET_CLIPBOARD: list = []
 _ACERO_CLIPBOARD: list = []
 
 
+def _txt_dim(v) -> str:
+    """Dimensión de la planilla para su celda: vacía si no hay dato y el
+    número tal cual si lo hay, también el 0."""
+    return '' if v is None else str(v)
+
+
 def _norm_lead_zero(t: str) -> str:
     """Completa el cero a la izquierda en decimales: «.1»→«0.1», «-.5»→«-0.5»
     (también con coma). Devuelve el texto igual si no aplica."""
@@ -7231,14 +7237,12 @@ class ProyectoView(QWidget):
             self.tbl_met.insertRow(r)
             self.tbl_met.setRowHeight(r, 24)
 
+            # Vacío solo si no hay dato: un 0 anula el parcial y debe verse,
+            # o el siguiente guardado de la planilla lo leía como «sin dato».
             vals = [
                 row['descripcion'] or '',
-                str(row['n_estructuras'] or ''),
-                str(row['n_elementos'] or ''),
-                str(row['area'] or ''),
-                str(row['largo'] or ''),
-                str(row['ancho'] or ''),
-                str(row['alto'] or ''),
+                *(_txt_dim(row[k]) for k in ('n_estructuras', 'n_elementos',
+                                             'area', 'largo', 'ancho', 'alto')),
                 fmt_doc(row['parcial'] or 0, dec, moneda=self._moneda),
             ]
             for c, v in enumerate(vals):
@@ -10238,8 +10242,12 @@ class ProyectoView(QWidget):
             tw.setText(3, fmt_doc(total_kg, dec, moneda=self._moneda))
             tw.setData(3, Qt.UserRole, True)
             pu = parse_num(tw.text(4), self._moneda, mostrado=True)
-            parcial_tree = parcial_wysiwyg(total_kg, pu, dec)
-            tw.setText(5, fmt(parcial_tree, self._moneda, dec))
+            # El parcial es un MONTO: decimales de presupuesto y sin símbolo,
+            # como lo pinta `recargar_partidas` (con los de metrado y `fmt`
+            # salía «S/ 801.0» con 0 decimales de metrado).
+            dec_p = get_decimales_ppto()
+            parcial_tree = parcial_wysiwyg(total_kg, pu, dec_p)
+            tw.setText(5, fmt_num(parcial_tree, self._moneda, dec_p))
             tw.setData(5, Qt.UserRole, float(parcial_tree))
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
@@ -11012,8 +11020,12 @@ class ProyectoView(QWidget):
             tw.setText(3, fmt_doc(total, dec, moneda=self._moneda))
             tw.setData(3, Qt.UserRole, True)   # ✓ planilla
             pu = parse_num(tw.text(4), self._moneda, mostrado=True)
-            parcial_tree = parcial_wysiwyg(total, pu, dec)
-            tw.setText(5, fmt(parcial_tree, self._moneda, dec))
+            # El parcial es un MONTO: decimales de presupuesto y sin símbolo,
+            # como lo pinta `recargar_partidas` (con los de metrado y `fmt`
+            # salía «S/ 801.0» con 0 decimales de metrado).
+            dec_p = get_decimales_ppto()
+            parcial_tree = parcial_wysiwyg(total, pu, dec_p)
+            tw.setText(5, fmt_num(parcial_tree, self._moneda, dec_p))
             tw.setData(5, Qt.UserRole, float(parcial_tree))
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())

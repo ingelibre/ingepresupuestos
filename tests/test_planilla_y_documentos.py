@@ -1,0 +1,158 @@
+"""Planilla de metrados, especificaciones y fórmula: lo que se perdía en silencio.
+
+Hallazgos de la caza de bugs de la 3.2.8 (30-11-2026). Cada prueba arma un
+proyecto desde cero sobre una copia temporal del seed, nunca la BD activa.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest                                               # noqa: E402
+from PySide6.QtWidgets import QApplication                  # noqa: E402
+
+import core.database as d                                   # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+SEED = os.path.join(os.path.dirname(__file__), '..', 'presupuestos_seed.db')
+_fd, _tmpdb = tempfile.mkstemp(suffix='_planilla_docs_test.db')
+os.close(_fd)
+shutil.copy(SEED, _tmpdb)
+d.DB_PATH = _tmpdb
+d.init_db()
+
+from core import partidas_ops as ops                        # noqa: E402
+
+_VIVAS = []
+
+
+def teardown_module(_m):
+    for w in _VIVAS:
+        w.hide()
+        w.deleteLater()
+    QApplication.processEvents()
+    d.set_decimales_metrado(2)
+
+
+def _sql(q, *a):
+    conn = d.get_db()
+    try:
+        r = conn.execute(q, a).fetchall()
+        conn.commit()
+        return [tuple(x) for x in r]
+    finally:
+        conn.close()
+
+
+def _proyecto(nombre='ZZ planilla', moneda='Soles'):
+    """Proyecto nuevo: título 01 y dos partidas con un ACU de dos insumos."""
+    c = d.get_db()
+    pid = c.execute(
+        "INSERT INTO proyectos (nombre, jornada_laboral, plazo, gf_pct,"
+        " utilidad_pct, igv_pct, moneda, estado)"
+        " VALUES (?,8,60,10,5,18,?,'elaboracion')", (nombre, moneda)).lastrowid
+    ops.insertar_titulo(c, pid, '01', 'ESTRUCTURAS', None)
+    peon = c.execute("INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio)"
+                     " VALUES ('ZZP1','ZZ PEON','MO','hh',17.5)").lastrowid
+    cem = c.execute("INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio)"
+                    " VALUES ('ZZP2','ZZ CEMENTO','MAT','bol',23.0)").lastrowid
+    ids = []
+    for item, desc in (('01.01', 'ZZ ZAPATAS'), ('01.02', 'ZZ MUROS')):
+        p = ops.insertar_partida(c, pid, item, desc, 'm3', None)
+        c.execute("UPDATE partidas SET rendimiento=20 WHERE id=?", (p,))
+        ops.insertar_insumo(c, p, peon, cuadrilla=2)
+        ops.insertar_insumo(c, p, cem, cantidad=9.7)
+        d._recalcular_pu(c, p)
+        ids.append(p)
+    c.commit()
+    c.close()
+    return pid, ids
+
+
+def _vista(pid):
+    from views.proyecto_view import ProyectoView
+    from models.usuario import Usuario
+    v = ProyectoView(pid, Usuario(id=1, nombre="t", rol="admin"))
+    v._completar_panel_tabs()
+    v._cargar_datos_inicial()
+    _VIVAS.append(v)
+    QApplication.processEvents()
+    return v
+
+
+def _metrado(p):
+    return _sql("SELECT metrado FROM partidas WHERE id=?", p)[0][0]
+
+
+# ── Planilla de metrados ─────────────────────────────────────────────────────
+
+def test_hoja_de_metrados_no_redondea_ni_pierde_ceros_al_editar():
+    """En la Hoja, editar la descripción relee la fila entera: las medidas
+    se mostraban redondeadas a los decimales de metrado (0.125 → «0.13») y
+    el 0 como vacío, y así se guardaban. Renombrar dos filas llevaba el
+    metrado de 0.45 a 2.43."""
+    pid, (p, _) = _proyecto()
+    c = d.get_db()
+    ops.guardar_planilla(c, p, [
+        dict(descripcion='Z-1', n_elementos=4, largo=0.125, ancho=1.5, alto=0.6),
+        dict(descripcion='Z-2', n_elementos=2, largo=1.0, ancho=0, alto=1.0)])
+    c.commit()
+    c.close()
+    assert _metrado(p) == pytest.approx(0.45)
+    v = _vista(pid)
+    v._ir_metrados()
+    QApplication.processEvents()
+    mv = v._metrados_view
+    mv.cargar()
+    filas = mv._dim_rows_of(p)
+    for r in filas:
+        mv.tbl.item(r, 1).setText(mv.tbl.item(r, 1).text() + ' renombrada')
+    assert _metrado(p) == pytest.approx(0.45)
+    assert _sql("SELECT largo, ancho, parcial FROM metrados_detalle WHERE"
+                " partida_id=? ORDER BY orden", p) == [(0.125, 1.5, 0.45),
+                                                       (1.0, 0.0, 0.0)]
+
+
+def test_panel_de_metrados_conserva_la_medida_cero():
+    """El panel mostraba un 0 guardado como celda vacía; al editar otra fila
+    se reescribía la planilla y esa fila pasaba a valer el producto de las
+    demás medidas (3 en vez de 0)."""
+    pid, (p, otra) = _proyecto()
+    c = d.get_db()
+    ops.guardar_planilla(c, p, [
+        dict(descripcion='A', n_elementos=2, largo=1.5),
+        dict(descripcion='Anulada', n_elementos=3, largo=0)])
+    c.commit()
+    c.close()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v._cargar_metrados_auto(p)
+    assert v.tbl_met.item(1, 4).text() == '0.0'
+    v.tbl_met.item(0, 4).setText('2')
+    assert _sql("SELECT largo, parcial FROM metrados_detalle WHERE partida_id=?"
+                " ORDER BY orden", p) == [(2.0, 4.0), (0.0, 0.0)]
+    assert _metrado(p) == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize('dec_metrado', [0, 3])
+def test_parcial_del_arbol_tras_la_planilla_es_un_monto(dec_metrado):
+    """Al guardar la planilla, el parcial del árbol se pintaba con los
+    decimales de METRADO y con el símbolo de la moneda («S/ 801.0» con 0
+    decimales de metrado); al recargar salía «801.30»."""
+    d.set_decimales_metrado(dec_metrado)
+    try:
+        pid, (p, _) = _proyecto()
+        v = _vista(pid)
+        v.tree.setCurrentItem(v._id_to_item[p])
+        v._cargar_metrados_auto(p)
+        v.tbl_met.item(0, 0).setText('A')
+        v.tbl_met.item(0, 4).setText('3.333')
+        tras_planilla = v._id_to_item[p].text(5)
+        v.recargar_partidas()
+        assert tras_planilla == v._id_to_item[p].text(5)
+    finally:
+        d.set_decimales_metrado(2)
