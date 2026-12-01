@@ -1030,6 +1030,10 @@ class _HtmlToDocx:
                 self.current_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             elif align == 'right' or 'text-align:right' in style:
                 self.current_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            elif align == 'left':
+                # Izquierda elegida en el editor (`_html_del_editor`); el
+                # `text-align:left` de estilo de los títulos sigue justificado.
+                self.current_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
             else:
                 self.current_para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             self._apply_line_spacing(self.current_para)

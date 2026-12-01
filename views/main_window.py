@@ -1011,6 +1011,13 @@ class MainWindow(QMainWindow):
 
     def _cerrar_proyecto_tab(self, proyecto_id: int):
         """Cierra la pestaña del proyecto y muestra otro proyecto o el dashboard."""
+        # Lo escrito en especificaciones/memoria y aún no guardado.
+        nombre_vista = f"proyecto_{proyecto_id}"
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            if (w.property("vista_nombre") == nombre_vista
+                    and hasattr(w, 'guardar_textos_pendientes')):
+                w.guardar_textos_pendientes()
         # Quitar de la lista
         self._proyectos_abiertos = [p for p in self._proyectos_abiertos if p['pid'] != proyecto_id]
 
@@ -1061,6 +1068,15 @@ class MainWindow(QMainWindow):
         BD activa. Atómico (sqlite3 backup API) y rápido; si falla por
         cualquier motivo NO bloqueamos el cierre — la app debe poder
         cerrarse siempre."""
+        # Especificaciones y memoria escritas y aún no guardadas (antes se
+        # perdían al cerrar la app). Va antes del backup para que entren.
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            if hasattr(w, 'guardar_textos_pendientes'):
+                try:
+                    w.guardar_textos_pendientes()
+                except Exception:
+                    pass
         # Drenar QThreads activos (update checker, etc.). Si el usuario
         # cierra antes de que termine un worker, Qt destruye el padre con
         # el thread aún corriendo → SIGABRT en el shutdown del proceso.
