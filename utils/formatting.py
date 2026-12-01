@@ -139,6 +139,114 @@ def parse_num_opt(val, moneda: 'str | None' = None, *,
     return parse_num(s, moneda, mostrado=mostrado)
 
 
+# ── Fórmulas en celdas de planilla ──────────────────────────────────────────
+# «2+3», «=2*1.5», «(3.20-0.25)*2», «2x3». Hasta la 3.2.8 parse_num quitaba los
+# signos y «2+3» se guardaba como 23. Analizador propio (NUNCA eval), solo
+# + - * / x × y paréntesis: sin potencias, así no hay cuenta que cuelgue.
+_RE_FORMULA = _re.compile(r'^\s*=|\d\s*[-+*/x×]\s*[\d(.,]|\)\s*[-+*/x×]|^\s*\(')
+_RE_TOK_FORMULA = _re.compile(r'\s*(?:([\d.,]+)|([-+*/x×()]))')
+
+
+def es_formula(txt) -> bool:
+    """True si el texto de una celda numérica es una cuenta, no un número."""
+    return bool(txt) and len(str(txt)) <= 200 and bool(_RE_FORMULA.search(str(txt)))
+
+
+def evaluar_formula(txt, moneda: 'str | None' = None) -> 'float | None':
+    """Resultado de una cuenta escrita en una celda, o None si no se entiende.
+
+    Cada número se lee con `parse_num` (coma o punto decimal según la
+    moneda); un «=» inicial se ignora, como en Excel."""
+    s = str(txt or '').strip()
+    if s.startswith('='):
+        s = s[1:]
+    toks, pos = [], 0
+    while pos < len(s):
+        m = _RE_TOK_FORMULA.match(s, pos)
+        if not m or m.end() == pos:
+            if s[pos:].strip() == '':
+                break
+            return None
+        num, op = m.groups()
+        if num is not None:
+            if not _re.search(r'\d', num):
+                return None
+            toks.append(('n', parse_num(num, moneda)))
+        else:
+            toks.append(('op', {'x': '*', '×': '*'}.get(op, op)))
+        pos = m.end()
+    i = 0
+
+    def ver():
+        return toks[i] if i < len(toks) else ('fin', None)
+
+    def tomar():
+        nonlocal i
+        i += 1
+        return toks[i - 1] if i - 1 < len(toks) else ('fin', None)
+
+    def suma():
+        v = producto()
+        while ver() in (('op', '+'), ('op', '-')):
+            v = v + producto() if tomar()[1] == '+' else v - producto()
+        return v
+
+    def producto():
+        v = unario()
+        while ver() in (('op', '*'), ('op', '/')):
+            op = tomar()[1]
+            w = unario()
+            v = v * w if op == '*' else v / w
+        return v
+
+    def unario():
+        if ver() == ('op', '-'):
+            tomar()
+            return -unario()
+        if ver() == ('op', '+'):
+            tomar()
+            return unario()
+        t = tomar()
+        if t[0] == 'n':
+            return t[1]
+        if t == ('op', '('):
+            v = suma()
+            if tomar() != ('op', ')'):
+                raise ValueError
+            return v
+        raise ValueError
+
+    try:
+        v = suma()
+        if i != len(toks):
+            return None
+        return float(v)
+    except (ValueError, ZeroDivisionError, RecursionError):
+        return None
+
+
+def texto_numero_crudo(v: float, moneda: 'str | None' = None) -> str:
+    """Un número sin miles ni redondeo, con el decimal de la moneda: lo que
+    queda en la celda tras resolver una fórmula."""
+    t = f"{v:.10f}".rstrip('0').rstrip('.')
+    if t in ('-0', ''):
+        t = '0'
+    return t.replace('.', separadores(moneda)[1])
+
+
+def resolver_formula_celda(item, moneda: 'str | None' = None) -> bool:
+    """Si la celda (un QTableWidgetItem) trae una cuenta, la reemplaza por su
+    resultado —o la vacía si no se entiende, para no guardar «2+» como 2— y
+    devuelve True: el setText vuelve a disparar itemChanged y ese segundo
+    paso es el que recalcula y guarda."""
+    txt = item.text() if item is not None else ''
+    if not es_formula(txt):
+        return False
+    v = evaluar_formula(txt, moneda)
+    item.setText(texto_numero_crudo(v, moneda) if v is not None else '')
+    return True
+
+
 def texto_para_editar(txt: str, moneda: 'str | None' = None) -> str:
     """El número de una celda, sin separador de miles, para abrir su editor."""
     miles, dec = separadores(moneda or '')

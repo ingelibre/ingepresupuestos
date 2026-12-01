@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (
 
 from core.database import (get_db, get_decimales_ppto, get_decimales_metrado,
                            _rn, parcial_wysiwyg, partida_usa_acero)
-from utils.formatting import fmt, fmt_doc, parse_num, parse_num_opt, separadores
+from utils.formatting import (fmt, fmt_doc, parse_num, parse_num_opt,
+                              separadores, resolver_formula_celda)
 from utils.i18n import tr, N_
 from utils.icons import icon
 
@@ -662,6 +663,8 @@ class MetradosView(QWidget):
         if item.column() == 2:        # diámetro → normalizar + kg/ml automático
             self._ac_apply_diametro(row)
         elif item.column() in (3, 4, 5, 6, 8):
+            if resolver_formula_celda(item, self._proy.get('moneda', '')):
+                return
             # Completar «0» a la izquierda en decimales: «.1» → «0.1».
             t = (item.text() or '').strip()
             nt = ('0' + t if t[:1] in ('.', ',')
@@ -1092,6 +1095,9 @@ class MetradosView(QWidget):
             return
         row = item.row()
         if row >= len(self._row_kind) or self._row_kind[row] != 'dim':
+            return
+        if (3 <= item.column() <= 8 and self._editable
+                and resolver_formula_celda(item, self._proy.get('moneda', ''))):
             return
         partida_id = self._row_partida[row]
         try:

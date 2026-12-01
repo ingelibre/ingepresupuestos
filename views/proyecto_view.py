@@ -54,7 +54,8 @@ from core.database import (
 )
 from models.usuario import Usuario
 from utils.formatting import (con_separadores, fmt, fmt_doc, fmt_num, parse_num,
-                              parse_num_opt, texto_para_editar)
+                              parse_num_opt, texto_para_editar,
+                              resolver_formula_celda)
 from utils.i18n import tr, N_
 from utils.icons import icon as load_icon, icon_colored
 from utils import partidas_clipboard as _pclip
@@ -10705,6 +10706,9 @@ class ProyectoView(QWidget):
         if not self._ed_presupuesto:
             return
         r = item.row()
+        if (item.column() in (3, 4, 5, 6, 8)
+                and resolver_formula_celda(item, self._moneda)):
+            return
         if item.column() in (3, 4, 5, 6, 8):
             nt = _norm_lead_zero(item.text())
             if nt != item.text():
@@ -11251,6 +11255,9 @@ class ProyectoView(QWidget):
             return
         r   = item.row()
         dec = get_decimales_metrado()
+        # «2+3» → 5: la cuenta se resuelve y el setText vuelve a entrar aquí.
+        if 1 <= item.column() <= 6 and resolver_formula_celda(item, self._moneda):
+            return
         # Completar el «0» a la izquierda en la celda editada («.1» → «0.1»).
         if 1 <= item.column() <= 6:
             nt = _norm_lead_zero(item.text())
