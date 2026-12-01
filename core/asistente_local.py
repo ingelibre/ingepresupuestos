@@ -345,6 +345,18 @@ def bienvenida(proyecto_nombre: str = '', hay_ia: bool = True) -> str:
 
 # ── Análisis local del proyecto ───────────────────────────────────────────────
 
+def _simbolo(proyecto_id: int) -> str:
+    """«S/», «$», «R$»… de la moneda del proyecto (no siempre soles)."""
+    from core.config import moneda_cfg
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT moneda FROM proyectos WHERE id=?",
+                         (proyecto_id,)).fetchone()
+    finally:
+        conn.close()
+    return moneda_cfg((r and r['moneda']) or 'Soles')['simbolo']
+
+
 def analizar_proyecto(proyecto_id: int) -> str:
     """Genera un análisis textual del proyecto SIN llamar a IA externa.
 
@@ -428,9 +440,10 @@ def analizar_proyecto(proyecto_id: int) -> str:
     if n_sub:
         lineas.append(f"│  Sub-pptos:    {n_sub}")
     lineas.append(f"├─ Montos")
-    lineas.append(f"│  Costo directo: S/ {cd:>14,.2f}")
+    S = _simbolo(proyecto_id)
+    lineas.append(f"│  Costo directo: {S} {cd:>14,.2f}")
     if total != cd:
-        lineas.append(f"│  Total c/IGV:   S/ {total:>14,.2f}")
+        lineas.append(f"│  Total c/IGV:   {S} {total:>14,.2f}")
     lineas.append(f"└─")
     lineas.append("")
 
@@ -474,7 +487,7 @@ def analizar_proyecto(proyecto_id: int) -> str:
         lineas.append("Top 3 partidas por costo:")
         for r in top:
             desc = (r['descripcion'] or '')[:38]
-            lineas.append(f"  • {r['item']:6s} {desc:38s} S/ {r['parcial']:>10,.2f}")
+            lineas.append(f"  • {r['item']:6s} {desc:38s} {S} {r['parcial']:>10,.2f}")
         lineas.append("")
 
     # Tip + motivacional para cerrar
@@ -505,13 +518,14 @@ def top_insumos(proyecto_id: int, n: int = 10) -> str:
     conn.close()
     if not rows:
         return f"{TUX_NORMAL}\n\nNo hay insumos cargados aún."
+    S = _simbolo(proyecto_id)
     lineas = [TUX_TIP, "", f"Top {n} insumos por costo:", ""]
     for r in rows:
         parc = (r['cant'] or 0) * (r['pu'] or 0)
         desc = (r['descripcion'] or '')[:38]
         lineas.append(
             f"  {r['tipo']:3s} {desc:38s} {(r['unidad'] or '')[:5]:5s}"
-            f" × {(r['cant'] or 0):>9,.2f} = S/ {parc:>11,.2f}"
+            f" × {(r['cant'] or 0):>9,.2f} = {S} {parc:>11,.2f}"
         )
     return "\n".join(lineas)
 
@@ -532,12 +546,13 @@ def top_partidas(proyecto_id: int, n: int = 10) -> str:
     conn.close()
     if not rows:
         return f"{TUX_NORMAL}\n\nNo hay partidas en este proyecto."
+    S = _simbolo(proyecto_id)
     lineas = [TUX_TIP, "", f"Top {n} partidas por costo:", ""]
     for r in rows:
         desc = (r['descripcion'] or '')[:42]
         lineas.append(
             f"  {r['item']:8s} {desc:42s} {(r['unidad'] or '')[:4]:4s}"
-            f" × {(r['metrado'] or 0):>8,.2f} = S/ {(r['parcial'] or 0):>11,.2f}"
+            f" × {(r['metrado'] or 0):>8,.2f} = {S} {(r['parcial'] or 0):>11,.2f}"
         )
     return "\n".join(lineas)
 
@@ -758,6 +773,7 @@ def detectar_insumos_duplicados(proyecto_id: int,
         clave = (unidad, r['tipo'] or '')
         por_unidad_tipo.setdefault(clave, []).append(dict(r))
 
+    S = _simbolo(proyecto_id)
     grupo_b: list[dict] = []
     visitados: set[tuple[int, int]] = set()  # pares ya emparejados
 
@@ -825,7 +841,7 @@ def detectar_insumos_duplicados(proyecto_id: int,
                     for it in items_r
                 })
                 precio_str = ' / '.join(
-                    f"S/{p:.2f}" for p in sorted(precios.keys())
+                    f"{S}{p:.2f}" for p in sorted(precios.keys())
                 ) or 'sin precio'
                 variantes.append({
                     'desc': desc,
@@ -861,6 +877,7 @@ def duplicados_detalle(proyecto_id: int) -> str:
         return (f"{TUX_FELIZ}\n\n✓ No detecté duplicados ni precios "
                 "variables en los insumos del proyecto.")
 
+    S = _simbolo(proyecto_id)
     lineas = [TUX_TIP, "", "🔍 Insumos posiblemente duplicados o "
               "con precios variables:"]
 
@@ -874,7 +891,7 @@ def duplicados_detalle(proyecto_id: int) -> str:
             lineas.append(f"  📦 {g['descripcion']} ({g['unidad']}) "
                           f"— {g['tipo']}")
             for v in g['variantes']:
-                lineas.append(f"    • S/ {v['precio']:>7.2f} en:")
+                lineas.append(f"    • {S} {v['precio']:>7.2f} en:")
                 for part in v['partidas']:
                     lineas.append(f"        - {part}")
 
