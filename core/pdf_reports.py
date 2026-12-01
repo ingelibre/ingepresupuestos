@@ -560,6 +560,20 @@ def _fmt(v, dec=2) -> str:
     return fmt_doc(n, dec)
 
 
+def _fmt_conteo(v) -> str:
+    """Conteo de la planilla de acero (N° estr., veces, N° elem.): vacío si no hay dato (como
+    la celda en pantalla; el 0 sí se ve) y sin decimales de relleno, con los
+    que hagan falta (hasta 4) para que el parcial cuadre."""
+    if v is None or v == '':
+        return ''
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return ''
+    dec = next((d for d in range(5) if abs(round(n, d) - n) < 1e-9), 4)
+    return fmt_doc(n, dec)
+
+
 def _fmt_cuadrilla(it: dict) -> str:
     """Cuadrilla de una fila de ACU: número a 4 decimales o vacío si esa fila
     no lleva cuadrilla (ver `core.database.cuadrilla_reporte`)."""
@@ -1750,16 +1764,19 @@ def _html_metrados(pid: int, proy: dict, items: list) -> str:
                     f'<tr class="{cls}">'
                     f'<td>{escape(a.get("descripcion") or "")}</td>'
                     f'<td class="c">{escape(a.get("diametro") or "")}</td>'
-                    f'<td class="r">{_fmt(a.get("n_veces"), 0)}</td>'
-                    f'<td class="r">{_fmt(a.get("n_elementos"), 0)}</td>'
-                    f'<td class="r">{_fmt(a.get("longitud"), 4)}</td>'
-                    f'<td class="r">{_fmt(a.get("kg_ml"), 4)}</td>'
+                    f'<td class="r">{_fmt_conteo(a.get("n_estructuras"))}</td>'
+                    # Factor sin dato = celda vacía, como en la planilla:
+                    # un «0» impreso hacía que el parcial no cuadrara.
+                    f'<td class="r">{_fmt_conteo(a.get("n_veces"))}</td>'
+                    f'<td class="r">{_fmt_conteo(a.get("n_elementos"))}</td>'
+                    f'<td class="r">{"" if a.get("longitud") is None else _fmt(a.get("longitud"), 4)}</td>'
+                    f'<td class="r">{"" if a.get("kg_ml") is None else _fmt(a.get("kg_ml"), 4)}</td>'
                     f'<td class="r">{_fmt(parcial, 4)}</td>'
                     f'</tr>'
                 )
             rows.append(
                 f'<tr style="background:white;border-top:1pt solid {SLATE_700}">'
-                f'<td colspan="6" class="r" style="font-weight:700;color:{od}">Total acero (kg)</td>'
+                f'<td colspan="7" class="r" style="font-weight:700;color:{od}">Total acero (kg)</td>'
                 f'<td class="r" style="font-weight:700;color:{od}">{_fmt(total_kg, 4)}</td>'
                 f'</tr>'
             )
@@ -1770,10 +1787,13 @@ def _html_metrados(pid: int, proy: dict, items: list) -> str:
             data_table = (
                 '<table class="data" width="100%">'
                 '<thead><tr>'
-                '<th width="25%">Descripción</th>'
-                '<th width="11%" align="center">Ø</th>'
-                '<th width="12%" align="right">Veces</th>'
-                '<th width="12%" align="right">N° elem.</th>'
+                # N° estr. (n_estructuras) faltaba y el parcial no cuadraba
+                # con las columnas impresas (caza de bugs 3.2.8).
+                '<th width="21%">Descripción</th>'
+                '<th width="9%" align="center">Ø</th>'
+                '<th width="10%" align="right">N° estr.</th>'
+                '<th width="10%" align="right">Veces</th>'
+                '<th width="10%" align="right">N° elem.</th>'
                 '<th width="13%" align="right">Longitud</th>'
                 '<th width="12%" align="right">kg/m</th>'
                 '<th width="15%" align="right">Parcial</th>'

@@ -2134,20 +2134,23 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
     ws.print_options.gridLines = False
     ws.print_options.gridLinesSet = True
 
-    N = 7  # Descripción · Ø · Veces · N° elem. · Longitud · kg/m · Parcial
+    # N° estr. (n_estructuras) faltaba y el parcial no cuadraba con las
+    # columnas (caza de bugs 3.2.8); va tras el Ø, como en la planilla.
+    N = 8  # Descripción · Ø · N° estr. · Veces · N° elem. · Longitud · kg/m · Parcial
     ws.column_dimensions['A'].width = 28  # Descripción
     ws.column_dimensions['B'].width = 8   # Ø
-    ws.column_dimensions['C'].width = 9   # Veces
-    ws.column_dimensions['D'].width = 9   # N° elem.
-    ws.column_dimensions['E'].width = 11  # Longitud
-    ws.column_dimensions['F'].width = 10  # kg/m
-    ws.column_dimensions['G'].width = 13  # Parcial
+    ws.column_dimensions['C'].width = 9   # N° estr.
+    ws.column_dimensions['D'].width = 9   # Veces
+    ws.column_dimensions['E'].width = 9   # N° elem.
+    ws.column_dimensions['F'].width = 11  # Longitud
+    ws.column_dimensions['G'].width = 10  # kg/m
+    ws.column_dimensions['H'].width = 13  # Parcial
 
     # ── Encabezado 3 zonas + nombre proyecto en row 2 centro ────────────────
-    # cols_partition=(1, 5) → Left=A (28) · Center=B-E (37) · Right=F-G (23).
+    # cols_partition=(1, 6) → Left=A (28) · Center=B-F (46) · Right=G-H (23).
     # Col A "Descripción" ya es ancha (28) → suficiente para "ingePresupuestos".
     r = _xlsx_header_pdf_style(ws, proyecto, 'Hoja de Metrados de Acero', N,
-                                  cols_partition=(1, 5))
+                                  cols_partition=(1, 6))
 
     # ── Título h2 ───────────────────────────────────────────────────────────
     from utils.theme import accent_reportes
@@ -2197,6 +2200,7 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
 
         # ── Cabecera de columnas (border-bottom slate-300 thin) ─────────────
         hdrs = [('Descripción', 'left'), ('Ø', 'center'),
+                ('N° estr.', 'right'),
                 ('Veces', 'right'), ('N° elem.', 'right'),
                 ('Longitud', 'right'), ('kg/m', 'right'),
                 ('Parcial', 'right')]
@@ -2218,8 +2222,9 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
                                        wrap_text=True)
             c_dia = ws.cell(r, 2, det.get('diametro') or ''); c_dia.font = num_font
             c_dia.alignment = Alignment(horizontal='center', vertical='top')
-            # Veces (n_veces), N° elem. (n_elementos)
-            for col, key in [(3, 'n_veces'), (4, 'n_elementos')]:
+            # N° estr. (n_estructuras), Veces (n_veces), N° elem. (n_elementos):
+            # vacío solo sin dato, como en la planilla.
+            for col, key in [(3, 'n_estructuras'), (4, 'n_veces'), (5, 'n_elementos')]:
                 v = det.get(key)
                 if v is not None:
                     cn = ws.cell(r, col, v); cn.font = num_font
@@ -2227,17 +2232,17 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
                     cn.alignment = Alignment(horizontal='right', vertical='top')
             # Longitud
             if det.get('longitud') is not None:
-                cn = ws.cell(r, 5, det['longitud']); cn.font = num_font
+                cn = ws.cell(r, 6, det['longitud']); cn.font = num_font
                 cn.number_format = fmt_4
                 cn.alignment = Alignment(horizontal='right', vertical='top')
             # kg/m
             if det.get('kg_ml'):
-                cn = ws.cell(r, 6, det['kg_ml']); cn.font = num_font
+                cn = ws.cell(r, 7, det['kg_ml']); cn.font = num_font
                 cn.number_format = fmt_4
                 cn.alignment = Alignment(horizontal='right', vertical='top')
             # Parcial
             parcial = det.get('parcial') or 0
-            c_p = ws.cell(r, 7, parcial); c_p.font = num_font
+            c_p = ws.cell(r, 8, parcial); c_p.font = num_font
             c_p.number_format = fmt_4
             c_p.alignment = Alignment(horizontal='right', vertical='top')
             ws.row_dimensions[r].height = max(16, _alto_fila(
@@ -2245,11 +2250,11 @@ def _hoja_acero_metrados(wb, proyecto_id, sub=None):
             r += 1
 
         # ── Total kg — bold slate-900, SIN bordes ───────────────────────────
-        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
         c_tl = ws.cell(r, 1, 'Total acero (kg)')
         c_tl.font = Font(name='Inter', bold=True, size=11, color='1F2A38')
         c_tl.alignment = Alignment(horizontal='right', vertical='center')
-        c_tv = ws.cell(r, 7, detalles_tot)
+        c_tv = ws.cell(r, 8, detalles_tot)
         c_tv.font = Font(name='Inter', bold=True, size=11, color='1F2A38')
         c_tv.number_format = fmt_4
         c_tv.alignment = Alignment(horizontal='right', vertical='center')
