@@ -989,6 +989,22 @@ class MetradosView(QWidget):
                        # celdas editables: sin miles no hay punto ambiguo
                        miles=separadores(self._proy.get('moneda', ''))[1] == '.')
 
+    def _fmt_dim(self, v) -> str:
+        """Dimensión editable (N°Est … Alto). Vacía solo si no hay dato: un 0
+        se ve, porque anula el parcial y no es lo mismo que una celda vacía
+        (que no multiplica). Y no se redondea a los decimales de metrado: al
+        editar una celda se relee la fila entera, y una dimensión mostrada
+        redondeada (0.125 → «0.13») se guardaba así y cambiaba el metrado."""
+        if v is None or v == '':
+            return ""
+        v = float(v)
+        dec = get_decimales_metrado()
+        while dec < 10 and round(v, dec) != v:
+            dec += 1
+        return fmt_doc(v, dec, moneda=self._proy.get('moneda', ''),
+                       # celdas editables: sin miles no hay punto ambiguo
+                       miles=separadores(self._proy.get('moneda', ''))[1] == '.')
+
     def _add_dim_row(self, n: int, f: dict, partida_id: int):
         tbl = self.tbl
         row = tbl.rowCount()
@@ -1019,12 +1035,12 @@ class MetradosView(QWidget):
         it_u.setFlags(ro_flag)
         tbl.setItem(row, 2, it_u)
 
-        # N°Est, N°Elem, Área, Largo, Ancho, Alto (editables) — siempre 2 dec.
+        # N°Est, N°Elem, Área, Largo, Ancho, Alto (editables) — ver _fmt_dim.
         for c, key in [
             (3, 'n_estructuras'), (4, 'n_elementos'), (5, 'area'),
             (6, 'largo'), (7, 'ancho'), (8, 'alto'),
         ]:
-            it = QTableWidgetItem(self._fmt2(f.get(key)))
+            it = QTableWidgetItem(self._fmt_dim(f.get(key)))
             it.setFlags(ed_flag)
             it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             tbl.setItem(row, c, it)
@@ -1103,8 +1119,8 @@ class MetradosView(QWidget):
             parcial *= d
         parcial = _rn(parcial, dec) if dims else 0.0
 
-        # Actualizar parcial + reformatear dimensiones a 2 decimales (sin
-        # re-disparar itemChanged).
+        # Actualizar parcial + reformatear las dimensiones (sin re-disparar
+        # itemChanged).
         self._loading = True
         it_p = tbl.item(row, 9)
         if it_p:
@@ -1113,7 +1129,7 @@ class MetradosView(QWidget):
                        (6, largo), (7, ancho), (8, alto)]:
             cell = tbl.item(row, c)
             if cell is not None:
-                cell.setText(self._fmt2(val))
+                cell.setText(self._fmt_dim(val))
         self._loading = False
 
         # Persistir fila ↔ DB

@@ -89,6 +89,12 @@ _MET_CLIPBOARD: list = []
 _ACERO_CLIPBOARD: list = []
 
 
+def _txt_dim(v) -> str:
+    """Dimensión de la planilla para su celda: vacía si no hay dato y el
+    número tal cual si lo hay, también el 0."""
+    return '' if v is None else str(v)
+
+
 def _norm_lead_zero(t: str) -> str:
     """Completa el cero a la izquierda en decimales: «.1»→«0.1», «-.5»→«-0.5»
     (también con coma). Devuelve el texto igual si no aplica."""
@@ -6183,6 +6189,17 @@ class ProyectoView(QWidget):
         self._btn_acu_vinculo.hide()
         self.inp_rend.setText("")
         self.lbl_rend_unidad.setText("")
+        # La especificación también es de la partida: sin partida el editor
+        # queda vacío. Antes seguía mostrando la anterior (al elegir un
+        # título, borrar la partida o cambiar de sub-presupuesto) y lo que se
+        # escribía ahí no se guardaba en ninguna parte.
+        if hasattr(self, 'txt_spec'):
+            self.txt_spec.blockSignals(True)
+            self.txt_spec.clear()
+            self.txt_spec.blockSignals(False)
+            self._spec_modificada = False
+            self.lbl_spec_titulo.setText(tr("Especificaciones técnicas"))
+            self.lbl_spec_estado.setText("")
 
     def cargar_acu(self, part_id: int):
         self._partida_actual_id = part_id
@@ -7231,14 +7248,12 @@ class ProyectoView(QWidget):
             self.tbl_met.insertRow(r)
             self.tbl_met.setRowHeight(r, 24)
 
+            # Vacío solo si no hay dato: un 0 anula el parcial y debe verse,
+            # o el siguiente guardado de la planilla lo leía como «sin dato».
             vals = [
                 row['descripcion'] or '',
-                str(row['n_estructuras'] or ''),
-                str(row['n_elementos'] or ''),
-                str(row['area'] or ''),
-                str(row['largo'] or ''),
-                str(row['ancho'] or ''),
-                str(row['alto'] or ''),
+                *(_txt_dim(row[k]) for k in ('n_estructuras', 'n_elementos',
+                                             'area', 'largo', 'ancho', 'alto')),
                 fmt_doc(row['parcial'] or 0, dec, moneda=self._moneda),
             ]
             for c, v in enumerate(vals):
@@ -10238,8 +10253,12 @@ class ProyectoView(QWidget):
             tw.setText(3, fmt_doc(total_kg, dec, moneda=self._moneda))
             tw.setData(3, Qt.UserRole, True)
             pu = parse_num(tw.text(4), self._moneda, mostrado=True)
-            parcial_tree = parcial_wysiwyg(total_kg, pu, dec)
-            tw.setText(5, fmt(parcial_tree, self._moneda, dec))
+            # El parcial es un MONTO: decimales de presupuesto y sin símbolo,
+            # como lo pinta `recargar_partidas` (con los de metrado y `fmt`
+            # salía «S/ 801.0» con 0 decimales de metrado).
+            dec_p = get_decimales_ppto()
+            parcial_tree = parcial_wysiwyg(total_kg, pu, dec_p)
+            tw.setText(5, fmt_num(parcial_tree, self._moneda, dec_p))
             tw.setData(5, Qt.UserRole, float(parcial_tree))
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
@@ -10284,6 +10303,9 @@ class ProyectoView(QWidget):
             self.tbl_acero.removeRow(r)
         self._acero_actualizar_numeros()
         self._acero_loading = False
+        if not self._acero_tiene_datos():
+            self._planilla_vaciada()
+            return
         self._acero_guardar_silencioso()
 
     def _acero_pegar(self):
@@ -10305,6 +10327,9 @@ class ProyectoView(QWidget):
             self.tbl_acero.removeRow(r)
         self._acero_actualizar_numeros()
         self._acero_loading = False
+        if not self._acero_tiene_datos():
+            self._planilla_vaciada()
+            return
         if self.tbl_acero.rowCount() == 0:
             self._acero_nueva_fila_vacia()
         self._acero_guardar_silencioso()
@@ -10485,6 +10510,8 @@ class ProyectoView(QWidget):
                 tbl.removeRow(r)
                 self._acero_actualizar_numeros()
                 self._acero_actualizar_total()
+                if not self._acero_tiene_datos():
+                    self._planilla_vaciada()
                 return
 
     def _acero_actualizar_numeros(self):
@@ -10693,6 +10720,9 @@ class ProyectoView(QWidget):
         for r in rows:
             self.tbl_met.removeRow(r)
         self._met_loading = False
+        if not self._met_tiene_datos():
+            self._planilla_vaciada()
+            return
         self._metrado_guardar_silencioso()
 
     def _met_pegar(self):
@@ -10741,10 +10771,44 @@ class ProyectoView(QWidget):
         for r in rows:
             self.tbl_met.removeRow(r)
         self._met_loading = False
+        if not self._met_tiene_datos():
+            self._planilla_vaciada()
+            return
         # Asegurar que quede al menos una fila vacía
         if self.tbl_met.rowCount() == 0:
             self._metrado_nueva_fila()
         self._metrado_guardar_silencioso()
+
+    def _planilla_vaciada(self):
+        """Se quitaron TODAS las filas de la planilla (metrados o acero). El
+        guardado silencioso no escribe una tabla vacía (la protege de borrar
+        lo que no llegó a cargarse), así que las filas seguían en la BD, el
+        metrado no cambiaba y al volver a la partida reaparecían. Aquí se
+        borran de verdad, como en la Hoja de Metrados: planilla vacía y
+        metrado 0."""
+        pid = self._met_panel_pid
+        if pid is None or not self._ed_presupuesto:
+            return
+        conn = get_db()
+        try:
+            conn.execute("DELETE FROM metrados_detalle WHERE partida_id=?", (pid,))
+            conn.execute("DELETE FROM acero_detalle WHERE partida_id=?", (pid,))
+            conn.execute("UPDATE partidas SET metrado=0 WHERE id=?", (pid,))
+            conn.commit()
+        finally:
+            conn.close()
+        self._con_planilla.discard(pid)
+        if self._met_modo == 'acero':
+            self._acero_loading = True
+            self.tbl_acero.setRowCount(0)
+            self._acero_loading = False
+            self._acero_nueva_fila_vacia()
+        else:
+            self.tbl_met.setRowCount(0)
+            self._metrado_nueva_fila()
+        self.lbl_met_total.setText(
+            fmt_doc(0, get_decimales_metrado(), moneda=self._moneda))
+        self.recargar_partidas()
 
     def _met_menu_contextual(self, pos):
         from PySide6.QtWidgets import QMenu
@@ -11012,8 +11076,12 @@ class ProyectoView(QWidget):
             tw.setText(3, fmt_doc(total, dec, moneda=self._moneda))
             tw.setData(3, Qt.UserRole, True)   # ✓ planilla
             pu = parse_num(tw.text(4), self._moneda, mostrado=True)
-            parcial_tree = parcial_wysiwyg(total, pu, dec)
-            tw.setText(5, fmt(parcial_tree, self._moneda, dec))
+            # El parcial es un MONTO: decimales de presupuesto y sin símbolo,
+            # como lo pinta `recargar_partidas` (con los de metrado y `fmt`
+            # salía «S/ 801.0» con 0 decimales de metrado).
+            dec_p = get_decimales_ppto()
+            parcial_tree = parcial_wysiwyg(total, pu, dec_p)
+            tw.setText(5, fmt_num(parcial_tree, self._moneda, dec_p))
             tw.setData(5, Qt.UserRole, float(parcial_tree))
         self.tree.blockSignals(False)
         self._calcular_totales_titulos(self.tree.invisibleRootItem())
@@ -11221,6 +11289,10 @@ class ProyectoView(QWidget):
         self.btn_spec_fichas.setText(f"📎 {n}" if n else "📎")
 
     def _ia_generar_spec(self):
+        # La IA escribe la especificación en la BD: en «Aprobado» o «En
+        # ejecución» (specs de solo lectura) la sobrescribía igual.
+        if not self._require_editable(N_('generar especificaciones'), 'specs'):
+            return
         if self._partida_actual_id is None:
             QMessageBox.information(self, tr("Generar spec"), tr("Seleccione una partida primero."))
             return
@@ -11251,6 +11323,8 @@ class ProyectoView(QWidget):
                 self._actualizar_indicador_spec(self._partida_actual_id, True)
 
     def _ia_generar_todo(self, omitir_existentes: bool = True):
+        if not self._require_editable(N_('generar especificaciones'), 'specs'):
+            return
         nombre = self._proy.get('nombre', '')
         dlg = _DialogIATodo(self, self.pid, nombre,
                             omitir_existentes=omitir_existentes)
@@ -13358,6 +13432,8 @@ class ProyectoView(QWidget):
         self.lbl_cd.show()
 
     def _on_sub_ppto_cambiado(self, sub_id):
+        if self._spec_modificada and self._partida_actual_id:
+            self._guardar_spec()
         self._sub_ppto_id = sub_id
         self._acu_en_blanco()
         self._cargar_sub_pptos()   # redibuja tabs con nuevo activo
@@ -14282,7 +14358,15 @@ class _WorkerEspecsTodo(QThread):
                     self.progreso.emit(i + 1, total, f"[omitida]  {desc}")
                     continue
                 self.progreso.emit(i + 1, total, desc)
-                texto, _err = generar_spec_partida(p['id'])
+                texto, err = generar_spec_partida(p['id'])
+                if err:
+                    # Sin clave, con la clave rechazada o sin red, fallaba
+                    # partida por partida (0,4 s cada una: minutos en un
+                    # proyecto grande) y terminaba en verde con «0
+                    # especificaciones guardadas». Se detiene y lo dice;
+                    # «Reintentar» con «Omitir…» sigue donde quedó.
+                    self.terminado.emit(guardadas, err)
+                    return
                 if texto:
                     guardadas += 1
                 time.sleep(0.4)   # evitar rate-limit
