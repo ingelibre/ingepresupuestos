@@ -9889,7 +9889,7 @@ class ProyectoView(QWidget):
             # grupo, la que queda conserva la clave y el menú ofrecía
             # «Desvincular ACU» para una partida que no comparte nada.
             return bool(conn.execute(
-                "SELECT 1 FROM partidas p WHERE p.id IN ({}) AND p.acu_vinculo"
+                "SELECT 1 FROM partidas_ppto p WHERE p.id IN ({}) AND p.acu_vinculo"
                 " IS NOT NULL AND EXISTS (SELECT 1 FROM partidas_ppto o"
                 " WHERE o.proyecto_id=p.proyecto_id AND o.acu_vinculo=p.acu_vinculo"
                 " AND o.id<>p.id AND o.es_titulo=0)"
