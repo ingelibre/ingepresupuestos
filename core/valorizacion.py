@@ -73,7 +73,11 @@ def cerrar_valorizacion(val_id: int):
 
 
 def reabrir_valorizacion(val_id: int):
+    """Reabre la valorización y recoge lo que el cuaderno registró en su
+    período mientras estuvo cerrada (cerrada no se sincroniza)."""
     obra_crud.set_estado('valorizaciones', val_id, abierto=True)
+    from core import parte_diario
+    parte_diario.sincronizar_valorizacion(val_id)
 
 
 def set_periodo(val_id: int, periodo_desde: str, periodo_hasta: str) -> bool:

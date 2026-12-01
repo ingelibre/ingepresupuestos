@@ -29,7 +29,15 @@ def _sincronizar_val(conn, val):
     """Recalcula el ``metrado_periodo`` de las partidas de una valorización a
     partir de los partes diarios cuya fecha cae en su período. Usa la conexión
     abierta (no hace commit). Las partidas con partes quedan ``origen='diario'``;
-    las que dejaron de tener partes vuelven a ``'manual'`` (conservan su valor)."""
+    las que dejaron de tener partes (se borró el parte, su metrado del día
+    quedó en 0 o el período ya no lo cubre) vuelven a 0 y a ``'manual'``:
+    antes conservaban el metrado de un parte que ya no estaba, y ese metrado
+    se contaba dos veces si otro período lo recogía.
+
+    Una valorización CERRADA no se toca: está congelada. Al reabrirla se
+    vuelve a sincronizar (`valorizacion.reabrir_valorizacion`)."""
+    if val['estado'] == 'cerrada':
+        return
     desde = val['periodo_desde'] or ''
     hasta = val['periodo_hasta'] or ''
     if not desde or not hasta:
@@ -53,7 +61,7 @@ def _sincronizar_val(conn, val):
             "metrado_periodo=excluded.metrado_periodo, origen='diario'",
             (val['id'], r['pid'], float(r['m'] or 0))
         )
-    # Las que eran 'diario' y ya no tienen partes → vuelven a 'manual'.
+    # Las que eran 'diario' y ya no tienen partes → 0 y 'manual'.
     diarios = conn.execute(
         "SELECT partida_id FROM valorizacion_detalle "
         "WHERE valorizacion_id=? AND origen='diario'", (val['id'],)
@@ -61,7 +69,7 @@ def _sincronizar_val(conn, val):
     for d in diarios:
         if d['partida_id'] not in con_partes:
             conn.execute(
-                "UPDATE valorizacion_detalle SET origen='manual' "
+                "UPDATE valorizacion_detalle SET metrado_periodo=0, origen='manual' "
                 "WHERE valorizacion_id=? AND partida_id=?",
                 (val['id'], d['partida_id']))
 
