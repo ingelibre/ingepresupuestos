@@ -414,7 +414,7 @@ QToolTip {
     border-radius: 6px;
     padding: 5px 10px;
     font-size: 11px;
-    font-family: "Ubuntu Sans", "Ubuntu", sans-serif;
+    font-family: "Ubuntu Sans", "Ubuntu", "Inter", sans-serif;
 }
 
 /* ── QProgressBar ─────────────────────────────────────────────────────────── */

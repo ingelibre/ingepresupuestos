@@ -846,7 +846,9 @@ class CalendarioView(QWidget):
             it.setData(Qt.UserRole, ev['pid'])
             it.setData(Qt.UserRole + 1, ev['inicio'])
             it.setForeground(QColor(SLATE_700))
-            it.setFont(QFont("Ubuntu Sans", 9))
+            _f = QFont(); _f.setFamilies(["Ubuntu Sans", "Ubuntu", "Inter"])
+            _f.setPointSize(9)
+            it.setFont(_f)
             # Dot coloreado como icono
             pix = QPixmap(10, 10)
             pix.fill(Qt.transparent)

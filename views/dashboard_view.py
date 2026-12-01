@@ -41,7 +41,11 @@ class _NameLabel(QWidget):
         self._texto     = texto
         self._max_lines = max_lines
         self._color     = QColor(color)
-        self._font      = QFont("Ubuntu Sans", font_size)
+        # Sin Ubuntu Sans (Windows, macOS, otras distros) cae a Inter, que
+        # la app registra al arrancar; no a la genérica del sistema.
+        self._font      = QFont()
+        self._font.setFamilies(["Ubuntu Sans", "Ubuntu", "Inter"])
+        self._font.setPointSize(font_size)
         self._font.setWeight(QFont.Normal)
 
         fm = QFontMetrics(self._font)

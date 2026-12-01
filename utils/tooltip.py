@@ -70,7 +70,7 @@ class _TipWindow(QLabel):
                 color: #273445;
                 border: none;
                 padding: 6px 12px;
-                font-family: "Ubuntu Sans", "Ubuntu", sans-serif;
+                font-family: "Ubuntu Sans", "Ubuntu", "Inter", sans-serif;
                 font-size: 11px;
             }
         """)
