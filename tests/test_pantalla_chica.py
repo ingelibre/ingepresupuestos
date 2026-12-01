@@ -227,3 +227,29 @@ def test_una_descripcion_corta_no_lleva_puntos_suspensivos():
     assert not lbl.recortado()
     assert lbl.texto_visible() == "Recursos consolidados."
     assert lbl.toolTip() == ''
+
+
+# ── 4. Pestaña del proyecto ──────────────────────────────────────────────────
+
+def test_el_nombre_largo_en_la_pestana_del_proyecto_termina_en_puntos():
+    from views.proyecto_view import _LabelElidido
+    largo = ("Ampliación del Centro de Salud Ñaña — módulo de emergencias y "
+             "consultorios externos")
+    c = d.get_db()
+    previo = c.execute("SELECT nombre FROM proyectos WHERE id=?", (PID,)).fetchone()[0]
+    c.execute("UPDATE proyectos SET nombre=? WHERE id=?", (largo, PID))
+    c.commit()
+    try:
+        v = _vista(1366, 728)
+    finally:
+        c.execute("UPDATE proyectos SET nombre=? WHERE id=?", (previo, PID))
+        c.commit()
+        c.close()
+    lbls = [w for w in v._tabs_proy_frame.findChildren(_LabelElidido)
+            if w.text() == largo]
+    assert lbls
+    lbl = lbls[0]
+    visible = super(_LabelElidido, lbl).text()
+    assert visible.endswith('…') and len(visible) < len(largo)
+    assert lbl.fontMetrics().horizontalAdvance(visible) <= lbl.width()
+    assert lbl.toolTip() == largo

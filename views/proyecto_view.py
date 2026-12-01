@@ -12781,13 +12781,13 @@ class ProyectoView(QWidget):
         th.setContentsMargins(10, 0, 4, 0)
         th.setSpacing(4)
 
-        lbl = QLabel(nombre)
+        # Elidido con «…» y el nombre entero en el tooltip: un QLabel lo
+        # cortaba a media letra («Ampliación del Centro de Salud Ña|»).
+        lbl = _LabelElidido(nombre)
         lbl.setStyleSheet(
             f"color:{'white' if activo else '#95A3AB'}; font-size:11px;"
             f" font-weight:{'700' if activo else '400'}; border:none; background:transparent;"
         )
-        lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        lbl.setMinimumWidth(0)
         th.addWidget(lbl, stretch=1)
 
         btn_x = QPushButton("×")
