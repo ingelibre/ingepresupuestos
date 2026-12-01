@@ -2190,6 +2190,28 @@ def _cargar_cronograma_data(pid: int) -> tuple[dict, dict, dict]:
     return {r['partida_id']: dict(r) for r in rows}
 
 
+def _cpm_reporte(pid: int, proy: dict, cron: dict, plazo: int) -> dict:
+    """El CPM de la pantalla para los reportes: `{partida_id: {ES, EF…}}`.
+
+    Corre sobre TODAS las partidas del proyecto en el orden del Gantt
+    (`partidas_ops.partidas_en_orden`), no sobre los `items` del reporte: las
+    predecesoras se escriben con el «#» de fila, que solo existe en esa
+    numeración (agrupada por sub-presupuesto). Con otra lista —la de
+    `calcular_totales`, o un extracto— cada «#» apuntaba a otra partida.
+    `{}` si algo falla: el reporte cae al `inicio_dia` guardado."""
+    from core.cronograma import cpm
+    from core.partidas_ops import partidas_en_orden
+    try:
+        conn = get_db()
+        try:
+            partidas = partidas_en_orden(conn, pid)
+        finally:
+            conn.close()
+        return cpm(cron, partidas, plazo, _non_working_set_for(proy, plazo + 365))
+    except Exception:                                   # noqa: BLE001
+        return {}
+
+
 #: Hueco ante cada monto de los cronogramas por período (issue #49).
 #: QTextDocument solo aplica el `padding` de celda escrito en px: el
 #: «padding:5pt 6pt» de esas tablas no hace nada, y con montos grandes cada
@@ -2299,12 +2321,7 @@ def _html_cronograma_valorizado(pid: int, proy: dict, items: list, *,
 
     # Correr CPM como en la UI — usa las predecesoras + saltos por feriados
     # para calcular la fecha real de cada partida (no la "inicio_dia" cruda).
-    partidas_list = [entry['partida'] for entry in items]
-    non_working = _non_working_set_for(proy, plazo + 365)
-    try:
-        tasks_cpm = cpm(cron, partidas_list, plazo, non_working)
-    except Exception:
-        tasks_cpm = {}
+    tasks_cpm = _cpm_reporte(pid, proy, cron, plazo)
     max_ef = max((t['EF'] for t in tasks_cpm.values() if t.get('EF', 0) > 0),
                   default=plazo)
     ventanas = ventanas_periodos(proy, max(max_ef, plazo), period_days)
@@ -2770,7 +2787,13 @@ def _html_cronograma_curva_s(pid: int, proy: dict, items: list, *,
 
     period_days = 7 if escala == 'semana' else 30
     label = 'Semana' if escala == 'semana' else 'Mes'
-    ventanas = ventanas_periodos(proy, plazo, period_days)
+    # Fechas del CPM, como la pantalla: con el `inicio_dia` guardado se
+    # ignoraban las predecesoras, y con ventanas hasta el plazo lo programado
+    # después se perdía (la curva no llegaba al 100 %).
+    tasks_cpm = _cpm_reporte(pid, proy, cron, plazo)
+    max_ef = max((t['EF'] for t in tasks_cpm.values() if t.get('EF', 0) > 0),
+                 default=plazo)
+    ventanas = ventanas_periodos(proy, max(max_ef, plazo), period_days)
     n_periods = len(ventanas)
 
     totales_periodo = [0.0] * n_periods
@@ -2783,7 +2806,7 @@ def _html_cronograma_curva_s(pid: int, proy: dict, items: list, *,
         cd_total += parcial
         c = cron.get(p['id'], {})
         dur = c.get('duracion') or 0
-        ini = c.get('inicio_dia') or 1
+        ini = tasks_cpm.get(p['id'], {}).get('ES') or c.get('inicio_dia') or 1
         segs = c.get('segmentos') or ''
         if dur > 0 and parcial > 0:
             distrib = distribuir_ventanas(segs, ini, dur, parcial, ventanas)
@@ -2876,12 +2899,7 @@ def _html_cronograma_adquisiciones_v2(pid: int, proy: dict, items: list, *,
     label_plural = 'semanas' if escala == 'semana' else 'meses'
 
     # CPM (mismo cálculo que la UI)
-    partidas_list = [entry['partida'] for entry in items]
-    non_working = _non_working_set_for(proy, plazo + 365)
-    try:
-        tasks_cpm = cpm(cron, partidas_list, plazo, non_working)
-    except Exception:
-        tasks_cpm = {}
+    tasks_cpm = _cpm_reporte(pid, proy, cron, plazo)
     max_ef = max((t['EF'] for t in tasks_cpm.values() if t.get('EF', 0) > 0),
                   default=plazo)
     ventanas = ventanas_periodos(proy, max(max_ef, plazo), period_days)
@@ -3441,6 +3459,17 @@ def _html_cronograma(pid: int, proy: dict, items: list) -> str:
     ).fetchall()
     conn.close()
     cron = {r['partida_id']: dict(r) for r in rows_cron}
+    # Inicio y fin del CPM (predecesoras, domingos y feriados), los mismos de
+    # la pantalla; el `inicio_dia` guardado es solo la restricción «no antes».
+    tasks_cpm = _cpm_reporte(pid, proy, cron, plazo)
+
+    def _ini_fin(pid_p, c):
+        t = tasks_cpm.get(pid_p) or {}
+        if (t.get('EF') or 0) > 0:
+            return t['ES'], t['EF']
+        ini = c.get('inicio_dia') or 1
+        dur = c.get('duracion') or 0
+        return ini, (ini + dur - 1 if dur else ini)
 
     parts = ['<h2>Cronograma de Obra</h2>']
 
@@ -3477,8 +3506,8 @@ def _html_cronograma(pid: int, proy: dict, items: list) -> str:
     for entry in items:
         p = entry['partida']
         c = cron.get(p['id'])
-        if c:
-            fin = (c.get('inicio_dia') or 1) + (c.get('duracion') or 0) - 1
+        if c and not p.get('es_titulo'):
+            fin = _ini_fin(p['id'], c)[1]
             if fin > max_dia:
                 max_dia = fin
     max_dia = max(max_dia, 1)
@@ -3489,8 +3518,7 @@ def _html_cronograma(pid: int, proy: dict, items: list) -> str:
         p = entry['partida']
         c = cron.get(p['id'], {})
         dur = c.get('duracion') or 0
-        ini = c.get('inicio_dia') or 1
-        fin = ini + dur - 1 if dur else ini
+        ini, fin = _ini_fin(p['id'], c)
         pred = c.get('predecesoras') or ''
         es_hito = c.get('es_hito') or 0
         es_titulo = bool(p.get('es_titulo'))
@@ -3511,7 +3539,7 @@ def _html_cronograma(pid: int, proy: dict, items: list) -> str:
                 width_pct = max(0.8, 100 / max_dia)   # ~1 día visual
             else:
                 offset_pct = max(0, (ini - 1) / max_dia * 100)
-                width_pct  = max(1, dur / max_dia * 100)
+                width_pct  = max(1, (fin - ini + 1) / max_dia * 100)
             # Truncar para que no exceda
             if offset_pct + width_pct > 100:
                 width_pct = 100 - offset_pct
