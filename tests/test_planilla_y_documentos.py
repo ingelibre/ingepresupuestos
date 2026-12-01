@@ -245,3 +245,41 @@ def test_word_de_especificaciones_numera_las_listas_y_conserva_las_tablas(tmp_pa
     assert [[c.text for c in f.cells] for f in doc.tables[0].rows] == [
         ['Concreto', '210 kg/cm²'], ['Acero', '4200']]
     assert 'Concreto' not in textos and 'Fin' in textos
+
+
+# ── Fórmula polinómica ───────────────────────────────────────────────────────
+
+def test_formulas_cubren_el_principal_sin_contar_dos_veces_un_sub():
+    """En «Fórmulas…» solo se podían marcar los subpresupuestos, no el
+    principal. Una fórmula para el principal tenía que quedar «toda la obra»
+    y contaba otra vez el sub de la otra fórmula: en el 397 el reporte daba
+    un costo directo total de 600 349,43 para una obra de 446 508,32, y el
+    reajuste de EQUIPAMIENTO salía dos veces."""
+    from PySide6.QtCore import Qt
+    from core import formula_polinomica as fp
+    from views.formula_view import FormulasDialog
+    pid = 397
+    _sql("UPDATE proyectos SET modalidad='Contrata', estado='elaboracion'"
+         " WHERE id=?", pid)
+    f1 = fp.formula_por_defecto(pid)
+    f2 = fp.crear_formula(pid, 'Equipamiento')
+    dlg = FormulasDialog(pid)
+    _VIVAS.append(dlg)
+
+    def marcar(fila_formula, nombre):
+        dlg.lst.setCurrentRow(fila_formula)
+        it = next(dlg.lst_subs.item(i) for i in range(dlg.lst_subs.count())
+                  if dlg.lst_subs.item(i).text() == nombre)
+        it.setCheckState(Qt.Checked)
+
+    dlg.lst.setCurrentRow(0)
+    partes = [dlg.lst_subs.item(i).text() for i in range(dlg.lst_subs.count())]
+    assert partes[1:] == ['EQUIPAMIENTO'] and len(partes) == 2
+    marcar(0, partes[0])
+    marcar(1, 'EQUIPAMIENTO')
+    cubre = {f['id']: [s['id'] for s in f['subpresupuestos']]
+             for f in fp.listar_formulas(pid)}
+    assert cubre[f1] == [None] and cubre[f2] == [6]
+    cd = d.calcular_totales(pid)[1]['cd']
+    cds = [fp.incidencias_por_iu(pid, formula_id=f)['cd'] for f in (f1, f2)]
+    assert sum(cds) == pytest.approx(cd, abs=0.05)
