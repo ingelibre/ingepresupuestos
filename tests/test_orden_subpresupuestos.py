@@ -62,3 +62,34 @@ def test_el_pdf_del_presupuesto_no_mezcla_los_subs(tmp_path):
     # Principal (54.03), no pegada a la del Principal al principio.
     a1 = texto.find('CTIVIDAD 1')          # la 1.ª letra va en otro trazo
     assert a1 > texto.find('54.03') > 0, (a1, texto.find('54.03'))
+
+
+def test_el_excel_de_acu_y_metrados_no_mezcla_los_subs():
+    """Las hojas de ACU y de metrados del Excel tenían su propio
+    `ORDER BY item`: los «01.01» de los tres subs salían seguidos."""
+    import io
+    import re
+    import openpyxl
+    from core import exporter as x
+
+    def codigos(datos):
+        datos = datos.getvalue() if hasattr(datos, 'getvalue') else datos
+        wb = openpyxl.load_workbook(io.BytesIO(datos))
+        out = []
+        for ws in wb.worksheets:
+            for fila in ws.iter_rows(values_only=True):
+                for v in fila:
+                    m = re.match(r'^(\d\d(?:\.\d\d)+)\s+[A-ZÁÉÍÓÚÑ]', str(v or ''))
+                    if m:
+                        out.append(m.group(1))
+                        break
+        return out
+
+    for nombre in ('acus', 'metrados'):
+        r = getattr(x, 'exportar_' + nombre)(PID)
+        cods = codigos(r[0] if isinstance(r, tuple) else r)
+        assert cods, nombre
+        # Agrupado por sub = el código vuelve a empezar como mucho 2 veces
+        # (al pasar a ACTIVIDAD 1 y a ACTIVIDAD 2) por hoja.
+        vueltas = sum(1 for a, b in zip(cods, cods[1:]) if b <= a)
+        assert vueltas <= 4, (nombre, vueltas)
