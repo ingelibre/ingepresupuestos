@@ -220,16 +220,19 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
     # 2) Agregar títulos (subtotal de las partidas cuyo ítem cuelga del título).
     # Solo las del MISMO sub-presupuesto: cada uno numera desde «01» y el
     # título «01» del Principal sumaba también los «01.xx» de los demás.
-    def _subtotal(titulo, campo: str) -> float:
+    hojas = [(p['sub_presupuesto_id'], p['item'] or '', calc[p['id']])
+             for p in partidas if not p['es_titulo']]
+    _CAMPOS = ('base_val', 'ant_val', 'act_val', 'acu_val')
+
+    def _subtotales(titulo) -> dict:
         prefijo = titulo['item'] or ''
+        hijo = prefijo + '.'
         sub = titulo['sub_presupuesto_id']
-        tot = 0.0
-        for p in partidas:
-            if p['es_titulo'] or p['sub_presupuesto_id'] != sub:
-                continue
-            it = p['item'] or ''
-            if it == prefijo or it.startswith(prefijo + '.'):
-                tot += calc[p['id']][campo]
+        tot = dict.fromkeys(_CAMPOS, 0.0)
+        for s_id, it, c in hojas:
+            if s_id == sub and (it == prefijo or it.startswith(hijo)):
+                for k in _CAMPOS:
+                    tot[k] += c[k]
         return tot
 
     filas: list[dict] = []
@@ -244,12 +247,13 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
             'sub_presupuesto_id': p['sub_presupuesto_id'],
         }
         if p['es_titulo']:
-            base_val = _subtotal(p, 'base_val')
-            acu_val = _subtotal(p, 'acu_val')
+            st = _subtotales(p)
+            base_val = st['base_val']
+            acu_val = st['acu_val']
             fila.update({
                 'base_metr': None, 'base_val': base_val,
-                'ant_metr': None, 'ant_val': _subtotal(p, 'ant_val'),
-                'act_metr': None, 'act_val': _subtotal(p, 'act_val'),
+                'ant_metr': None, 'ant_val': st['ant_val'],
+                'act_metr': None, 'act_val': st['act_val'],
                 'acu_metr': None, 'acu_val': acu_val,
                 'sal_metr': None, 'sal_val': _r2(base_val - acu_val),
                 'pct': (acu_val / base_val * 100) if base_val else 0.0,
