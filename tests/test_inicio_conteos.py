@@ -112,3 +112,22 @@ def test_eliminar_desde_el_menu_borra_en_cascada_y_pregunta_una_vez(monkeypatch)
     assert not sql("SELECT id FROM proyectos WHERE id=?", pid)
     assert not sql("SELECT id FROM partidas WHERE proyecto_id=?", pid)
     assert not sql("SELECT id FROM pie_rubros WHERE proyecto_id=?", pid)
+
+
+def test_borrar_desde_inicio_cierra_su_pestana(monkeypatch):
+    """La pestaña del proyecto borrado quedaba abierta sobre un proyecto que
+    ya no existía (lo que se editara ahí fallaba por clave foránea)."""
+    import views.dashboard_view as DV
+    from views.main_window import MainWindow
+    monkeypatch.setattr(DV, '_confirmar', lambda *a, **k: True)
+    mw = MainWindow(usuario=Usuario(id=1, nombre="t", rol="admin"))
+    mw._abrir_proyecto(397)
+    mw._ir_a_dashboard()
+    dash = next(mw.stack.widget(i) for i in range(mw.stack.count())
+                if mw.stack.widget(i).property("vista_nombre") == "dashboard")
+    dash._eliminar_proyecto(397)
+    assert not mw._proyectos_abiertos
+    assert not any(mw.stack.widget(i).property("vista_nombre") == "proyecto_397"
+                   for i in range(mw.stack.count()))
+    assert mw.stack.currentWidget() is dash
+    mw.hide()

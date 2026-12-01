@@ -1843,6 +1843,7 @@ class DashboardView(QWidget):
     abrir_proyecto           = Signal(int)
     nuevo_proyecto           = Signal()
     editar_proyecto_solicitado = Signal(int)
+    proyecto_eliminado       = Signal(int)   # la ventana cierra su pestaña
     ir_a_importar            = Signal()   # estado vacío → vista Importar
 
     def __init__(self, usuario: Usuario, parent=None):
@@ -2762,4 +2763,5 @@ class DashboardView(QWidget):
         conn.execute("DELETE FROM proyectos WHERE id=?", (pid,))
         conn.commit()
         conn.close()
+        self.proyecto_eliminado.emit(pid)
         self.cargar_proyectos()
