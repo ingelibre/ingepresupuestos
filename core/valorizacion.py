@@ -208,10 +208,14 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         }
 
     # 2) Agregar títulos (subtotal de las partidas cuyo ítem cuelga del título).
-    def _subtotal(prefijo: str, campo: str) -> float:
+    # Solo las del MISMO sub-presupuesto: cada uno numera desde «01» y el
+    # título «01» del Principal sumaba también los «01.xx» de los demás.
+    def _subtotal(titulo, campo: str) -> float:
+        prefijo = titulo['item'] or ''
+        sub = titulo['sub_presupuesto_id']
         tot = 0.0
         for p in partidas:
-            if p['es_titulo']:
+            if p['es_titulo'] or p['sub_presupuesto_id'] != sub:
                 continue
             it = p['item'] or ''
             if it == prefijo or it.startswith(prefijo + '.'):
@@ -230,12 +234,12 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
             'sub_presupuesto_id': p['sub_presupuesto_id'],
         }
         if p['es_titulo']:
-            base_val = _subtotal(p['item'], 'base_val')
-            acu_val = _subtotal(p['item'], 'acu_val')
+            base_val = _subtotal(p, 'base_val')
+            acu_val = _subtotal(p, 'acu_val')
             fila.update({
                 'base_metr': None, 'base_val': base_val,
-                'ant_metr': None, 'ant_val': _subtotal(p['item'], 'ant_val'),
-                'act_metr': None, 'act_val': _subtotal(p['item'], 'act_val'),
+                'ant_metr': None, 'ant_val': _subtotal(p, 'ant_val'),
+                'act_metr': None, 'act_val': _subtotal(p, 'act_val'),
                 'acu_metr': None, 'acu_val': acu_val,
                 'sal_metr': None, 'sal_val': _r2(base_val - acu_val),
                 'pct': (acu_val / base_val * 100) if base_val else 0.0,

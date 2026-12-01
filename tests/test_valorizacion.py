@@ -149,6 +149,37 @@ def test_cerrar_y_eliminar():
     V.crear_valorizacion(pid, '2026-03-01', '2026-03-31')
 
 
+# ── Títulos con sub-presupuestos: cada uno numera desde «01» ─────────────────
+
+def test_titulo_suma_solo_su_sub_presupuesto():
+    """El título «01» del Principal no suma los «01.xx» de otro
+    sub-presupuesto (en el seed 396 los tres «01» salían iguales)."""
+    _setup()
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, estado) "
+                       "VALUES ('OBRA SUBS','ejecutado')").lastrowid
+    sub = conn.execute("INSERT INTO sub_presupuestos (proyecto_id, nombre) "
+                       "VALUES (?, 'Sub B')", (pid,)).lastrowid
+    for item, metr, pu, tit, s in [('01', 0, 0, 1, None), ('01.01', 10, 100, 0, None),
+                                   ('01', 0, 0, 1, sub), ('01.01', 4, 50, 0, sub)]:
+        conn.execute(
+            "INSERT INTO partidas (proyecto_id, item, descripcion, unidad, metrado,"
+            " precio_unitario, nivel, es_titulo, sub_presupuesto_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (pid, item, 'X', '' if tit else 'm3', metr, pu, 1 if tit else 2, tit, s))
+    conn.commit()
+    hoja_b = conn.execute("SELECT id FROM partidas WHERE proyecto_id=? AND"
+                          " sub_presupuesto_id=? AND es_titulo=0", (pid, sub)).fetchone()[0]
+    conn.close()
+    vid = V.crear_valorizacion(pid, '2026-02-01', '2026-02-28')
+    V.set_metrado_ejecutado(vid, hoja_b, 2)
+    filas, resumen = V.get_valorizacion_detalle(vid)
+    tit = {f['sub_presupuesto_id']: f for f in filas if f['es_titulo']}
+    assert tit[None]['base_val'] == 1000 and tit[None]['act_val'] == 0
+    assert tit[sub]['base_val'] == 200 and tit[sub]['act_val'] == 100
+    assert resumen['base_val'] == 1200 and resumen['act_val'] == 100
+
+
 def _partidas(pid):
     conn = d.get_db()
     try:
@@ -162,7 +193,8 @@ if __name__ == "__main__":
     fallos = 0
     # Orden explícito: el correlativo y los períodos dependen del estado previo.
     orden = [test_correlativo, test_valorizacion_periodo_1,
-             test_valorizacion_periodo_2_acumula, test_cerrar_y_eliminar]
+             test_valorizacion_periodo_2_acumula, test_cerrar_y_eliminar,
+             test_titulo_suma_solo_su_sub_presupuesto]
     for fn in orden:
         try:
             fn()
