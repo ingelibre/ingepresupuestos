@@ -2516,6 +2516,12 @@ class ProyectoView(QWidget):
         hl.setContentsMargins(6, 0, 6, 0)
         hl.setSpacing(0)
 
+        # Los botones de menú van en una fila con desborde: lo que no cabe
+        # (al 200 %, o en pt_BR a ~1000 px) se esconde tras «»». Sin esto
+        # «Fórmula Polinómica» salía cortado y lo de su derecha no se veía.
+        from widgets.barra_desborde import BarraConDesborde
+        poner = [hl.addWidget]
+
         def _tbtn(label, handler, color="white", sep_after=False, menu=None):
             b = QPushButton(label)
             b.setCursor(Qt.PointingHandCursor)
@@ -2538,15 +2544,21 @@ class ProyectoView(QWidget):
             else:
                 b.clicked.connect(handler)
             b.setStyleSheet(css)
-            hl.addWidget(b)
+            poner[0](b)
             if sep_after:
                 s = QFrame(); s.setFrameShape(QFrame.VLine)
                 s.setFixedWidth(1); s.setFixedHeight(18)
                 s.setStyleSheet("color:#667885;")
-                hl.addWidget(s)
+                poner[0](s)
             return b
 
         from utils.i18n import tr as _tr
+        btn_mas = _tbtn("»", lambda: None)   # el clic lo conecta la barra
+        btn_mas.setToolTip(_tr("Más acciones"))
+        hl.removeWidget(btn_mas)
+        self._barra_menu = BarraConDesborde(btn_mas)
+        hl.addWidget(self._barra_menu, stretch=1)
+        poner[0] = self._barra_menu.agregar
         _tbtn(_tr("Inicio"),      lambda: self.ir_a_proyectos.emit(), sep_after=True)
         _tbtn(f"{_tr('Archivo')} ▾", None, sep_after=True, menu=self._build_archivo_menu())
         _tbtn(f"{_tr('Editar')} ▾", None, menu=self._build_editar_menu())
@@ -2561,8 +2573,7 @@ class ProyectoView(QWidget):
         _tbtn(f"{_tr('IA')} ▾", None, menu=self._build_ia_menu())
         _tbtn(f"{_tr('Complementos')} ▾", None,
               menu=self._build_complementos_menu())
-
-        hl.addStretch()
+        poner[0] = hl.addWidget
 
         # ── Atajos globales al lado derecho ──────────────────────────────────
         # Solo lo más útil estando dentro de un proyecto: INEI (para fórmula
