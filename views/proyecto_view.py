@@ -3365,10 +3365,14 @@ class ProyectoView(QWidget):
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(0)
 
-        # Barra de búsqueda
+        # Barra de búsqueda. El estilo va acotado a la barra: sin selector
+        # lo heredaban los hijos, y el combo de proveedores salía gris, sin
+        # borde y con una raya abajo, distinto de los demás combos.
         bar = QFrame()
+        bar.setObjectName("barraInsumos")
         bar.setFixedHeight(36)
-        bar.setStyleSheet(f"background:{SILVER_100}; border-bottom:1px solid {SILVER_300};")
+        bar.setStyleSheet(f"QFrame#barraInsumos {{ background:{SILVER_100};"
+                          f" border-bottom:1px solid {SILVER_300}; }}")
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(8, 0, 8, 0)
         # Elidido: un QLabel exige su texto entero de ancho mínimo y, con el
@@ -3430,6 +3434,14 @@ class ProyectoView(QWidget):
         self.cmb_prov_ins.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_prov_ins.setMinimumContentsLength(20)
+        # El estilo de los combos de main.qss, explícito: el panel derecho
+        # lleva un «border:none» sin selector que se lo quitaba (con el
+        # alto de 24 de la barra en vez del min-height de 28).
+        self.cmb_prov_ins.setStyleSheet(
+            f"QComboBox {{ background:white; border:1px solid {SILVER_300};"
+            f" border-radius:6px; padding:0 10px; min-height:0; }}"
+            f"QComboBox:hover {{ border-color:{SLATE_300}; }}"
+            f"QComboBox:focus {{ border:1.5px solid {BLUE_500}; }}")
         self.cmb_prov_ins.addItem(tr("Todos los proveedores"), "")
         self.cmb_prov_ins.setVisible(False)
         self.cmb_prov_ins.currentIndexChanged.connect(

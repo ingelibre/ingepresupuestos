@@ -299,3 +299,27 @@ def test_la_sangria_de_la_fila_seleccionada_lleva_el_color_de_seleccion():
         assert QColor(img.pixel(x0 + 4, r.center().y())).name() == QColor(_SEL_ARBOL).name()
     finally:
         _app.setStyleSheet('')
+
+
+# ── 7. Combo de proveedores en Insumos ───────────────────────────────────────
+
+def test_el_combo_de_proveedores_tiene_el_estilo_de_los_demas_combos():
+    """Los estilos sin selector de la barra de Insumos y del panel derecho
+    los heredaba el combo: salía con el fondo gris de la barra y sin borde."""
+    from PySide6.QtGui import QColor
+    from core.config import BASE_DIR
+    qss = (BASE_DIR / "resources" / "styles" / "main.qss").read_text(encoding="utf-8")
+    _app.setStyleSheet(qss)
+    try:
+        v = _vista()
+        cmb = v.cmb_prov_ins
+        cmb.addItem("Distribuidora Ñañez Hermanos E.I.R.L.", "x")
+        cmb.setVisible(True)
+        _pump(10)
+        img = cmb.grab().toImage()
+        assert QColor(img.pixel(img.width() // 2, 3)).name() == '#ffffff'   # fondo blanco
+        # Con el borde de los combos de main.qss (#D4D4D4), no el de la barra.
+        assert QColor(img.pixel(0, img.height() // 2)).name() == '#d4d4d4'
+        assert QColor(img.pixel(img.width() - 1, img.height() // 2)).name() == '#d4d4d4'
+    finally:
+        _app.setStyleSheet('')
