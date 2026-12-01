@@ -52,6 +52,7 @@ from utils.icons import icon
 
 # ── Paleta — aliases de tokens centralizados (utils/theme.py) ────────────────
 from utils.theme import C
+from utils.pantalla import acotar_a_pantalla
 
 ORANGE       = C.brand
 ORANGE_DARK  = C.brand_hover
@@ -109,7 +110,7 @@ class DecretoDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(
             tr("D.S. 011-79-VC — Reglamento de fórmulas polinómicas"))
-        self.resize(940, 760)
+        acotar_a_pantalla(self, 940, 760)
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 12, 12, 10)
         v.setSpacing(8)
@@ -199,7 +200,7 @@ class IndicesDelProyectoDialog(QDialog):
                  formula_id=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Índices unificados del proyecto"))
-        self.resize(1040, 620)
+        acotar_a_pantalla(self, 1040, 620)
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 12)
         v.setSpacing(10)
@@ -354,7 +355,7 @@ class DesgloseIUDialog(QDialog):
                  moneda: str = 'Soles', formula_id=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Índice {codigo} — {nombre}").format(codigo=codigo, nombre=nombre))
-        self.resize(1040, 600)
+        acotar_a_pantalla(self, 1040, 600)
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 12)
         v.setSpacing(10)

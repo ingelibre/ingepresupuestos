@@ -20,6 +20,7 @@ from core import fsr as F
 from core.database import get_db, get_decimales_ppto
 from utils.formatting import fmt_doc, parse_num, parse_num_opt
 from utils.i18n import N_, tr
+from utils.pantalla import acotar_a_pantalla
 
 _ROJO = "color:#dc3545; font-size:11px;"
 _GRIS = "color:#6c757d; font-size:11px;"
@@ -74,7 +75,7 @@ class ParametrosFSRDialog(QDialog):
         super().__init__(parent)
         self.proyecto_id = proyecto_id
         self.setWindowTitle(tr("Parámetros del factor de salario real"))
-        self.resize(520, 640)
+        acotar_a_pantalla(self, 520, 640)
         conn = get_db()
         p = CQ.parametros(conn, proyecto_id)
         conn.close()

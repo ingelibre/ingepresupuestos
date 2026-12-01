@@ -63,6 +63,7 @@ from utils import partidas_clipboard as _pclip
 # ── Paleta — aliases de tokens centralizados (utils/theme.py) ────────────────
 from utils.theme import C as _C, nivel_fg as _nivel_fg, nivel_bg as _nivel_bg, NIVEL_MAX as _NIVEL_MAX
 from utils.formatting import ITEM_TRAMOS_POR_LINEA, separadores as _separadores
+from utils.pantalla import acotar_minimo
 
 # Botones de alineación de Especificaciones y Memoria: (icono, tooltip, Qt).
 _ALINEACIONES_TEXTO = (
@@ -1274,6 +1275,11 @@ class _ItemColDelegate(_TreeColorDelegate):
         return QSize(fm.horizontalAdvance(text) + 10, fm.height() + 6)
 
 
+# Fondo de la fila seleccionada del árbol: el mismo de `::item:selected` en
+# el QSS del árbol (ver _make_panel_presupuesto).
+_SEL_ARBOL = "#FDEBD0"
+
+
 class _PresupuestoTree(QTreeWidget):
     """QTreeWidget con drag & drop interno y renumeración automática de ítems."""
 
@@ -1359,6 +1365,15 @@ class _PresupuestoTree(QTreeWidget):
         if sep:
             pintar_separador(painter, sep, 0, self.viewport().width(),
                              option.rect.bottom())
+
+    def drawBranches(self, painter, rect, index):
+        """La sangría de la columna del árbol (Descripción) no la pinta el
+        delegado: en la fila seleccionada quedaba blanca con dos esquinas
+        azules del resaltado nativo. Se rellena con el color de selección
+        del QSS (una regla ::branch en el QSS quita las flechas)."""
+        if self.selectionModel().isSelected(index):
+            painter.fillRect(rect, QColor(_SEL_ARBOL))
+        super().drawBranches(painter, rect, index)
 
     def dropEvent(self, event):
         """Acepta el drop y programa la renumeración.
@@ -2594,6 +2609,12 @@ class ProyectoView(QWidget):
         hl.setContentsMargins(6, 0, 6, 0)
         hl.setSpacing(0)
 
+        # Los botones de menú van en una fila con desborde: lo que no cabe
+        # (al 200 %, o en pt_BR a ~1000 px) se esconde tras «»». Sin esto
+        # «Fórmula Polinómica» salía cortado y lo de su derecha no se veía.
+        from widgets.barra_desborde import BarraConDesborde
+        poner = [hl.addWidget]
+
         def _tbtn(label, handler, color="white", sep_after=False, menu=None):
             b = QPushButton(label)
             b.setCursor(Qt.PointingHandCursor)
@@ -2616,15 +2637,21 @@ class ProyectoView(QWidget):
             else:
                 b.clicked.connect(handler)
             b.setStyleSheet(css)
-            hl.addWidget(b)
+            poner[0](b)
             if sep_after:
                 s = QFrame(); s.setFrameShape(QFrame.VLine)
                 s.setFixedWidth(1); s.setFixedHeight(18)
                 s.setStyleSheet("color:#667885;")
-                hl.addWidget(s)
+                poner[0](s)
             return b
 
         from utils.i18n import tr as _tr
+        btn_mas = _tbtn("»", lambda: None)   # el clic lo conecta la barra
+        btn_mas.setToolTip(_tr("Más acciones"))
+        hl.removeWidget(btn_mas)
+        self._barra_menu = BarraConDesborde(btn_mas)
+        hl.addWidget(self._barra_menu, stretch=1)
+        poner[0] = self._barra_menu.agregar
         _tbtn(_tr("Inicio"),      lambda: self.ir_a_proyectos.emit(), sep_after=True)
         _tbtn(f"{_tr('Archivo')} ▾", None, sep_after=True, menu=self._build_archivo_menu())
         _tbtn(f"{_tr('Editar')} ▾", None, menu=self._build_editar_menu())
@@ -2639,8 +2666,7 @@ class ProyectoView(QWidget):
         _tbtn(f"{_tr('IA')} ▾", None, menu=self._build_ia_menu())
         _tbtn(f"{_tr('Complementos')} ▾", None,
               menu=self._build_complementos_menu())
-
-        hl.addStretch()
+        poner[0] = hl.addWidget
 
         # ── Atajos globales al lado derecho ──────────────────────────────────
         # Solo lo más útil estando dentro de un proyecto: INEI (para fórmula
@@ -2823,6 +2849,10 @@ class ProyectoView(QWidget):
         # Árbol de partidas con drag & drop
         self.tree = _PresupuestoTree()
         self.tree.setHeaderLabels(_cols_ppto())
+        # Las cabeceras de las columnas numéricas, a la derecha como sus
+        # valores (CANTIDAD y P.U. iban a la izquierda, sobre otra columna).
+        for _c in (3, 4, 5):
+            self.tree.headerItem().setTextAlignment(_c, Qt.AlignRight | Qt.AlignVCenter)
         hdr = self.tree.header()
         hdr.setStretchLastSection(False)
         # Descripción (col 1) en Stretch — llena el espacio sobrante del panel
@@ -3413,10 +3443,14 @@ class ProyectoView(QWidget):
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(0)
 
-        # Barra de búsqueda
+        # Barra de búsqueda. El estilo va acotado a la barra: sin selector
+        # lo heredaban los hijos, y el combo de proveedores salía gris, sin
+        # borde y con una raya abajo, distinto de los demás combos.
         bar = QFrame()
+        bar.setObjectName("barraInsumos")
         bar.setFixedHeight(36)
-        bar.setStyleSheet(f"background:{SILVER_100}; border-bottom:1px solid {SILVER_300};")
+        bar.setStyleSheet(f"QFrame#barraInsumos {{ background:{SILVER_100};"
+                          f" border-bottom:1px solid {SILVER_300}; }}")
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(8, 0, 8, 0)
         # Elidido: un QLabel exige su texto entero de ancho mínimo y, con el
@@ -3478,6 +3512,14 @@ class ProyectoView(QWidget):
         self.cmb_prov_ins.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_prov_ins.setMinimumContentsLength(20)
+        # El estilo de los combos de main.qss, explícito: el panel derecho
+        # lleva un «border:none» sin selector que se lo quitaba (con el
+        # alto de 24 de la barra en vez del min-height de 28).
+        self.cmb_prov_ins.setStyleSheet(
+            f"QComboBox {{ background:white; border:1px solid {SILVER_300};"
+            f" border-radius:6px; padding:0 10px; min-height:0; }}"
+            f"QComboBox:hover {{ border-color:{SLATE_300}; }}"
+            f"QComboBox:focus {{ border:1.5px solid {BLUE_500}; }}")
         self.cmb_prov_ins.addItem(tr("Todos los proveedores"), "")
         self.cmb_prov_ins.setVisible(False)
         self.cmb_prov_ins.currentIndexChanged.connect(
@@ -12936,13 +12978,13 @@ class ProyectoView(QWidget):
         th.setContentsMargins(10, 0, 4, 0)
         th.setSpacing(4)
 
-        lbl = QLabel(nombre)
+        # Elidido con «…» y el nombre entero en el tooltip: un QLabel lo
+        # cortaba a media letra («Ampliación del Centro de Salud Ña|»).
+        lbl = _LabelElidido(nombre)
         lbl.setStyleSheet(
             f"color:{'white' if activo else '#95A3AB'}; font-size:11px;"
             f" font-weight:{'700' if activo else '400'}; border:none; background:transparent;"
         )
-        lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        lbl.setMinimumWidth(0)
         th.addWidget(lbl, stretch=1)
 
         btn_x = QPushButton("×")
@@ -15099,6 +15141,7 @@ class _DialogSugerirPartidas(QDialog):
         self.setWindowTitle(tr("Sugerir partidas para el proyecto"))
         self.setWindowModality(Qt.ApplicationModal)
         self.setMinimumSize(720, 560)
+        acotar_minimo(self)
         self.setStyleSheet(
             "QDialog { background:#FFFFFF; color:#1F2A38; }"
             "QLabel { color:#1F2A38; background:transparent; font-size:11px; }"

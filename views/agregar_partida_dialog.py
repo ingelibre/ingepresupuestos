@@ -25,6 +25,8 @@ from core.database import get_db
 from core.partidas_ops import insertar_desde_biblioteca, siguiente_item
 from utils.formatting import fmt, moneda_defecto
 from utils.i18n import N_, tr
+from utils.pantalla import acotar_a_pantalla
+from widgets.label_elidido import LabelElidido
 
 # Los CU vienen de la Biblioteca (catálogo global, sin moneda propia): se
 # muestran con la moneda de Configuración. Se refresca al abrir el diálogo (#1).
@@ -120,9 +122,12 @@ class _BibliotecaRow(QFrame):
 
         vl = QVBoxLayout()
         vl.setSpacing(2)
-        lbl_desc = QLabel(cu['descripcion'] or "—")
+        # Elidida con «…» y el nombre entero en el tooltip: un QLabel pedía
+        # el ancho de la descripción más larga y la lista mostraba barra de
+        # desplazamiento horizontal (Asignar ACU a 1366×768).
+        lbl_desc = LabelElidido(cu['descripcion'] or "—")
         lbl_desc.setStyleSheet(f"color:{SLATE_700}; font-size:12px; font-weight:600; border:none;")
-        lbl_desc.setWordWrap(False)
+        self.lbl_desc = lbl_desc
 
         grupo  = cu.get('grupo') or ""
         unidad = cu.get('unidad') or ""
@@ -199,7 +204,7 @@ class AgregarPartidaDialog(QDialog):
         self._tr = tr
         self.setWindowTitle(tr(self.TITULO))
         self.setMinimumSize(900, 540)
-        self.resize(1060, 620)
+        acotar_a_pantalla(self, 1060, 620)
         self.setModal(True)
         self.setStyleSheet("QDialog { background: white; }")
 
@@ -327,6 +332,7 @@ class AgregarPartidaDialog(QDialog):
         self._scroll_bib = QScrollArea()
         self._scroll_bib.setWidgetResizable(True)
         self._scroll_bib.setFrameShape(QFrame.NoFrame)
+        self._scroll_bib.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._scroll_bib.setStyleSheet(
             "QScrollArea { background:white; border:none; }"
             "QScrollBar:vertical { width:6px; background:transparent; }"

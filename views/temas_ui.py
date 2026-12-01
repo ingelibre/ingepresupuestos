@@ -22,6 +22,7 @@ from core import temas
 from core.complementos import gestor
 from core.complementos.paquete import ErrorPaquete
 from utils.i18n import N_, tr
+from utils.pantalla import acotar_a_pantalla
 
 _COLORES = (
     ('marca', N_("Marca (encabezado y portada)")),
@@ -228,7 +229,7 @@ class TemaDialog(QDialog):
         sc.setWidget(self.lbl)
         sc.setMinimumWidth(420)
         hl.addWidget(sc, 1)
-        self.resize(1000, 680)
+        acotar_a_pantalla(self, 1000, 680)
 
     def _pagina(self, titulo):
         w = QWidget()
