@@ -6368,7 +6368,12 @@ class ProyectoView(QWidget):
         fuente = QFont(self.tbl_acu.font())
         fuente.setPixelSize(11)
         fm = QFontMetrics(fuente)
-        for c, margen in ((2, 12), (3, 22), (4, 22), (5, 22), (6, 16)):
+        # Und. no tiene delegado: el padding del QSS (0 4px) más el margen de
+        # texto del estilo a cada lado. Con 12 fijos faltaban 2 px y «%MO»
+        # (las herramientas de casi todo ACU) salía «%…».
+        und = 8 + 2 * (self.tbl_acu.style().pixelMetric(
+            QStyle.PM_FocusFrameHMargin, None, self.tbl_acu) + 1)
+        for c, margen in ((2, und), (3, 22), (4, 22), (5, 22), (6, 16)):
             textos = [self.tbl_acu.item(f, c).text()
                       for f in range(self.tbl_acu.rowCount())
                       if self.tbl_acu.columnSpan(f, 0) == 1

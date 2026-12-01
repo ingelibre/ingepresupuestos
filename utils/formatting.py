@@ -206,6 +206,22 @@ def fecha_dmy(iso) -> str:
     return f"{p[2]}/{p[1]}/{p[0]}" if len(p) == 3 else str(iso or '')
 
 
+def fecha_local(marca) -> str:
+    """Marca de la BD «2026-12-01 04:11:47» → fecha LOCAL «2026-11-30».
+
+    `creado_en` y `modificado_en` salen de CURRENT_TIMESTAMP de SQLite, que
+    está en UTC: cortadas a 10 caracteres, en Perú (UTC-5) todo lo guardado
+    después de las 19:00 aparecía con la fecha de mañana. Lo que no sea una
+    marca con hora (o no se entienda) se devuelve cortado como antes."""
+    from datetime import datetime, timezone
+    s = str(marca or '')
+    try:
+        dt = datetime.strptime(s[:19], '%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        return s[:10]
+    return dt.replace(tzinfo=timezone.utc).astimezone().strftime('%Y-%m-%d')
+
+
 def num_importado(val, default: float = 0.0) -> float:
     """Valor numérico leído de un archivo importado → float.
 
