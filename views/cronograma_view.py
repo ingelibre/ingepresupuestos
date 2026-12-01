@@ -8,6 +8,7 @@ Equivalente a templates/cronograma.html del Flask, adaptado a PySide6.
 """
 import contextlib
 import json as _json
+import math
 from datetime import datetime, timedelta
 
 from PySide6.QtWidgets import (
@@ -1926,10 +1927,10 @@ class GanttWidget(QWidget):
         # margen de texto del estilo.
         _fn = QFont()
         _fn.setBold(True)
-        _fm = QFontMetrics(_fn)
-        _fecha = max(_fm.horizontalAdvance(f"{d}{d}/{d}{d}/{d}{d}{d}{d}")
-                     for d in "0123456789") + 16 + 2 * (self.tbl.style().pixelMetric(
-                         QStyle.PM_FocusFrameHMargin, None, self.tbl) + 1)
+        _fm = QFontMetricsF(_fn)            # con fracción: así decide Qt si elide
+        _fecha = math.ceil(max(_fm.horizontalAdvance(f"{d}{d}/{d}{d}/{d}{d}{d}{d}")
+                               for d in "0123456789")) + 16 + 2 * (
+            self.tbl.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, self.tbl) + 1)
         self.tbl.setColumnWidth(5, max(80, _fecha))   # Inicio
         self.tbl.setColumnWidth(6, max(80, _fecha))   # Fin
         self.tbl.setColumnWidth(7, 80)
