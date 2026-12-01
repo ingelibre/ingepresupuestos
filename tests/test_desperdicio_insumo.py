@@ -426,6 +426,28 @@ def test_reemplazar_un_insumo_que_esta_dos_veces_en_el_acu(vista, conn, monkeypa
     assert _pu(conn, x['part']) == pytest.approx(pu, abs=0.011)
 
 
+def test_en_revision_el_acu_no_acepta_pegar_ni_quitar_insumos(vista, conn, monkeypatch):
+    """Un proyecto «En revisión» es de solo lectura: Ctrl+V en el ACU y
+    Supr (o «Eliminar» del menú) sobre un insumo no deben cambiarlo. Antes
+    pegaban y borraban líneas sin preguntar por el estado."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+    avisos = []
+    monkeypatch.setattr(PV.QMessageBox, 'information', lambda *a, **k: avisos.append(a))
+    v.tbl_acu.selectAll()
+    v._copiar_acu_seleccionados()
+    assert v._acu_clipboard
+    conn.execute("UPDATE proyectos SET estado='revision' WHERE id=?", (x['pid'],))
+    conn.commit()
+    antes = conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
+                         (x['part'],)).fetchone()[0]
+    v._pegar_acu()
+    v._eliminar_acu_item(x['ids']['cem'])
+    assert conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
+                        (x['part'],)).fetchone()[0] == antes
+    assert len(avisos) == 2
+
+
 def test_en_mano_de_obra_no_se_guarda(vista, conn, monkeypatch):
     import views.proyecto_view as PV
     avisos = []
