@@ -65,6 +65,15 @@ def crear_backup(label: str = 'manual') -> Path | None:
         return None
     try:
         src = sqlite3.connect(str(DB_PATH))
+        try:
+            # Una BD dañada no se respalda: el respaldo saldría dañado y la
+            # rotación iría borrando los buenos, uno por arranque.
+            sano = src.execute("PRAGMA quick_check").fetchone()[0] == 'ok'
+        except sqlite3.Error:
+            sano = False
+        if not sano:
+            src.close()
+            return None
         bkp = sqlite3.connect(str(dst))
         try:
             with bkp:
