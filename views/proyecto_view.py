@@ -3329,9 +3329,12 @@ class ProyectoView(QWidget):
         bar.setStyleSheet(f"background:{SILVER_100}; border-bottom:1px solid {SILVER_300};")
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(8, 0, 8, 0)
-        self.lbl_ins_titulo = QLabel(tr("INSUMOS TOTALES DEL PROYECTO"))
+        # Elidido: un QLabel exige su texto entero de ancho mínimo y, con el
+        # nombre de la partida y el filtro de proveedor, el panel crecía y el
+        # árbol perdía la columna Parcial.
+        self.lbl_ins_titulo = _LabelElidido(tr("INSUMOS TOTALES DEL PROYECTO"))
         self.lbl_ins_titulo.setStyleSheet(f"color:{SLATE_700}; font-size:11px; font-weight:700; border:none;")
-        hl.addWidget(self.lbl_ins_titulo)
+        hl.addWidget(self.lbl_ins_titulo, stretch=1)
         # Botón "Ver todos" — solo visible cuando se filtra por partida
         self.btn_ins_ver_todos = QPushButton(tr("↩ Ver todos"))
         self.btn_ins_ver_todos.setFixedHeight(22)
@@ -3379,6 +3382,12 @@ class ProyectoView(QWidget):
         # proyecto tenga proveedor.
         self.cmb_prov_ins = QComboBox()
         self.cmb_prov_ins.setFixedHeight(24)
+        # Ancho propio, no el del proveedor más largo: con «Distribuidora
+        # Ñañez Hermanos E.I.R.L.» el panel crecía y el árbol perdía la
+        # columna Parcial (montos cortados). La lista abierta sí los muestra.
+        self.cmb_prov_ins.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_prov_ins.setMinimumContentsLength(20)
         self.cmb_prov_ins.addItem(tr("Todos los proveedores"), "")
         self.cmb_prov_ins.setVisible(False)
         self.cmb_prov_ins.currentIndexChanged.connect(

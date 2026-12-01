@@ -290,6 +290,31 @@ def test_pestana_insumos_columna_y_filtro_solo_con_proveedores():
     assert v.tbl_ins.rowCount() == n
 
 
+def test_un_proveedor_de_nombre_largo_no_ensancha_el_panel():
+    """El filtro tomaba el ancho del proveedor más largo: con nombres como
+    «Distribuidora Ñañez Hermanos E.I.R.L.» el panel de Insumos crecía y,
+    con el ACU a la derecha (1366×768), el árbol perdía la columna Parcial."""
+    v = _vista_proyecto()
+    a, b = _recursos_del_proyecto(2)
+    sql("UPDATE recursos SET proveedor='Sol' WHERE id=?", a)
+    v.cargar_insumos(None)
+    corto = v.cmb_prov_ins.minimumSizeHint().width()
+    sql("UPDATE recursos SET proveedor=? WHERE id=?",
+        "Distribuidora de Materiales de Construcción Ñañez Hermanos E.I.R.L.", b)
+    v.cargar_insumos(None)
+    assert v.cmb_prov_ins.minimumSizeHint().width() == corto
+    assert v.cmb_prov_ins.sizeHint().width() <= 260
+    # Y el rótulo con el nombre de la partida se elide en vez de exigir su
+    # ancho entero: la barra entera cabe en el panel de 1366×768 (~615 px).
+    part = sql("SELECT p.id FROM partidas p JOIN acu_items ai ON ai.partida_id=p.id"
+               " WHERE p.proyecto_id=? AND ai.recurso_id=? LIMIT 1", PID, b)[0]['id']
+    sql("UPDATE partidas SET descripcion=? WHERE id=?",
+        "NIPLE ROSCADO AMBOS LADOS DE FºGº DE 2\"X0.10M — SECTOR COCINA Y LAVANDERÍA", part)
+    v.cargar_insumos(part)
+    barra = v.lbl_ins_titulo.parentWidget()
+    assert barra.minimumSizeHint().width() <= 560, barra.minimumSizeHint().width()
+
+
 def test_reporte_pdf_de_insumos_sin_proveedores_no_cambia():
     from core.pdf_reports import _html_insumos
     proy = sql("SELECT * FROM proyectos WHERE id=?", PID)[0]
