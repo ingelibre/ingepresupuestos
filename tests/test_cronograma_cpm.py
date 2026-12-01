@@ -82,3 +82,24 @@ def test_un_titulo_como_predecesora_solo_abarca_su_sub_presupuesto():
           3: {'duracion': 2, 'predecesoras': str(rn[1])}}
     t = cpm(cm, partidas, 0, set())
     assert t[3]['ES'] == 4, t[3]
+
+
+def test_un_ciclo_de_predecesoras_no_dispara_las_fechas():
+    """A→B→A (o una numeración corrida que lo forma) no convergía: el CPM
+    empujaba las fechas en cada vuelta y terminaba con miles de días. Los
+    vínculos del ciclo se ignoran; los demás siguen valiendo."""
+    partidas = [
+        {'id': 1, 'item': '01', 'es_titulo': 0, 'sub_presupuesto_id': None},
+        {'id': 2, 'item': '02', 'es_titulo': 0, 'sub_presupuesto_id': None},
+        {'id': 3, 'item': '03', 'es_titulo': 0, 'sub_presupuesto_id': None},
+        {'id': 4, 'item': '04', 'es_titulo': 0, 'sub_presupuesto_id': None},
+    ]
+    rn = numerar_filas(partidas)
+    cm = {1: {'duracion': 5, 'predecesoras': str(rn[2])},
+          2: {'duracion': 5, 'predecesoras': str(rn[1])},
+          3: {'duracion': 2, 'predecesoras': str(rn[3])},       # de sí misma
+          4: {'duracion': 3, 'predecesoras': str(rn[2])}}       # fuera del ciclo
+    t = cpm(cm, partidas, 0, set())
+    assert max(x['EF'] for x in t.values()) <= 10, {k: v['EF'] for k, v in t.items()}
+    assert t[4]['ES'] == t[2]['EF'] + 1
+    assert (t[3]['ES'], t[3]['EF']) == (1, 2)
