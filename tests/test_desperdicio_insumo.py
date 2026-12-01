@@ -238,6 +238,28 @@ def test_se_conserva_al_copiar_un_acu_y_al_pegar_partidas(conn):
     assert d._recalcular_pu(conn, nuevas[0]) == _pu(conn, x['part'])
 
 
+def test_pegar_en_otro_proyecto_con_otro_precio_recalcula_el_pu(conn):
+    """Pegar en un proyecto donde un insumo ya tiene otro precio: la línea
+    adopta ese precio («un insumo = un precio por proyecto») y el PU debe
+    seguir al ACU. Antes quedaba el PU del origen y la partida pegada salía
+    en «PU inconsistente»."""
+    from utils import partidas_clipboard as clip
+    x = _proyecto(conn)
+    otro = conn.execute("INSERT INTO proyectos (nombre, jornada_laboral, plazo)"
+                        " VALUES ('ZZ destino', 8, 60)").lastrowid
+    ya = _partida_vacia(conn, otro, '01')
+    conn.execute("INSERT INTO acu_items (partida_id, recurso_id, cantidad, precio)"
+                 " VALUES (?,?,1,40.0)", (ya, x['rec']['cem']))   # allí, a 40
+    d._recalcular_pu(conn, ya)
+    conn.commit()
+    clip.copiar(conn, [x['part']], x['pid'])
+    nueva = clip.pegar(conn, otro, None)[0]
+    assert conn.execute("SELECT precio FROM acu_items WHERE partida_id=? AND"
+                        " recurso_id=?", (nueva, x['rec']['cem'])).fetchone()[0] == 40.0
+    assert d.partidas_pu_inconsistente(conn, otro) == []
+    assert _pu(conn, nueva) > _pu(conn, x['part'])
+
+
 def test_se_conserva_en_una_sub_partida_copiada(conn):
     from core import subpartidas as SP
     x = _proyecto(conn)
