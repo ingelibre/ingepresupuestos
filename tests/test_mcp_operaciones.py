@@ -746,3 +746,18 @@ def test_validador_rechaza_caracteres_de_control():
                 {"item_id": 1, "description": malo}]})
     mcp_esquemas.validar("set_memoria", {"project_id": 1,
                                          "text": "1. NOMBRE\n\tCasa ñ 😀\r\n"})
+
+
+def test_crear_proyecto_toma_los_indirectos_del_pais(ops):
+    """En Brasil el BDI de cada obra reemplaza gastos generales y utilidad
+    (#21): «Nuevo proyecto» los pone en 0, pero create_project sembraba 10 % y
+    5 % y el total de una obra creada por la IA salía un 15 % más alto."""
+    from core import paises
+    paises.aplicar_pais('BR')
+    pid = ops.create_project("Obra BR")["project_id"]
+    assert sql("SELECT gf_pct, utilidad_pct, igv_pct FROM proyectos WHERE id=?",
+               pid) == [(0.0, 0.0, 0.0)]
+    paises.aplicar_pais('PE')
+    pid = ops.create_project("Obra PE")["project_id"]
+    assert sql("SELECT gf_pct, utilidad_pct, igv_pct FROM proyectos WHERE id=?",
+               pid) == [(10.0, 5.0, 18.0)]
