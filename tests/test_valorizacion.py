@@ -178,6 +178,12 @@ def test_titulo_suma_solo_su_sub_presupuesto():
     assert tit[None]['base_val'] == 1000 and tit[None]['act_val'] == 0
     assert tit[sub]['base_val'] == 200 and tit[sub]['act_val'] == 100
     assert resumen['base_val'] == 1200 and resumen['act_val'] == 100
+    # Las filas de cada sub-presupuesto van juntas (antes, por ítem: 01, 01,
+    # 01.01, 01.01 — y la grilla ponía una cabecera de sub entre cada una).
+    assert [f['sub_presupuesto_id'] for f in filas] == [None, None, sub, sub]
+    import core.parte_diario as PD
+    assert [p['sub_presupuesto_id'] for p in PD.partidas_proyecto(pid)] == \
+        [None, None, sub, sub]
 
 
 def _partidas(pid):

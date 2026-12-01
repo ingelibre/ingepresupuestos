@@ -24,6 +24,15 @@ Ver `[[project_modulo_ejecucion_obra]]`.
 from core.database import get_db, parcial_wysiwyg, _r2
 from core import obra_crud
 
+# Orden de las filas: por sub-presupuesto (el Principal primero, luego en el
+# orden de sus pestañas) y dentro de cada uno por ítem. Cada sub-presupuesto
+# numera desde «01»: ordenar solo por ítem intercalaba sus filas (01, 01, 01,
+# 01.01, 01.01…) y la grilla ponía una cabecera de sub entre cada una.
+ORDEN_POR_SUB = (
+    "(p.sub_presupuesto_id IS NOT NULL), "
+    "(SELECT s.orden FROM sub_presupuestos s WHERE s.id = p.sub_presupuesto_id), "
+    "p.sub_presupuesto_id, p.item")
+
 
 # ── Cabecera: crear / listar / cerrar / eliminar ─────────────────────────────
 
@@ -156,7 +165,8 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         pid = val['proyecto_id']
         numero = val['numero']
         partidas = conn.execute(
-            "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (pid,)
+            "SELECT * FROM partidas_ppto p WHERE proyecto_id=? ORDER BY "
+            + ORDEN_POR_SUB, (pid,)
         ).fetchall()
         # Metrados ejecutados del proyecto hasta este período, con su número de
         # valorización (para separar «anterior» de «actual»).

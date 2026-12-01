@@ -556,14 +556,15 @@ def get_metrados_dia(parte_id: int) -> dict[int, float]:
 
 
 def partidas_proyecto(proyecto_id: int) -> list[dict]:
-    """Partidas del proyecto (incl. títulos) en orden de ítem, con lo necesario
-    para la grilla del cuaderno."""
+    """Partidas del proyecto (incl. títulos) por sub-presupuesto y en orden
+    de ítem, con lo necesario para la grilla del cuaderno."""
+    from core.valorizacion import ORDEN_POR_SUB
     conn = get_db()
     try:
         rows = conn.execute(
             "SELECT id, item, descripcion, unidad, nivel, es_titulo, metrado, "
             "precio_unitario, sub_presupuesto_id "
-            "FROM partidas_ppto WHERE proyecto_id=? ORDER BY item",
+            "FROM partidas_ppto p WHERE proyecto_id=? ORDER BY " + ORDEN_POR_SUB,
             (proyecto_id,)).fetchall()
         return [dict(r) for r in rows]
     finally:
