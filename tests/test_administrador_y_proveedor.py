@@ -389,9 +389,17 @@ def test_pdf_ningun_proveedor_queda_solo_al_pie(tmp_path, n_prov):
         lineas = [' '.join(x.split()) for x in pg.extract_text().splitlines() if x.strip()]
         fin = next((j for j, x in enumerate(lineas) if x.startswith('Cliente')), len(lineas))
         cuerpo = lineas[:fin]
-        vistos.update(n for n in nombres + ['Sin proveedor'] if n in cuerpo)
+
+        # La fila del proveedor puede salir sola en su línea o, según cómo
+        # el lector junte las celdas (en Windows las junta), seguida de su
+        # subtotal y su %: «Sin proveedor S/ 1,234.56 12.3%».
+        def es_fila(x, n):
+            return x == n or x.startswith(n + ' ')
+        vistos.update(n for n in nombres + ['Sin proveedor']
+                      if any(es_fila(x, n) for x in cuerpo))
         for n in nombres + ['Sin proveedor']:
-            assert n not in cuerpo[-2:], f"«{n}» quedó solo al pie: {cuerpo[-3:]}"
+            assert not any(es_fila(x, n) for x in cuerpo[-2:]), \
+                f"«{n}» quedó solo al pie: {cuerpo[-3:]}"
     assert "Sin proveedor" in vistos and len(vistos) == n_prov + 1
 
 

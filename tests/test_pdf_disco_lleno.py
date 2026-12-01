@@ -4,9 +4,13 @@
 # Software libre bajo la GNU GPL v3 o posterior. Ver el archivo LICENSE.
 """Un PDF que no se pudo escribir entero es un error, no un éxito."""
 import os
-import resource
 import shutil
 import sys
+
+try:
+    import resource          # solo Unix (RLIMIT_FSIZE)
+except ImportError:          # Windows: el test que lo usa se salta
+    resource = None
 
 import pytest
 
