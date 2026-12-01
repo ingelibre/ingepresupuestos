@@ -2089,7 +2089,8 @@ def _fijar_alto_cabecera(hdr):
 _QSS_BTN_GUARDAR = (
     "QPushButton { background:#68B723; border:none; border-radius:4px; padding:0;"
     " min-height:26px; max-height:26px; min-width:26px; max-width:26px; }"
-    "QPushButton:hover { background:#5a9e1e; }")
+    "QPushButton:hover { background:#5a9e1e; }"
+    "QPushButton:disabled { background:#C9D3DC; }")
 _QSS_BTN_GUARDADO = _QSS_BTN_GUARDAR.replace("#68B723", "#0F5132")
 
 
@@ -2244,6 +2245,7 @@ class ProyectoView(QWidget):
         se re-aplican al recargar cada tab (`recargar_partidas`, etc.); aquí se
         ajustan los editTriggers a nivel widget, el drag-drop y el readOnly de
         las specs."""
+        self._sincronizar_btn_ajuste_pie()
         try:
             ed = self._ed_presupuesto
             # Árbol: el doble-clic se maneja por handler (NoEditTriggers
@@ -2286,6 +2288,10 @@ class ProyectoView(QWidget):
             for nombre in ('_spec_toolbar', '_mem_toolbar'):
                 w = getattr(self, nombre, None)
                 if w is not None:
+                    w.setEnabled(self._ed_specs)
+            # Y sus botones de IA y Guardar (ronda visual 3.2.10).
+            for nombre in ('_spec_acciones', '_mem_acciones'):
+                for w in getattr(self, nombre, None) or ():
                     w.setEnabled(self._ed_specs)
             # El pie se construye según `_ed_pie`: si está a la vista, se
             # rehace para que bloquee (o libere) sus controles.
@@ -3311,6 +3317,11 @@ class ProyectoView(QWidget):
         # Tabla ACU
         self.tbl_acu = _AcuTable(0, len(COLS_ACU))
         self.tbl_acu.setHorizontalHeaderLabels(_cols_acu())
+        # Cabeceras numéricas a la derecha, como sus valores y como el árbol
+        # (ronda visual 3.2.10: iban centradas).
+        for _c in (3, 4, 5, 6, _COL_DESP_ACU):
+            self.tbl_acu.horizontalHeaderItem(_c).setTextAlignment(
+                Qt.AlignRight | Qt.AlignVCenter)
         self.tbl_acu.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.tbl_acu.setColumnWidth(0, 42)   # badge de tipo (como en Insumos)
         self.tbl_acu.setColumnWidth(2, 40)
@@ -3543,6 +3554,9 @@ class ProyectoView(QWidget):
 
         self.tbl_ins = _AcuTable(0, len(COLS_INS))
         self.tbl_ins.setHorizontalHeaderLabels(_cols_ins())
+        for _c in (3, 4, 5):
+            self.tbl_ins.horizontalHeaderItem(_c).setTextAlignment(
+                Qt.AlignRight | Qt.AlignVCenter)
         self.tbl_ins.setColumnWidth(0, 42)              # Tipo badge
         self.tbl_ins.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.tbl_ins.setColumnWidth(2, 44)              # Und.
@@ -3664,7 +3678,8 @@ class ProyectoView(QWidget):
         hdr.setStyleSheet(f"background:{SILVER_100}; border-bottom:1px solid {SILVER_300};")
         hl = QHBoxLayout(hdr)
         hl.setContentsMargins(10, 0, 8, 0)
-        self.lbl_met_titulo = QLabel(tr("Seleccione una partida"))
+        # Elidido con «…» (ronda visual 3.2.10: se cortaba sin avisar).
+        self.lbl_met_titulo = _LabelElidido(tr("Seleccione una partida"))
         self.lbl_met_titulo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.lbl_met_titulo.setStyleSheet(
             f"color:{SLATE_700}; font-size:11px; font-weight:700; border:none;"
@@ -3867,7 +3882,7 @@ class ProyectoView(QWidget):
         hl.setContentsMargins(10, 0, 8, 0)
         hl.setSpacing(6)
 
-        self.lbl_spec_titulo = QLabel(tr("Especificaciones técnicas"))
+        self.lbl_spec_titulo = _LabelElidido(tr("Especificaciones técnicas"))
         self.lbl_spec_titulo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.lbl_spec_titulo.setStyleSheet(
             f"color:{SLATE_700}; font-size:11px; font-weight:700; border:none;"
@@ -3889,6 +3904,7 @@ class ProyectoView(QWidget):
             " padding:0 10px; font-size:10px; font-weight:600; }"
             "QPushButton:hover { background:#D2C9E8; }"
             "QPushButton::menu-indicator { image:none; width:0; }"
+            "QPushButton:disabled { background:#E2E6EA; color:#9AA5B1; }"
         )
         menu_todo = QMenu(btn_todo)
         act_faltantes = menu_todo.addAction(tr("✨  Solo las que faltan"))
@@ -3930,11 +3946,16 @@ class ProyectoView(QWidget):
             "QPushButton { background:#9B59B6; color:white; border:none; border-radius:4px;"
             " padding:0 10px; font-size:10px; font-weight:600; }"
             "QPushButton:hover { background:#8E44AD; }"
+            "QPushButton:disabled { background:#E2E6EA; color:#9AA5B1; }"
         )
         btn_ia.clicked.connect(self._ia_generar_spec)
         hl.addWidget(btn_ia)
 
-        hl.addWidget(_boton_guardar(tr("Guardar especificación"), self._guardar_spec))
+        btn_g = _boton_guardar(tr("Guardar especificación"), self._guardar_spec)
+        hl.addWidget(btn_g)
+        # Se apagan en solo lectura con la barra de formato (ronda visual
+        # 3.2.10: seguían con color de activos).
+        self._spec_acciones = [btn_todo, btn_ia, btn_g]
         _fijar_alto_cabecera(hdr)
         vl.addWidget(hdr)
 
@@ -4075,9 +4096,16 @@ class ProyectoView(QWidget):
         # Issue #40: ajustar el total desde el pie (abre en el modo utilidad).
         btn_ajuste = QPushButton(tr("Ajustar a un importe…"))
         btn_ajuste.setCursor(Qt.PointingHandCursor)
-        btn_ajuste.setStyleSheet(btn_back.styleSheet())
+        btn_ajuste.setStyleSheet(
+            btn_back.styleSheet()
+            + "QPushButton:disabled { color:rgba(255,255,255,0.35);"
+              " border-color:rgba(255,255,255,0.15); }")
         btn_ajuste.clicked.connect(lambda: self._ajustar_importe('utilidad'))
         hdr_hl.addWidget(btn_ajuste)
+        # En solo lectura se ve apagado (ronda visual 3.2.10: parecía activo
+        # y al pulsarlo avisaba «Operación no permitida»).
+        self._btn_ajuste_pie = btn_ajuste
+        self._sincronizar_btn_ajuste_pie()
         # El total ya se muestra en la barra de pestañas de proyecto (arriba).
         vl.addWidget(hdr)
 
@@ -4136,7 +4164,16 @@ class ProyectoView(QWidget):
         conn.commit()
         conn.close()
 
+    def _sincronizar_btn_ajuste_pie(self):
+        b = getattr(self, '_btn_ajuste_pie', None)
+        if b is None:
+            return
+        ok = bool(self._ed_presupuesto and self._ed_pie)
+        b.setEnabled(ok)
+        b.setToolTip("" if ok else tr("El proyecto está en solo lectura."))
+
     def cargar_pie(self):
+        self._sincronizar_btn_ajuste_pie()
         conn = get_db()
         proy   = conn.execute("SELECT * FROM proyectos WHERE id=?", (self.pid,)).fetchone()
         rubros = conn.execute(
@@ -5662,12 +5699,15 @@ class ProyectoView(QWidget):
             "QPushButton { background:#9B59B6; color:white; border:none; border-radius:4px;"
             " padding:0 10px; font-size:10px; font-weight:600; }"
             "QPushButton:hover { background:#8E44AD; }"
+            "QPushButton:disabled { background:#E2E6EA; color:#9AA5B1; }"
         )
         btn_ia.clicked.connect(self._ia_generar_memoria)
         hl.addWidget(btn_ia)
 
-        hl.addWidget(_boton_guardar(_tr_m("Guardar memoria descriptiva"),
-                                    self._guardar_memoria))
+        btn_g = _boton_guardar(_tr_m("Guardar memoria descriptiva"),
+                               self._guardar_memoria)
+        hl.addWidget(btn_g)
+        self._mem_acciones = [btn_ia, btn_g]
         _fijar_alto_cabecera(hdr)
         vl.addWidget(hdr)
 
@@ -13171,6 +13211,19 @@ class ProyectoView(QWidget):
             if self._root_stack.currentWidget() is self._control_view:
                 self._control_view.cargar()
 
+    def _acotar_alto_minimo(self):
+        """Mínimos de alto explícitos para el árbol, las pestañas y el chat.
+
+        Sin ellos el QSplitter sumaba el mínimo «natural» de cada parte
+        (árbol 212 + pestañas 223 + chat 215, aunque el chat esté plegado) y
+        la vista de proyecto exigía ~700 px: en 1366×768 al 125 % la ventana
+        no cabía (ronda visual 3.2.10). Las tablas se desplazan solas."""
+        self.hsplit.widget(0).setMinimumHeight(140)
+        self.tabs.setMinimumHeight(140)
+        chat = getattr(self, '_chat_acu', None)
+        if chat is not None:
+            chat.setMinimumHeight(90)
+
     def _completar_panel_tabs(self):
         """Segunda etapa de la construcción (ver _build_ui): reemplaza el
         placeholder del splitter por el panel real de tabs y encadena el
@@ -13183,6 +13236,7 @@ class ProyectoView(QWidget):
             return   # la pestaña se cerró antes de completarse
         self.hsplit.setStretchFactor(0, 55)
         self.hsplit.setStretchFactor(1, 45)
+        self._acotar_alto_minimo()
         self._restaurar_splitters()
         self._on_resize_settled()
         if not self._editable:

@@ -122,3 +122,22 @@ def test_en_elaboracion_el_pie_sigue_editable():
     v.inp_total_nombre.setText("COSTO DE INVERSIÓN")
     v.inp_total_nombre.editingFinished.emit()
     assert _foto()[2] == "COSTO DE INVERSIÓN" != antes[2]
+
+
+# ── Ronda visual 3.2.10: botones que parecían activos en solo lectura ──────
+
+@pytest.mark.parametrize('estado, activo', [('revision', False),
+                                            ('elaboracion', True)])
+def test_ajustar_a_un_importe_se_apaga_en_solo_lectura(estado, activo):
+    v, _pag = _vista_en_pie(estado)
+    assert v._btn_ajuste_pie.isEnabled() is activo
+
+
+@pytest.mark.parametrize('estado, activo', [('ejecutado', False),
+                                            ('elaboracion', True)])
+def test_ia_y_guardar_de_specs_y_memoria_se_apagan(estado, activo):
+    v, _pag = _vista_en_pie(estado)
+    v._aplicar_modo_solo_lectura()
+    botones = list(v._spec_acciones) + list(getattr(v, '_mem_acciones', []))
+    assert len(v._spec_acciones) == 3
+    assert all(b.isEnabled() is activo for b in botones)

@@ -26,7 +26,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QRect, Qt                                # noqa: E402
 from PySide6.QtGui import QScreen                                   # noqa: E402
-from PySide6.QtWidgets import QApplication, QMainWindow             # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow     # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
 
@@ -323,3 +323,76 @@ def test_el_combo_de_proveedores_tiene_el_estilo_de_los_demas_combos():
         assert QColor(img.pixel(img.width() - 1, img.height() // 2)).name() == '#d4d4d4'
     finally:
         _app.setStyleSheet('')
+
+
+# ── Ronda visual en Windows de la 3.2.10 ─────────────────────────────────────
+# 1366×768 al 125 % deja ~580 px lógicos útiles: la ventana no bajaba de
+# ~620 (barra lateral) y ~700 (vista de proyecto), y el inicio de sesión
+# medía 658.
+
+def _ventana_principal():
+    from views.main_window import MainWindow
+    mw = MainWindow(usuario=_admin())
+    mw.show()
+    _pump(10)
+    _VIVAS.append(mw)
+    return mw
+
+
+def test_la_ventana_principal_cabe_en_580_px_de_alto():
+    mw = _ventana_principal()
+    assert mw.minimumHeight() <= 520
+    assert mw.centralWidget().minimumSizeHint().height() <= 520
+    # «Salir» sigue alcanzable: la barra lateral se desplaza.
+    assert mw._sb_scroll.widget() is mw._sb_content
+
+
+def test_la_vista_de_proyecto_no_exige_700_px():
+    v = _vista()
+    assert v.minimumSizeHint().height() <= 520, v.minimumSizeHint()
+
+
+def test_el_inicio_de_sesion_cabe_en_una_pantalla_baja(pantalla):
+    from views.login_dialog import LoginDialog
+    pantalla(1093, 560)           # 1366×768 al 125 %, sin la barra de tareas
+    dlg = LoginDialog()
+    dlg.show()
+    _pump()
+    _VIVAS.append(dlg)
+    assert dlg.height() <= 560 - 80
+    assert dlg.minimumSizeHint().height() <= 300
+
+
+def test_las_cabeceras_numericas_del_acu_e_insumos_van_a_la_derecha():
+    from views.proyecto_view import _COL_DESP_ACU
+    v = _vista()
+    v._completar_panel_tabs()
+    _pump()
+    for tbl, cols in ((v.tbl_acu, (3, 4, 5, 6, _COL_DESP_ACU)),
+                      (v.tbl_ins, (3, 4, 5))):
+        for c in cols:
+            al = Qt.Alignment(tbl.horizontalHeaderItem(c).textAlignment())
+            assert al & Qt.AlignRight, tbl.horizontalHeaderItem(c).text()
+
+
+def test_los_titulos_de_especificaciones_y_metrados_eliden():
+    from views.proyecto_view import _LabelElidido
+    v = _vista()
+    v._completar_panel_tabs()
+    _pump()
+    for lbl in (v.lbl_spec_titulo, v.lbl_met_titulo):
+        assert isinstance(lbl, _LabelElidido)
+        lbl.resize(120, 20)
+        lbl.setText("01.01  " + "PARTIDA DE NOMBRE MUY LARGO " * 4)
+        assert lbl.toolTip().startswith("01.01")
+        assert QLabel.text(lbl).endswith("…")
+
+
+def test_configurar_formato_no_se_corta():
+    from PySide6.QtWidgets import QPushButton
+    from views.reportes_view import ReportesView
+    rv = ReportesView(PID, autoselect=False)
+    _VIVAS.append(rv)
+    b = next(b for b in rv.findChildren(QPushButton)
+             if b.text().startswith("Configurar formato"))
+    assert b.minimumWidth() >= b.fontMetrics().horizontalAdvance(b.text()) + 18

@@ -161,7 +161,36 @@ class LoginDialog(QDialog):
         root.setSpacing(0)
 
         root.addWidget(self._make_header())
-        root.addWidget(self._make_body())
+        # El cuerpo en un scroll: entero pide ~540 px y con la cabecera el
+        # diálogo medía 658, más que una pantalla de 768 al 125 % (ronda
+        # visual 3.2.10: se salía por abajo). Si cabe, no se ve barra.
+        from PySide6.QtWidgets import QScrollArea
+        body = self._make_body()
+        self._scroll_body = QScrollArea()
+        self._scroll_body.setWidget(body)
+        self._scroll_body.setWidgetResizable(True)
+        self._scroll_body.setFrameShape(QFrame.NoFrame)
+        self._scroll_body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll_body.setStyleSheet("QScrollArea { background:white; border:none; }")
+        root.addWidget(self._scroll_body, 1)
+
+    def sizeHint(self):
+        # Alto natural (cabecera + cuerpo entero) acotado a la pantalla.
+        from PySide6.QtCore import QSize
+        h = 120 + self._scroll_body.widget().sizeHint().height() + 2
+        from utils.pantalla import tope_pantalla
+        tope = tope_pantalla(self)
+        if tope is not None:
+            h = min(h, tope[1])
+        return QSize(400, h)
+
+    def minimumSizeHint(self):
+        from PySide6.QtCore import QSize
+        return QSize(400, 260)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self.resize(400, self.sizeHint().height())
 
     def _make_header(self) -> QFrame:
         hdr = QFrame()

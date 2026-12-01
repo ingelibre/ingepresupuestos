@@ -473,7 +473,8 @@ class MainWindow(QMainWindow):
         self._resize_origin = None
         self._resize_geom = None
         self.setWindowTitle("IngePresupuestos")
-        self.setMinimumSize(900, 600)
+        # 520 de alto: 1366×768 al 125 % deja ~580 px útiles (ronda 3.2.10).
+        self.setMinimumSize(780, 520)
         # Tamaño inicial cómodo (sino el WM le da el min size). El usuario
         # puede maximizar o redimensionar; QSettings podría persistir esto
         # en una iteración futura.
@@ -739,7 +740,30 @@ class MainWindow(QMainWindow):
             cv.addWidget(btn, alignment=Qt.AlignHCenter)
             self._bot_btns.append(btn)
 
-        vl.addWidget(self._sb_content)
+        # En un scroll: los nueve botones piden ~620 px de alto y, fijos,
+        # imponían ese mínimo a la ventana entera. En una pantalla baja
+        # (1366×768 al 125 %, o la app al 200 %) «Salir» quedaba cortado y la
+        # ventana no cabía (ronda visual 3.2.10). Ahora la barra se desplaza.
+        from PySide6.QtWidgets import QScrollArea
+        sb_scroll = QScrollArea()
+        sb_scroll.setWidget(self._sb_content)
+        sb_scroll.setWidgetResizable(True)
+        sb_scroll.setFrameShape(QFrame.NoFrame)
+        sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sb_scroll.setMinimumHeight(0)
+        sb_scroll.setStyleSheet(
+            "QScrollArea { background:transparent; border:none; }"
+            " QScrollArea > QWidget > QWidget { background:transparent; }"
+            " QScrollBar:vertical { background:transparent; width:6px; margin:0; }"
+            " QScrollBar::handle:vertical { background:rgba(255,255,255,0.25);"
+            " border-radius:3px; min-height:24px; }"
+            " QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical"
+            " { height:0; }"
+            " QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
+            " { background:transparent; }")
+        self._sb_scroll = sb_scroll
+        vl.addWidget(sb_scroll, 1)
         return sb
 
     # ── Headerbar ─────────────────────────────────────────────────────────────

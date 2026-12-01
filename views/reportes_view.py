@@ -1230,6 +1230,16 @@ class ReportesView(QWidget):
             f"  color:{ORANGE_DARK}; }}"
         )
         btn_fmt.clicked.connect(self._abrir_editor_formato)
+        # Ancho medido con la fuente del QSS (12 px, 500) + icono, padding y
+        # borde: con la escala al 200 % el sizeHint quedaba corto y el texto
+        # salía «Configurar format» sin «…» (ronda visual 3.2.10).
+        from PySide6.QtGui import QFont, QFontMetrics
+        _f = QFont(btn_fmt.font())
+        _f.setPixelSize(12)
+        _f.setWeight(QFont.Weight.Medium)
+        btn_fmt.setMinimumWidth(max(
+            btn_fmt.sizeHint().width(),
+            QFontMetrics(_f).horizontalAdvance(btn_fmt.text()) + 18 + 8 + 28 + 2 + 10))
         hl.addWidget(btn_fmt)
 
         # Tema de los reportes (complementos de aspecto)
