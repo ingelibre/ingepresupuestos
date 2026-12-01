@@ -4589,9 +4589,10 @@ class reporte_compuesto:
         self._previo = _COMPUESTO
         # Los cuerpos maquetados duran la sesión (core/cache_reportes): la
         # clave es el HTML mismo, así que el Completo siguiente reutiliza los
-        # de las secciones que no cambiaron.
-        from core.cache_reportes import maquetas
-        _COMPUESTO = {'docs': maquetas(), 'contar': False}
+        # de las secciones que no cambiaron. Y los de ESTA generación se
+        # quedan hasta que termine aunque la sesión los suelte por tope.
+        from core.cache_reportes import maquetas_de_una_generacion
+        _COMPUESTO = {'docs': maquetas_de_una_generacion(), 'contar': False}
         return _COMPUESTO
 
     def __exit__(self, *_exc):

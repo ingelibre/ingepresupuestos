@@ -657,3 +657,34 @@ def test_completo_progresivo_del_centro(monkeypatch):
     finally:
         v.close()
         v.deleteLater()
+
+
+def test_el_completo_maqueta_cada_cuerpo_una_vez(vista, monkeypatch):
+    """Una generación del Completo pide cada cuerpo dos o tres veces (contar
+    hojas, dibujar y redibujar con el «de N» final), pero lo maqueta UNA vez
+    aunque el almacén de la sesión no pueda guardarlo. Con el seed grande
+    (396, ~919 partidas) los cuerpos pasan el tope de la sesión y el LRU los
+    soltaba entre pasada y pasada: cada sección se maquetaba tres veces (99 s
+    en vez de ~35). Y sale igual que sin caché."""
+    from collections import Counter
+    monkeypatch.setattr(cr, '_MAQUETAS', cr._Maquetas(1))     # no cabe nada
+    pedidos, maquetados = Counter(), Counter()
+    R = pr._PdfRenderer
+
+    def contar(nombre, cuenta):
+        orig = getattr(R, nombre)
+
+        def envoltura(self, body_html, *a, **k):
+            cuenta[(nombre, body_html, self._pagina_logica())] += 1
+            return orig(self, body_html, *a, **k)
+        monkeypatch.setattr(R, nombre, envoltura)
+    contar('_render_to_path', pedidos)
+    contar('_maquetar', maquetados)
+    contar('_maquetar_por_bloques', maquetados)
+    hojas = _leer(vista.generar_pdf_sincrono('completo', rapido=False))
+    assert max(pedidos.values()) >= 2, "la prueba no pidió nada dos veces"
+    veces = sorted(maquetados.values())
+    assert veces and veces[-1] == 1, veces
+    sin = _sin_cache(lambda: _leer(vista.generar_pdf_sincrono(
+        'completo', rapido=False)), monkeypatch)
+    assert hojas == sin, _diferencias(hojas, sin)
