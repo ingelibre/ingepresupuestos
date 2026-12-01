@@ -220,6 +220,30 @@ def test_proyecto_nuevo_en_colombia_nace_con_su_pie_aiu():
         _borrar_pais()
 
 
+def test_presupuesto_importado_en_colombia_queda_en_pesos_con_su_pie():
+    """Un presupuesto importado (S10, PowerCost, Delphin…) sin pie propio
+    toma la moneda y el pie del país, como un proyecto nuevo. Antes quedaba
+    en soles con IGV 18 % (los valores por defecto de la tabla)."""
+    from core import importer
+    _borrar_pais()
+    paises.aplicar_pais('CO')
+    try:
+        pid = importer.guardar_importacion(
+            {'nombre': 'Importado'},
+            [{'item': '01', 'descripcion': 'X', 'unidad': 'm2', 'metrado': 1,
+              'precio_unitario': 1000, 'nivel': 1, 'es_titulo': 0}], {}, [], None)
+        conn = d.get_db()
+        try:
+            p = conn.execute("SELECT moneda, igv_pct FROM proyectos WHERE id=?",
+                             (pid,)).fetchone()
+        finally:
+            conn.close()
+        assert (p['moneda'], p['igv_pct']) == ('Pesos Colombianos', 19.0)
+        assert d.calcular_totales(pid)[1]['total'] == 1279.5      # AIU
+    finally:
+        _borrar_pais()
+
+
 def test_la_bienvenida_sale_solo_si_falta_el_pais():
     from views.pais_dialog import PaisBienvenidaDialog
     _borrar_pais()

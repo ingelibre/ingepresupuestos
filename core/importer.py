@@ -1138,12 +1138,21 @@ def guardar_importacion(info: dict, partidas_data: list, acus_data: dict = None,
     """
     acus_data = acus_data or {}
     conn = get_db()
+    # Moneda y tasas del país configurado, como un proyecto nuevo (#9): sin
+    # esto un presupuesto importado en Colombia quedaba en soles con IGV 18 %
+    # (los valores por defecto de la tabla). Lo que traiga el archivo manda.
+    from core.database import get_config
+    from core.paises import impuesto, indirectos_defecto
+    gf_def, util_def = indirectos_defecto()
     cur = conn.execute(
-        """INSERT INTO proyectos (nombre, cliente, ubicacion, sub_presupuesto, costo_al)
-           VALUES (?,?,?,?,?)""",
+        """INSERT INTO proyectos (nombre, cliente, ubicacion, sub_presupuesto, costo_al,
+           moneda, gf_pct, utilidad_pct, igv_pct)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
         (info.get('nombre') or 'Proyecto importado', info.get('cliente', ''),
          info.get('ubicacion', ''), info.get('sub_presupuesto', ''),
-         info.get('costo_al', ''))
+         info.get('costo_al', ''),
+         info.get('moneda') or get_config('moneda_defecto', 'Soles') or 'Soles',
+         gf_def, util_def, impuesto()[1])
     )
     pid = cur.lastrowid
 
@@ -1209,6 +1218,15 @@ def guardar_importacion(info: dict, partidas_data: list, acus_data: dict = None,
                 " VALUES (?,?,?,?,?,?,?,?)",
                 (pid, codigo, nombre, pct, activo, orden, tipo, mostrar_pct)
             )
+    else:
+        # Sin pie en el archivo: el del país, como un proyecto nuevo. Si no,
+        # en Colombia (AIU) el total cambiaba al abrir la pestaña «Pie».
+        from core.pie import lineas_por_defecto
+        proy = conn.execute("SELECT * FROM proyectos WHERE id=?", (pid,)).fetchone()
+        conn.executemany(
+            "INSERT INTO pie_rubros (proyecto_id, codigo, nombre, pct, activo,"
+            " orden, tipo, mostrar_pct) VALUES (?,?,?,?,?,?,?,?)",
+            [(pid, *linea) for linea in lineas_por_defecto(proy)])
     # Sub-presupuestos: si una partida trae `sub_ref` (nombre del sub al que
     # pertenece; None/ausente = Principal), la fila se crea en
     # sub_presupuestos por orden de aparición y la partida se cuelga de ella.
