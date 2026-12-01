@@ -156,3 +156,58 @@ def test_parcial_del_arbol_tras_la_planilla_es_un_monto(dec_metrado):
         assert tras_planilla == v._id_to_item[p].text(5)
     finally:
         d.set_decimales_metrado(2)
+
+
+# ── Especificaciones técnicas ────────────────────────────────────────────────
+
+def test_con_un_titulo_elegido_el_editor_de_specs_no_muestra_la_partida_anterior():
+    """Al pasar de una partida a un título el ACU quedaba en blanco (#6), pero
+    el editor de especificaciones seguía mostrando —y dejando editar— la de
+    la partida anterior; lo escrito ahí no se guardaba en ninguna parte."""
+    from PySide6.QtTest import QTest
+    pid, (p, otra) = _proyecto()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v.txt_spec.setPlainText('Spec de la zapata')
+    v._guardar_spec()
+    v.tree.setCurrentItem(v._id_to_item[p].parent())
+    QApplication.processEvents()
+    assert v.txt_spec.toPlainText() == ''
+    assert 'ZAPATAS' not in v.lbl_spec_titulo.text()
+    v.tree.setCurrentItem(v._id_to_item[p])
+    assert v.txt_spec.toPlainText() == 'Spec de la zapata'
+
+
+def test_la_ia_no_escribe_especificaciones_en_un_proyecto_aprobado(monkeypatch):
+    """«✨ IA» y «Todo» escriben en la BD: en «Aprobado» (specs de solo
+    lectura) lo hacían igual."""
+    from PySide6.QtWidgets import QMessageBox
+    import views.proyecto_view as pv
+    pid, (p, _) = _proyecto()
+    _sql("UPDATE proyectos SET estado='aprobado' WHERE id=?", pid)
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    avisos, abiertos = [], []
+    monkeypatch.setattr(QMessageBox, 'information',
+                        staticmethod(lambda *a, **k: avisos.append(a[1])))
+    monkeypatch.setattr(pv._DialogIASpec, 'exec', lambda s: abiertos.append(s) or 0)
+    monkeypatch.setattr(pv._DialogIATodo, 'exec', lambda s: abiertos.append(s) or 0)
+    v._ia_generar_spec()
+    v._ia_generar_todo()
+    assert abiertos == [] and len(avisos) == 2
+
+
+def test_generar_todas_las_specs_sin_clave_se_detiene_y_lo_dice(monkeypatch):
+    """Sin clave de IA, «Todo» probaba partida por partida con 0,4 s de
+    pausa y terminaba en verde: «Completado. 0 especificaciones guardadas»."""
+    import views.proyecto_view as pv
+    pid, ids = _proyecto()
+    d.set_config('api_key', '')
+    d.set_config('ia_proveedor', '')
+    w = pv._WorkerEspecsTodo(pid, omitir_existentes=False)
+    progreso, fin = [], []
+    w.progreso.connect(lambda *a: progreso.append(a))
+    w.terminado.connect(lambda *a: fin.append(a))
+    w.run()
+    assert len(progreso) == 1
+    assert fin and fin[0][0] == 0 and 'clave' in fin[0][1].lower()

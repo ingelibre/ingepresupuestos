@@ -6189,6 +6189,17 @@ class ProyectoView(QWidget):
         self._btn_acu_vinculo.hide()
         self.inp_rend.setText("")
         self.lbl_rend_unidad.setText("")
+        # La especificación también es de la partida: sin partida el editor
+        # queda vacío. Antes seguía mostrando la anterior (al elegir un
+        # título, borrar la partida o cambiar de sub-presupuesto) y lo que se
+        # escribía ahí no se guardaba en ninguna parte.
+        if hasattr(self, 'txt_spec'):
+            self.txt_spec.blockSignals(True)
+            self.txt_spec.clear()
+            self.txt_spec.blockSignals(False)
+            self._spec_modificada = False
+            self.lbl_spec_titulo.setText(tr("Especificaciones técnicas"))
+            self.lbl_spec_estado.setText("")
 
     def cargar_acu(self, part_id: int):
         self._partida_actual_id = part_id
@@ -11233,6 +11244,10 @@ class ProyectoView(QWidget):
         self.btn_spec_fichas.setText(f"📎 {n}" if n else "📎")
 
     def _ia_generar_spec(self):
+        # La IA escribe la especificación en la BD: en «Aprobado» o «En
+        # ejecución» (specs de solo lectura) la sobrescribía igual.
+        if not self._require_editable(N_('generar especificaciones'), 'specs'):
+            return
         if self._partida_actual_id is None:
             QMessageBox.information(self, tr("Generar spec"), tr("Seleccione una partida primero."))
             return
@@ -11263,6 +11278,8 @@ class ProyectoView(QWidget):
                 self._actualizar_indicador_spec(self._partida_actual_id, True)
 
     def _ia_generar_todo(self, omitir_existentes: bool = True):
+        if not self._require_editable(N_('generar especificaciones'), 'specs'):
+            return
         nombre = self._proy.get('nombre', '')
         dlg = _DialogIATodo(self, self.pid, nombre,
                             omitir_existentes=omitir_existentes)
@@ -13370,6 +13387,8 @@ class ProyectoView(QWidget):
         self.lbl_cd.show()
 
     def _on_sub_ppto_cambiado(self, sub_id):
+        if self._spec_modificada and self._partida_actual_id:
+            self._guardar_spec()
         self._sub_ppto_id = sub_id
         self._acu_en_blanco()
         self._cargar_sub_pptos()   # redibuja tabs con nuevo activo
@@ -14294,7 +14313,15 @@ class _WorkerEspecsTodo(QThread):
                     self.progreso.emit(i + 1, total, f"[omitida]  {desc}")
                     continue
                 self.progreso.emit(i + 1, total, desc)
-                texto, _err = generar_spec_partida(p['id'])
+                texto, err = generar_spec_partida(p['id'])
+                if err:
+                    # Sin clave, con la clave rechazada o sin red, fallaba
+                    # partida por partida (0,4 s cada una: minutos en un
+                    # proyecto grande) y terminaba en verde con «0
+                    # especificaciones guardadas». Se detiene y lo dice;
+                    # «Reintentar» con «Omitir…» sigue donde quedó.
+                    self.terminado.emit(guardadas, err)
+                    return
                 if texto:
                     guardadas += 1
                 time.sleep(0.4)   # evitar rate-limit
