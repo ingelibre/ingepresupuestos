@@ -1219,7 +1219,60 @@ def init_db():
         except Exception:
             pass
 
+    # Datos huérfanos de proyectos borrados hasta la 3.2.8: el menú de la
+    # tarjeta en Inicio borraba con una conexión sin `PRAGMA foreign_keys`
+    # y el ON DELETE CASCADE no corría. One-shot con bandera.
+    try:
+        if not conn.execute("SELECT 1 FROM configuracion"
+                            " WHERE clave='huerfanos_limpios'").fetchone():
+            limpiar_huerfanos(conn)
+            conn.execute("INSERT OR REPLACE INTO configuracion (clave, valor)"
+                         " VALUES ('huerfanos_limpios', '1')")
+            conn.commit()
+    except Exception:
+        conn.rollback()
+
     conn.close()
+
+
+def limpiar_huerfanos(conn) -> dict:
+    """Borra las filas cuyo padre ya no existe, siguiendo las claves
+    foráneas declaradas: lo que el ON DELETE CASCADE habría borrado se
+    borra, y lo que habría quedado en NULL (SET NULL) pasa a NULL. Las
+    claves sin acción (insumo del catálogo, usuario, categoría de MO) no
+    se tocan: ahí un hueco no significa que la fila sobre.
+
+    Repite hasta que no queda nada, porque borrar una partida huérfana
+    deja huérfanos a sus insumos de ACU. Devuelve {tabla: filas}. No hace
+    commit: la transacción es del que llama."""
+    acciones = {}
+    for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"):
+        for f in conn.execute(f"PRAGMA foreign_key_list('{t}')"):
+            # (id, seq, tabla padre, columna, ..., on_update, on_delete, ...)
+            acciones[(t, f[0])] = (f[3], (f[6] or '').upper())
+    total: dict[str, int] = {}
+    for _vuelta in range(20):
+        borrar, anular = {}, {}
+        for tabla, rowid, _padre, fkid in conn.execute(
+                "PRAGMA foreign_key_check").fetchall():
+            if rowid is None:
+                continue
+            col, accion = acciones.get((tabla, fkid), (None, ''))
+            if accion == 'CASCADE':
+                borrar.setdefault(tabla, set()).add(rowid)
+            elif accion == 'SET NULL' and col:
+                anular.setdefault((tabla, col), set()).add(rowid)
+        if not borrar and not anular:
+            break
+        for (tabla, col), ids in anular.items():
+            for rid in ids:
+                conn.execute(f'UPDATE "{tabla}" SET "{col}"=NULL WHERE rowid=?',
+                             (rid,))
+        for tabla, ids in borrar.items():
+            for rid in ids:
+                conn.execute(f'DELETE FROM "{tabla}" WHERE rowid=?', (rid,))
+            total[tabla] = total.get(tabla, 0) + len(ids)
+    return total
 
 # ─── HELPERS DE USUARIOS ──────────────────────────────────────────────────────
 # VESTIGIAL. El dueño de usuarios/sesión es `utils/auth.py`; lo de acá quedó

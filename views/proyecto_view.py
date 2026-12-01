@@ -2193,6 +2193,11 @@ class ProyectoView(QWidget):
                 w = getattr(self, nombre, None)
                 if w is not None and hasattr(w, 'setReadOnly'):
                     w.setReadOnly(not self._ed_specs)
+            # El pie se construye según `_ed_pie`: si está a la vista, se
+            # rehace para que bloquee (o libere) sus controles.
+            if (hasattr(self, '_root_stack')
+                    and self._root_stack.currentIndex() == 1):
+                QTimer.singleShot(0, self._render_pie)
         except Exception:
             pass
 
@@ -4195,6 +4200,10 @@ class ProyectoView(QWidget):
         manual_row = next((r for r in rows if r['tipo'] == 'manual'), None)
         is_manual  = manual_row is not None
         detail_rows = [r for r in rows if r['tipo'] in ('grupo', 'item')]
+        # Solo lectura (revisión, aprobado, ejecución, invitado): el pie se
+        # ve igual pero sin botones de edición, sin arrastre y con los
+        # campos bloqueados. Los handlers repiten el guard por si acaso.
+        ro = not self._ed_pie
         detail_total = sum(
             (i['cantidad'] or 0)
             * ((i['pct_participacion'] or 100) / 100) * (i['precio'] or 0)
@@ -4228,7 +4237,7 @@ class ProyectoView(QWidget):
         hdr_hl.addWidget(lbl_pct)
 
         # Botones + Grupo / + Ítem — izquierda, junto al título
-        if not is_manual:
+        if not is_manual and not ro:
             def _hbtn_left(text, slot):
                 b = QPushButton(text)
                 b.setCursor(Qt.PointingHandCursor)
@@ -4276,6 +4285,8 @@ class ProyectoView(QWidget):
         btn_man = _toggle_btn(tr("Monto manual"), is_manual)
 
         def _ir_detalle():
+            if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                return
             conn = get_db()
             conn.execute(
                 "DELETE FROM gastos_generales WHERE proyecto_id=? AND rubro=? AND tipo='manual'",
@@ -4285,6 +4296,8 @@ class ProyectoView(QWidget):
             self._render_pie()
 
         def _ir_manual():
+            if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                return
             monto_actual = manual_row['precio'] if manual_row else 0.0
             conn = get_db()
             conn.execute(
@@ -4302,6 +4315,10 @@ class ProyectoView(QWidget):
 
         btn_det.clicked.connect(_ir_detalle)
         btn_man.clicked.connect(_ir_manual)
+        if ro:
+            for _b in (btn_det, btn_man):
+                _b.setEnabled(False)
+                _b.setCursor(Qt.ArrowCursor)
         # Total del rubro — visible arriba, antes de los toggles, para no tener
         # que bajar al pie a leerlo. En modo manual = el monto ingresado.
         total_hdr = (manual_row['precio'] or 0) if is_manual else detail_total
@@ -4347,6 +4364,8 @@ class ProyectoView(QWidget):
             inp_monto.setPlaceholderText("0.00")
 
             def _save_manual():
+                if not self._ed_pie:
+                    return
                 try:
                     monto = parse_num(inp_monto.text(), self._moneda)
                 except Exception:
@@ -4360,6 +4379,7 @@ class ProyectoView(QWidget):
                 conn.commit(); conn.close()
                 QTimer.singleShot(0, self._render_pie)
 
+            inp_monto.setReadOnly(ro)
             inp_monto.editingFinished.connect(_save_manual)
             inp_hl.addStretch()
             inp_hl.addWidget(inp_monto)
@@ -4370,6 +4390,7 @@ class ProyectoView(QWidget):
                 tr("Ingresa el monto total directamente.\n"
                 "Puedes volver a «Con detalle» para usar la tabla de ítems.")
             )
+            lbl_hint.setVisible(not ro)
             lbl_hint.setStyleSheet(f"color:{SLATE_100}; font-size:10px; border:none;")
             lbl_hint.setAlignment(Qt.AlignCenter)
             body_vl.addWidget(lbl_hint)
@@ -4440,7 +4461,8 @@ class ProyectoView(QWidget):
                         f = QFont(); f.setBold(True); cell.setFont(f)
                         tbl.setItem(r, c, cell)
                     tbl.setRowHeight(r, 22)
-                    tbl.setCellWidget(r, COL_DEL, _del_btn_for(row['id']))
+                    if not ro:
+                        tbl.setCellWidget(r, COL_DEL, _del_btn_for(row['id']))
                 else:
                     pp  = row['pct_participacion']
                     cant = row['cantidad']
@@ -4469,8 +4491,11 @@ class ProyectoView(QWidget):
                             (Qt.AlignRight | Qt.AlignVCenter) if c > 0
                             else (Qt.AlignLeft | Qt.AlignVCenter)
                         )
+                        if ro:
+                            cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                         tbl.setItem(r, c, cell)
-                    tbl.setCellWidget(r, COL_DEL, _del_btn_for(row['id']))
+                    if not ro:
+                        tbl.setCellWidget(r, COL_DEL, _del_btn_for(row['id']))
 
                 tbl.item(r, 0).setData(Qt.UserRole,     row['id'])
                 tbl.item(r, 0).setData(Qt.UserRole + 1, row['tipo'])
@@ -4479,14 +4504,17 @@ class ProyectoView(QWidget):
             tbl.resizeRowsToContents()
 
             # Drag & drop para reordenar filas
-            tbl.setDragEnabled(True)
-            tbl.setAcceptDrops(True)
-            tbl.setDragDropMode(QAbstractItemView.InternalMove)
+            tbl.setDragEnabled(not ro)
+            tbl.setAcceptDrops(not ro)
+            tbl.setDragDropMode(QAbstractItemView.NoDragDrop if ro
+                                else QAbstractItemView.InternalMove)
             tbl.setDragDropOverwriteMode(False)
             tbl.setDropIndicatorShown(True)
             tbl.setDefaultDropAction(Qt.MoveAction)
 
             def _sync_drag_order(*_):
+                if not self._ed_pie:
+                    return
                 ids = [tbl.item(r, 0).data(Qt.UserRole)
                        for r in range(tbl.rowCount())
                        if tbl.item(r, 0) and tbl.item(r, 0).data(Qt.UserRole)]
@@ -4603,6 +4631,12 @@ class ProyectoView(QWidget):
                 rows_s = sorted(set(i.row() for i in base.selectedIndexes()))
                 n = len(rows_s)
                 menu = QMenu(base)
+                if ro:
+                    if rows_s:
+                        menu.addAction(f"{tr('Copiar')} ({n})  Ctrl+C")\
+                            .triggered.connect(_copy_sel)
+                        menu.exec(base.viewport().mapToGlobal(pos))
+                    return
                 # Agregar
                 menu.addAction("+ " + tr("Ítem") + "\tIns").triggered.connect(
                     lambda: self._gg_agregar_item(cod))
@@ -5025,7 +5059,10 @@ class ProyectoView(QWidget):
         )
         hdr_hl.addWidget(lbl_h)
         hdr_hl.addStretch()
-        lbl_hint = QLabel(tr("Arrastra ⠿ para reordenar"))
+        # Solo lectura: mismas líneas, sin arrastre, sin × y sin botones
+        # para agregar; checkbox, nombres y % quedan bloqueados.
+        ro = not self._ed_pie
+        lbl_hint = QLabel(tr("Solo lectura") if ro else tr("Arrastra ⠿ para reordenar"))
         lbl_hint.setStyleSheet(f"color:{SLATE_100}; font-size:9px; border:none;")
         hdr_hl.addWidget(lbl_hint)
         vl.addWidget(hdr)
@@ -5041,6 +5078,8 @@ class ProyectoView(QWidget):
         conn.close()
 
         def _guardar_fijo(cod, texto):
+            if not self._ed_pie:
+                return
             val = parse_num_opt(texto, self._moneda,
                                 mostrado=not get_decimales_ppto())
             if val is None or val == fijos.get(cod):
@@ -5053,6 +5092,10 @@ class ProyectoView(QWidget):
             QTimer.singleShot(0, self._render_pie)
 
         list_w = _RubDragList()
+        if ro:
+            list_w.setDragDropMode(QAbstractItemView.NoDragDrop)
+            list_w.setDragEnabled(False)
+            list_w.setAcceptDrops(False)
         list_w.setFrameShape(QFrame.NoFrame)
         list_w.setStyleSheet(f"""
             QListWidget {{
@@ -5068,6 +5111,9 @@ class ProyectoView(QWidget):
         """)
 
         def _save_all():
+            if not self._ed_pie:
+                self._render_pie()      # descarta cualquier cambio en pantalla
+                return
             conn = get_db()
             conn.execute("DELETE FROM pie_rubros WHERE proyecto_id=?", (self.pid,))
             for i, r in enumerate(self._pl_data):
@@ -5085,6 +5131,8 @@ class ProyectoView(QWidget):
             self._render_pie()
 
         def _save_field(idx, field, value):
+            if not self._ed_pie:
+                return
             self._pl_data[idx][field] = value
             rid = self._pl_data[idx].get('id')
             if rid:
@@ -5102,6 +5150,8 @@ class ProyectoView(QWidget):
         list_w.reordered.connect(_sync_order)
 
         def _del_by_row(row):
+            if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                return
             if 0 <= row < len(self._pl_data):
                 self._pl_data.pop(row)
                 _save_all()
@@ -5110,7 +5160,7 @@ class ProyectoView(QWidget):
 
         def _ctx_menu(pos):
             row = list_w.currentRow()
-            if row < 0:
+            if row < 0 or ro:
                 return
             menu = QMenu(list_w)
             act = menu.addAction(tr("Eliminar"))
@@ -5120,6 +5170,8 @@ class ProyectoView(QWidget):
         list_w.customContextMenuRequested.connect(_ctx_menu)
 
         def _del(idx):
+            if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                return
             self._pl_data.pop(idx)
             _save_all()
 
@@ -5150,6 +5202,11 @@ class ProyectoView(QWidget):
                 _df = _HandleDragFilter(list_w, i, parent=handle)
                 handle.installEventFilter(_df)
                 handle.setMouseTracking(True)
+                if ro:
+                    handle.removeEventFilter(_df)
+                    handle.setCursor(Qt.ArrowCursor)
+                    handle.setToolTip("")
+                    handle.setText("")
                 row_hl.addWidget(handle)
 
                 # Checkbox activo
@@ -5164,6 +5221,7 @@ class ProyectoView(QWidget):
                     list_w.setCurrentRow(idx)
                     QCheckBox.mousePressEvent(base, ev)
                 chk.mousePressEvent = _sel_chk
+                chk.setEnabled(not ro)
                 row_hl.addWidget(chk)
 
                 # Nombre editable
@@ -5181,6 +5239,7 @@ class ProyectoView(QWidget):
                     list_w.setCurrentRow(idx)
                     QLineEdit.focusInEvent(base, ev)
                 inp_n.focusInEvent = _select_on_focus
+                inp_n.setReadOnly(ro)
                 row_hl.addWidget(inp_n, stretch=1)
 
                 # Badge tipo
@@ -5210,11 +5269,14 @@ class ProyectoView(QWidget):
                         QLineEdit.focusInEvent(base, ev)
                     inp_pct.focusInEvent = _sel_pct
                     def _pct_done(idx=i, w=inp_pct):
+                        if not self._ed_pie:
+                            return
                         val = parse_num_opt(w.text(), self._moneda)
                         if val is None:
                             return
                         _save_field(idx, 'pct', val)
                         self._render_pie()
+                    inp_pct.setReadOnly(ro)
                     inp_pct.editingFinished.connect(_pct_done)
                     row_hl.addWidget(inp_pct)
                     lbl_p = QLabel("%")
@@ -5232,6 +5294,7 @@ class ProyectoView(QWidget):
                         f" border-radius:0; padding:1px 2px; font-size:11px;"
                         f" color:{SLATE_500}; background:transparent;"
                     )
+                    inp_f.setReadOnly(ro)
                     inp_f.editingFinished.connect(
                         lambda c=rub['codigo'], w=inp_f: _guardar_fijo(c, w.text()))
                     row_hl.addWidget(inp_f)
@@ -5246,10 +5309,15 @@ class ProyectoView(QWidget):
                         f" color:{BLUE_500 if rub.get('destacado') else SLATE_300}; }}")
 
                     def _destacar(_=False, idx=i):
+                        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                            return
                         _save_field(idx, 'destacado',
                                     0 if self._pl_data[idx].get('destacado') else 1)
                         QTimer.singleShot(0, self._render_pie)
                     b_dest.clicked.connect(_destacar)
+                    if ro:
+                        b_dest.setEnabled(False)
+                        b_dest.setCursor(Qt.ArrowCursor)
                     row_hl.addWidget(b_dest)
                 else:
                     sp = QWidget(); sp.setFixedWidth(58)
@@ -5270,6 +5338,8 @@ class ProyectoView(QWidget):
                     f" padding:0px; min-height:0px; min-width:0px; }}"
                 )
                 btn_x.clicked.connect(lambda _=False, idx=i: _del(idx))
+                if ro:
+                    btn_x.setVisible(False)
                 row_hl.addWidget(btn_x)
 
                 # Crear item y asignar widget
@@ -5300,7 +5370,7 @@ class ProyectoView(QWidget):
         _ITEM_H  = 37
         _LIST_H  = max(_ITEM_H, list_w.count() * _ITEM_H)
         _HDR_H   = 32
-        _FOOT_H  = 102
+        _FOOT_H  = 40 if ro else 102
         list_w.setFixedHeight(_LIST_H)
 
         vl.addWidget(list_w)
@@ -5335,26 +5405,28 @@ class ProyectoView(QWidget):
         def _guardar_total_nombre(previo=self.inp_total_nombre.text(),
                                   w=self.inp_total_nombre):
             nuevo = w.text().strip()
-            if nuevo == previo.strip():
+            if nuevo == previo.strip() or not self._ed_pie:
                 return
             conn = get_db()
             conn.execute("UPDATE proyectos SET total_nombre=? WHERE id=?",
                          (nuevo, self.pid))
             conn.commit(); conn.close()
             QTimer.singleShot(0, self._render_pie)
+        self.inp_total_nombre.setReadOnly(ro)
         self.inp_total_nombre.editingFinished.connect(_guardar_total_nombre)
         tot_hl.addWidget(self.inp_total_nombre, stretch=1)
         f_vl.addLayout(tot_hl)
 
         lbl_add = QLabel(tr("Agregar línea:"))
         lbl_add.setStyleSheet(f"color:{SLATE_300}; font-size:10px; border:none;")
-        f_vl.addWidget(lbl_add)
 
         add_hl = QHBoxLayout()
         add_hl.setSpacing(4)
         add_hl.setContentsMargins(0, 0, 0, 0)
 
         def _agregar(tipo):
+            if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                return
             # La línea nueva va DEBAJO de la seleccionada, como «insertar
             # partida»; sin selección, al final (David Ramos, 16 sep 2026).
             fijo = tipo == 'fijo'
@@ -5397,7 +5469,15 @@ class ProyectoView(QWidget):
             b.clicked.connect(lambda _, t=tipo: _agregar(t))
             add_hl.addWidget(b)
         add_hl.addStretch()
-        f_vl.addLayout(add_hl)
+        if not ro:
+            f_vl.addWidget(lbl_add)
+            f_vl.addLayout(add_hl)
+        else:
+            lbl_add.deleteLater()
+            for _k in range(add_hl.count()):
+                _w = add_hl.itemAt(_k).widget()
+                if _w is not None:
+                    _w.deleteLater()
         vl.addWidget(footer)
         # Fijar altura total de la card para evitar expansión en el scroll
         card.setFixedHeight(_HDR_H + _LIST_H + _FOOT_H + 2)
