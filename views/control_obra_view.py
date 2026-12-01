@@ -2867,6 +2867,10 @@ class _CuadernoPanel(QWidget):
     # ── Acciones ───────────────────────────────────────────────────────────────
 
     def _nuevo(self):
+        # También llega por el clic en el aviso «Sin días registrados», que
+        # se ve aunque el botón «+ Días» esté deshabilitado.
+        if not _co_editable(self._proy):
+            return
         dlg = _FechaDialog(self)
         if dlg.exec() != QDialog.Accepted:
             return

@@ -121,3 +121,25 @@ def test_control_de_obra_relee_el_estado_al_cambiar_de_pestana():
     cv.mostrar_tab(cv._idx_valo)
     assert not cv._valo_panel.btn_nueva.isEnabled()
     assert not cv._ro_banner.isHidden()
+
+
+def test_cuaderno_vacio_no_crea_dias_fuera_de_ejecucion(monkeypatch):
+    """El aviso «Sin días registrados — haz clic aquí» abría el diálogo y
+    creaba partes con el proyecto «En revisión» (el botón «+ Días» sí estaba
+    deshabilitado)."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QDialog
+    import views.control_obra_view as COV
+    sql("UPDATE proyectos SET estado='revision' WHERE id=?", PID)
+    proy = sql("SELECT * FROM proyectos WHERE id=?", PID)[0]
+    cv = COV.ControlObraView(PID, proy, lambda: None)
+    cv.cargar()
+    cv.mostrar_tab(cv._idx_cuaderno)
+    cp = cv._cuaderno_panel
+    assert not cp.btn_nuevo.isEnabled()
+    monkeypatch.setattr(COV._FechaDialog, 'exec', lambda self: QDialog.Accepted)
+    ev = QMouseEvent(QEvent.MouseButtonRelease, QPointF(5, 5), QPointF(5, 5),
+                     Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(cp._lbl_dias_vacio, ev)
+    assert not sql("SELECT id FROM parte_diario WHERE proyecto_id=?", PID)
