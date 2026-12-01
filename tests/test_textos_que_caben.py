@@ -174,3 +174,30 @@ def test_la_lista_del_inicio_muestra_la_fecha_local(en_lima):
         tbl = dv.findChild(_ListView).tbl
     fechas = {tbl.item(r, 9).text() for r in range(tbl.rowCount())}
     assert fechas == {'2026-11-30'}
+
+
+# ── Gantt ────────────────────────────────────────────────────────────────────
+
+def test_las_fechas_en_negrita_del_gantt_caben_enteras():
+    """El resumen del proyecto, el hito y los títulos llevan la fecha en
+    negrita con la fuente de la app: en 80 px salía «30/11/20…»."""
+    from views.cronograma_view import CronogramaView
+    c = d.get_db()
+    proy = dict(c.execute("SELECT * FROM proyectos WHERE id=397").fetchone())
+    c.close()
+    win = QMainWindow()
+    v = CronogramaView(397, proy, lambda: None)
+    win.setCentralWidget(v)
+    win.resize(1366, 768)
+    win.show()
+    _VIVAS.append(win)
+    v.cargar()
+    g = v._gantt_w
+    g.cargar()
+    _app.processEvents()
+    t = g.tbl
+    negritas = [(f, col) for f in range(t.rowCount()) for col in (5, 6)
+                if t.item(f, col) and t.item(f, col).text() and t.item(f, col).font().bold()]
+    assert len(negritas) >= 4
+    for f, col in negritas:
+        assert _cabe_en_celda(t, f, col), (t.item(f, col).text(), t.columnWidth(col))

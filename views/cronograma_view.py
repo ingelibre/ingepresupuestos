@@ -1919,8 +1919,19 @@ class GanttWidget(QWidget):
         self.tbl.setColumnWidth(1, 60)
         self.tbl.setColumnWidth(3, 44)   # Días calendario
         self.tbl.setColumnWidth(4, 44)   # Días laborables
-        self.tbl.setColumnWidth(5, 80)   # Inicio: fecha dd/mm/yyyy
-        self.tbl.setColumnWidth(6, 80)   # Fin:    fecha dd/mm/yyyy
+        # Inicio y Fin: dd/mm/yyyy. La fecha del resumen del proyecto, del
+        # hito y de los títulos va en negrita con la fuente de la app (más
+        # grande que los 11 px de la tabla): con 80 px salía «30/11/20…».
+        # Se mide esa negrita + el padding del QSS (8 px por lado) + el
+        # margen de texto del estilo.
+        _fn = QFont()
+        _fn.setBold(True)
+        _fm = QFontMetrics(_fn)
+        _fecha = max(_fm.horizontalAdvance(f"{d}{d}/{d}{d}/{d}{d}{d}{d}")
+                     for d in "0123456789") + 16 + 2 * (self.tbl.style().pixelMetric(
+                         QStyle.PM_FocusFrameHMargin, None, self.tbl) + 1)
+        self.tbl.setColumnWidth(5, max(80, _fecha))   # Inicio
+        self.tbl.setColumnWidth(6, max(80, _fecha))   # Fin
         self.tbl.setColumnWidth(7, 80)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.verticalHeader().setDefaultSectionSize(self.ROW_H)
