@@ -8509,10 +8509,9 @@ class ValorizadoWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
         Lee de los QTableWidget en pantalla (poblados por `cargar()`) — eso
         respeta período semanal/mensual y toggle "Mostrar fechas".
         """
-        from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
         from openpyxl.utils import get_column_letter
-        from core.exporter import _xlsx_header_pdf_style
+        from core.exporter import _xlsx_header_pdf_style, _Libro as Workbook
         from utils.theme import accent_reportes
 
         wb = Workbook()
@@ -10625,10 +10624,9 @@ class CurvaSWidget(_PeriodosMixin, QWidget):
           accent (igual que el PDF), TOTAL con `border-top` 1.5pt slate-700.
         - Zebra sutil `#FBFCFD`; SIN highlight del pico (espejo del PDF).
         """
-        from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
         from openpyxl.utils import get_column_letter
-        from core.exporter import _xlsx_header_pdf_style
+        from core.exporter import _xlsx_header_pdf_style, _Libro as Workbook
         from utils.theme import accent_reportes
 
         wb = Workbook(); ws = wb.active; ws.title = "Curva S"
@@ -11810,10 +11808,9 @@ class InsumosWidget(_EscGlobalMixin, _PeriodosMixin, QWidget):
         - print_title_rows + print_title_cols para repetir encabezado y
           cols frozen en cada página al imprimir / convertir a ODS.
         """
-        from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
         from openpyxl.utils import get_column_letter
-        from core.exporter import _xlsx_header_pdf_style
+        from core.exporter import _xlsx_header_pdf_style, _Libro as Workbook
         from utils.theme import accent_reportes
 
         wb = Workbook(); ws = wb.active; ws.title = "Adquisiciones"
