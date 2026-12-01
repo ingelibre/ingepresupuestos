@@ -9879,8 +9879,14 @@ class ProyectoView(QWidget):
             return False
         conn = get_db()
         try:
+            # Con alguna compañera viva: al borrar las demás partidas del
+            # grupo, la que queda conserva la clave y el menú ofrecía
+            # «Desvincular ACU» para una partida que no comparte nada.
             return bool(conn.execute(
-                "SELECT 1 FROM partidas WHERE id IN ({}) AND acu_vinculo IS NOT NULL"
+                "SELECT 1 FROM partidas p WHERE p.id IN ({}) AND p.acu_vinculo"
+                " IS NOT NULL AND EXISTS (SELECT 1 FROM partidas_ppto o"
+                " WHERE o.proyecto_id=p.proyecto_id AND o.acu_vinculo=p.acu_vinculo"
+                " AND o.id<>p.id AND o.es_titulo=0)"
                 " LIMIT 1".format(','.join('?' * len(ids))), list(ids)).fetchone())
         except sqlite3.OperationalError:
             return False

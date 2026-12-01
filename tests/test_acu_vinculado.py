@@ -331,6 +331,33 @@ def test_vincular_desde_el_menu_y_ctrl_z_lo_deshace(monkeypatch):
     assert _uno("SELECT acu_vinculo FROM partidas WHERE id=?", b)[0] is None
 
 
+def test_borradas_las_companeras_no_ofrece_desvincular(monkeypatch):
+    """Al borrar las demás partidas del grupo, la que queda no comparte
+    nada: el menú no debe ofrecer «Desvincular ACU» (lo hacía porque la
+    partida conserva su clave de grupo)."""
+    from PySide6.QtWidgets import QMenu
+    import views.proyecto_view as pv
+    a, b, c = _grupo()
+    v = _vista()
+    conn = d.get_db()
+    conn.execute("DELETE FROM partidas WHERE id IN (?,?)", (b, c))
+    conn.commit()
+    conn.close()
+    v.recargar_partidas()
+    textos = []
+
+    class _Menu(QMenu):
+        def exec(self, *x):
+            textos.extend(t.text() for t in self.actions())
+
+    monkeypatch.setattr(pv, 'QMenu', _Menu)
+    v.tree.clearSelection()
+    v.tree.setCurrentItem(v._id_to_item[a])
+    v._id_to_item[a].setSelected(True)
+    v._menu_partida(v.tree.visualItemRect(v._id_to_item[a]).center())
+    assert 'Desvincular ACU' not in textos
+
+
 def test_duplicar_suelta_o_vinculada(monkeypatch):
     from views import partida_form_dialog as pfd
     _bd_fresca()
