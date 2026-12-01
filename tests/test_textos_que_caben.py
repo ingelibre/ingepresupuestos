@@ -52,13 +52,16 @@ def _cabe_en_celda(tbl, fila, col):
     from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
     idx = tbl.model().index(fila, col)
     opt = QStyleOptionViewItem()
-    opt.initFrom(tbl.viewport())
+    opt.initFrom(tbl)
+    opt.font = tbl.font()           # como initViewItemOption: la de la vista
     tbl.itemDelegateForIndex(idx).initStyleOption(opt, idx)
     opt.rect = tbl.visualRect(idx)
     st = tbl.style()
     rect = st.subElementRect(QStyle.SE_ItemViewItemText, opt, tbl)
     margen = st.pixelMetric(QStyle.PM_FocusFrameHMargin, None, tbl) + 1
-    return opt.fontMetrics.horizontalAdvance(opt.text) <= rect.width() - 2 * margen
+    # Con fracción, como mide Qt al decidir si elide (27,4 px no caben en 27).
+    from PySide6.QtGui import QFontMetricsF
+    return QFontMetricsF(opt.font).horizontalAdvance(opt.text) <= rect.width() - 2 * margen
 
 
 def test_la_unidad_pct_mo_del_acu_no_sale_con_puntos_suspensivos():
@@ -84,8 +87,27 @@ def test_la_unidad_pct_mo_del_acu_no_sale_con_puntos_suspensivos():
     filas = [f for f in range(t.rowCount())
              if t.item(f, 2) and t.item(f, 2).text() == '%MO']
     assert filas, "la partida debía tener herramientas en %MO"
-    for f in filas:
-        assert _cabe_en_celda(t, f, 2), f"Und. mide {t.columnWidth(2)} px"
+    # La fuente de la tabla depende del equipo (el QSS pone 11 px y la familia
+    # cae en la del sistema): se prueba con varias, cada una desde los 40 px
+    # de fábrica. Con Ubuntu Sans «%MO» mide 27,4 px: sin redondear hacia
+    # arriba quedaba en 41 px y Qt la elidía igual.
+    from PySide6.QtGui import QFont, QFontDatabase
+    for ttf in ('Inter.ttf', 'RobotoCondensed-Regular.ttf'):
+        QFontDatabase.addApplicationFont(os.path.join(
+            os.path.dirname(__file__), '..', 'resources', 'fonts', ttf))
+    familias = [f for f in ('Inter', 'Roboto Condensed', 'Ubuntu Sans', 'DejaVu Sans',
+                            'Segoe UI', 'Arial') if f in QFontDatabase.families()]
+    assert familias
+    original = QFont(t.font())
+    for fam in familias:
+        fuente = QFont(fam)
+        fuente.setPixelSize(11)
+        t.setFont(fuente)
+        t.setColumnWidth(2, 40)
+        v._ajustar_columnas_acu()
+        for f in filas:
+            assert _cabe_en_celda(t, f, 2), f"{fam}: Und. mide {t.columnWidth(2)} px"
+    t.setFont(original)
 
 
 # ── Lista del Inicio ─────────────────────────────────────────────────────────

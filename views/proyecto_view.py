@@ -14,6 +14,7 @@ Layout:
 │  └────────────────────────┴──────────────────────────────────┘│
 └───────────────────────────────────────────────────────────────┘
 """
+import math
 import sqlite3
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel,
@@ -6367,7 +6368,10 @@ class ProyectoView(QWidget):
         cabe: un monto cortado se lee como otro número. Solo crecen."""
         fuente = QFont(self.tbl_acu.font())
         fuente.setPixelSize(11)
-        fm = QFontMetrics(fuente)
+        # Ancho real (con fracción), redondeado hacia arriba: Qt elide si el
+        # texto mide 27,4 px y quedan 27.
+        from PySide6.QtGui import QFontMetricsF
+        fm = QFontMetricsF(fuente)
         # Und. no tiene delegado: el padding del QSS (0 4px) más el margen de
         # texto del estilo a cada lado. Con 12 fijos faltaban 2 px y «%MO»
         # (las herramientas de casi todo ACU) salía «%…».
@@ -6378,7 +6382,8 @@ class ProyectoView(QWidget):
                       for f in range(self.tbl_acu.rowCount())
                       if self.tbl_acu.columnSpan(f, 0) == 1
                       and self.tbl_acu.item(f, c)]
-            ancho = max((fm.horizontalAdvance(t) for t in textos), default=0) + margen
+            ancho = math.ceil(max((fm.horizontalAdvance(t) for t in textos),
+                                  default=0)) + margen
             if ancho > self.tbl_acu.columnWidth(c):
                 self.tbl_acu.setColumnWidth(c, ancho)
 
