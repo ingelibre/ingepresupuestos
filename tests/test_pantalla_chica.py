@@ -253,3 +253,49 @@ def test_el_nombre_largo_en_la_pestana_del_proyecto_termina_en_puntos():
     assert visible.endswith('…') and len(visible) < len(largo)
     assert lbl.fontMetrics().horizontalAdvance(visible) <= lbl.width()
     assert lbl.toolTip() == largo
+
+
+# ── 5. Árbol del presupuesto ─────────────────────────────────────────────────
+
+def test_las_cabeceras_numericas_del_arbol_van_a_la_derecha():
+    v = _vista()
+    hi = v.tree.headerItem()
+    for c in (3, 4, 5):     # Cantidad, P.U., Parcial
+        al = Qt.Alignment(hi.textAlignment(c))
+        assert al & Qt.AlignRight, hi.text(c)
+    for c in (0, 1):        # Ítem y Descripción siguen a la izquierda
+        assert not (Qt.Alignment(hi.textAlignment(c)) & Qt.AlignRight)
+
+
+def test_la_sangria_de_la_fila_seleccionada_lleva_el_color_de_seleccion():
+    """Con el QSS de la app, la sangría de Descripción de la fila
+    seleccionada quedaba blanca con dos esquinas azules."""
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+    from core.config import BASE_DIR
+    from views.proyecto_view import _SEL_ARBOL
+    qss = (BASE_DIR / "resources" / "styles" / "main.qss").read_text(encoding="utf-8")
+    _app.setStyleSheet(qss)
+    try:
+        v = _vista()
+        t = v.tree
+        it = QTreeWidgetItemIterator(t)
+        while it.value() and (it.value().data(0, Qt.UserRole + 1)
+                              or it.value().parent() is None):
+            it += 1
+        item = it.value()
+        assert item is not None
+        t.setFocus()
+        t.setCurrentItem(item, 1)
+        _pump(10)
+        img = t.viewport().grab().toImage()
+        r = t.visualItemRect(item)
+        x0 = t.header().sectionPosition(1)
+        sangria = t.indentation() * 2            # partida bajo un título raíz
+        azules = [(x, y) for x in range(x0, x0 + sangria)
+                  for y in range(r.top(), r.bottom() + 1)
+                  if (lambda c: c.blue() > c.red() + 40)(QColor(img.pixel(x, y)))]
+        assert not azules, azules[:4]
+        assert QColor(img.pixel(x0 + 4, r.center().y())).name() == QColor(_SEL_ARBOL).name()
+    finally:
+        _app.setStyleSheet('')

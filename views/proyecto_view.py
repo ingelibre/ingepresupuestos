@@ -1239,6 +1239,11 @@ class _ItemColDelegate(_TreeColorDelegate):
         return QSize(fm.horizontalAdvance(text) + 10, fm.height() + 6)
 
 
+# Fondo de la fila seleccionada del árbol: el mismo de `::item:selected` en
+# el QSS del árbol (ver _make_panel_presupuesto).
+_SEL_ARBOL = "#FDEBD0"
+
+
 class _PresupuestoTree(QTreeWidget):
     """QTreeWidget con drag & drop interno y renumeración automática de ítems."""
 
@@ -1324,6 +1329,15 @@ class _PresupuestoTree(QTreeWidget):
         if sep:
             pintar_separador(painter, sep, 0, self.viewport().width(),
                              option.rect.bottom())
+
+    def drawBranches(self, painter, rect, index):
+        """La sangría de la columna del árbol (Descripción) no la pinta el
+        delegado: en la fila seleccionada quedaba blanca con dos esquinas
+        azules del resaltado nativo. Se rellena con el color de selección
+        del QSS (una regla ::branch en el QSS quita las flechas)."""
+        if self.selectionModel().isSelected(index):
+            painter.fillRect(rect, QColor(_SEL_ARBOL))
+        super().drawBranches(painter, rect, index)
 
     def dropEvent(self, event):
         """Acepta el drop y programa la renumeración.
@@ -2757,6 +2771,10 @@ class ProyectoView(QWidget):
         # Árbol de partidas con drag & drop
         self.tree = _PresupuestoTree()
         self.tree.setHeaderLabels(_cols_ppto())
+        # Las cabeceras de las columnas numéricas, a la derecha como sus
+        # valores (CANTIDAD y P.U. iban a la izquierda, sobre otra columna).
+        for _c in (3, 4, 5):
+            self.tree.headerItem().setTextAlignment(_c, Qt.AlignRight | Qt.AlignVCenter)
         hdr = self.tree.header()
         hdr.setStretchLastSection(False)
         # Descripción (col 1) en Stretch — llena el espacio sobrante del panel
