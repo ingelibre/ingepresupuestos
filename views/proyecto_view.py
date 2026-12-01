@@ -9487,9 +9487,24 @@ class ProyectoView(QWidget):
             (datos['descripcion'], datos['unidad'], datos['tipo'],
              datos['indice_inei'], datos['proveedor'], recurso_id)
         )
+        # El tipo y la unidad entran en la cuenta del PU (la base de un %MO,
+        # una línea que pasa a ser «%…»): sin recalcular, el árbol se quedaba
+        # con el PU de antes mientras el ACU ya sumaba otro.
+        cambia_pu = (datos['tipo'] != rec['tipo']
+                     or (datos['unidad'] or '') != (rec['unidad'] or ''))
+        if cambia_pu:
+            for (pa,) in conn.execute(
+                    "SELECT DISTINCT ai.partida_id FROM acu_items ai"
+                    " JOIN partidas p ON p.id = ai.partida_id"
+                    " WHERE ai.recurso_id=? AND p.proyecto_id=?",
+                    (recurso_id, self.pid)).fetchall():
+                _recalcular_pu(conn, pa)
         conn.commit()
         conn.close()
         self.cargar_acu(part_id)
+        if cambia_pu:
+            self.recargar_partidas()
+            self.actualizar_total()
         if self.tabs.currentIndex() == 1:
             self.cargar_insumos(self._ins_estado)
 

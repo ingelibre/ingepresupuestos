@@ -343,6 +343,31 @@ def test_el_desperdicio_se_edita_con_el_teclado(vista, conn):
     assert t.state() == QAbstractItemView.EditingState
 
 
+def test_cambiar_el_tipo_del_insumo_desde_el_acu_recalcula_el_pu(vista, conn, monkeypatch):
+    """«Editar» de una línea del ACU cambia el tipo o la unidad del insumo,
+    que entran en la cuenta (la base del %MT). El PU de la partida debe
+    seguir al ACU; antes el árbol se quedaba con el de antes."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+
+    class _Dlg:
+        def __init__(self, rec, parent):
+            self.rec = rec
+
+        def exec(self):
+            return PV.QDialog.Accepted
+
+        def datos(self):
+            return {'descripcion': self.rec['descripcion'], 'unidad': 'm3',
+                    'tipo': 'SC', 'indice_inei': '', 'proveedor': ''}
+
+    monkeypatch.setattr(PV, '_EditarRecursoDialog', _Dlg)
+    antes = _pu(conn, x['part'])
+    v._editar_recurso_de_acu(x['ids']['agua'])         # MAT → SC: sale de la base del %MT
+    assert _pu(conn, x['part']) != antes
+    assert d.partidas_pu_inconsistente(conn, x['pid']) == []
+
+
 def test_en_mano_de_obra_no_se_guarda(vista, conn, monkeypatch):
     import views.proyecto_view as PV
     avisos = []
