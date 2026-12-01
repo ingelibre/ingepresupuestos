@@ -104,3 +104,20 @@ def test_en_elaboracion_eliminar_sigue_funcionando(bd):
     n = len(_acu_del_proyecto())
     v._eliminar_acu_item(v._acu_row_ids[fila])
     assert len(_acu_del_proyecto()) == n - 1
+
+
+def test_control_de_obra_relee_el_estado_al_cambiar_de_pestana():
+    """El estado cambiado desde Inicio (badge de la tarjeta) con Control de
+    Obra abierto: los paneles seguían editables en «En revisión»."""
+    from views.control_obra_view import ControlObraView
+    sql("UPDATE proyectos SET estado='ejecutado' WHERE id=?", PID)
+    proy = sql("SELECT * FROM proyectos WHERE id=?", PID)[0]
+    cv = ControlObraView(PID, proy, lambda: None)
+    cv.cargar()
+    cv.mostrar_tab(cv._idx_valo)
+    assert cv._valo_panel.btn_nueva.isEnabled()
+    sql("UPDATE proyectos SET estado='revision' WHERE id=?", PID)
+    cv.mostrar_tab(cv._idx_cuaderno)
+    cv.mostrar_tab(cv._idx_valo)
+    assert not cv._valo_panel.btn_nueva.isEnabled()
+    assert not cv._ro_banner.isHidden()
