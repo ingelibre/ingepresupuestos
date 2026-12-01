@@ -82,3 +82,33 @@ def test_buscar_no_reconstruye_la_barra():
     antes = dv._portafolios_hl.itemAt(0).widget()
     dv.inp_buscar.setText("plaza")
     assert dv._portafolios_hl.itemAt(0).widget() is antes
+
+
+def test_eliminar_desde_el_menu_borra_en_cascada_y_pregunta_una_vez(monkeypatch):
+    """Clic derecho → Eliminar en una tarjeta: borraba con un sqlite3.connect
+    sin `foreign_keys`, así que las partidas, el ACU, las valorizaciones…
+    quedaban huérfanas, y después el dashboard volvía a preguntar."""
+    import views.dashboard_view as DV
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    monkeypatch.setattr(DV, 'DB_PATH', d.DB_PATH)
+    preguntas = []
+    monkeypatch.setattr(DV, '_confirmar',
+                        lambda *a, **k: preguntas.append(a[2]) or True)
+
+    class _Menu(QMenu):
+        def exec(self, *a, **k):
+            return next((x for x in self.actions()
+                         if x.text().strip() == 'Eliminar'), None)
+    import PySide6.QtWidgets as QW
+    monkeypatch.setattr(QW, 'QMenu', _Menu)
+    pid = 397
+    assert sql("SELECT id FROM partidas WHERE proyecto_id=?", pid)
+    dv = _vista()
+    card = next(c for c in dv._cards_cache if c.pid == pid)
+    DV._mostrar_menu_proyecto(pid, QPoint(0, 0), card, dv.usuario,
+                              card_signals=card)
+    assert len(preguntas) == 1
+    assert not sql("SELECT id FROM proyectos WHERE id=?", pid)
+    assert not sql("SELECT id FROM partidas WHERE proyecto_id=?", pid)
+    assert not sql("SELECT id FROM pie_rubros WHERE proyecto_id=?", pid)

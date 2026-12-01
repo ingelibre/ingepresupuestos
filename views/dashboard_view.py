@@ -589,8 +589,15 @@ def _mostrar_menu_proyecto(pid: int, pos, parent,
         _exportar_proyecto(pid, nombre, moneda, act_exp[chosen], parent)
         return
 
-    # Eliminar
+    # Eliminar: lo confirma y lo borra el dashboard (`_eliminar_proyecto`).
+    # Antes se preguntaba y se borraba aquí con un sqlite3.connect a secas
+    # —sin `PRAGMA foreign_keys`, así que el ON DELETE CASCADE no corría y
+    # partidas, ACU, valorizaciones… quedaban huérfanas en la base— y
+    # después el dashboard volvía a preguntar «¿Eliminar el proyecto «397»?».
     if chosen == act_del:
+        if card_signals:
+            card_signals.eliminar.emit(pid)
+            return
         if not _confirmar(
             parent, tr("Eliminar proyecto"),
             tr("¿Eliminar «{nombre}»?\n"
@@ -598,12 +605,12 @@ def _mostrar_menu_proyecto(pid: int, pos, parent,
                "Esta acción no se puede deshacer.").format(nombre=nombre)
         ):
             return
-        conn = sqlite3.connect(DB_PATH)
-        conn.execute("DELETE FROM proyectos WHERE id=?", (pid,))
-        conn.commit()
-        conn.close()
-        if card_signals:
-            card_signals.eliminar.emit(pid)
+        conn = get_db()
+        try:
+            conn.execute("DELETE FROM proyectos WHERE id=?", (pid,))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def _exportar_proyecto(pid: int, nombre: str, moneda: str, tipo: str, parent):
