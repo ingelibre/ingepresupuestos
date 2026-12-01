@@ -162,3 +162,26 @@ def test_portugues_se_ofrece_en_configuracion_y_viaja_en_el_empaquetado():
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q']))
+
+
+def test_formula_no_aplica_se_traduce(monkeypatch, tmp_path):
+    """El aviso de «la fórmula no aplica en administración directa» salía en
+    español con la app en inglés o portugués (era un f-string sin tr)."""
+    import core.database as d
+    from core import formula_polinomica as fp
+    from utils import i18n
+    monkeypatch.setattr(d, 'DB_PATH', str(tmp_path / 'p.db'))
+    d.init_db()
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, modalidad) VALUES "
+                       "('x', 'Administración directa')").lastrowid
+    conn.commit()
+    conn.close()
+    try:
+        i18n.set_idioma('en')
+        ok, motivo = fp.aplica_formula(pid)
+        assert not ok and motivo.startswith("The polynomial formula")
+        assert "Direct administration" in motivo
+    finally:
+        i18n.set_idioma('es')
+    assert fp.aplica_formula(pid)[1].startswith("La fórmula polinómica")

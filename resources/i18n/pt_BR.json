@@ -3407,5 +3407,6 @@
  "Desperdicio del material, en %. La cantidad que se compra y se cobra es la cantidad × (1 + %/100).": "Perda do material, em %. A quantidade comprada e cobrada é a quantidade × (1 + %/100).",
  "Desperdicio": "Perda",
  "El desperdicio va de 0 a 100 % y solo en materiales y subcontratos.": "A perda vai de 0 a 100 % e só em materiais e subempreitadas.",
- "Cantidad con desperdicio: {cantidad}": "Quantidade com perda: {cantidad}"
+ "Cantidad con desperdicio: {cantidad}": "Quantidade com perda: {cantidad}",
+ "La fórmula polinómica no aplica en obras por {modalidad}: es propia de las obras por contrata, donde se reajusta lo valorizado al contratista.": "A fórmula polinômica não se aplica a obras por {modalidad}: é própria das obras por empreitada, onde se reajusta o valor medido do contratado."
 }

@@ -308,11 +308,11 @@ def aplica_formula(proyecto_id: int) -> tuple[bool, str]:
         conn.close()
     modalidad = ((row['modalidad'] if row else '') or '').strip()
     if 'directa' in modalidad.lower():
-        return False, (
-            f"La fórmula polinómica no aplica en obras por {modalidad}: es "
-            f"propia de las obras por contrata, donde se reajusta lo "
-            f"valorizado al contratista."
-        )
+        from utils.i18n import tr
+        return False, tr(
+            "La fórmula polinómica no aplica en obras por {modalidad}: es "
+            "propia de las obras por contrata, donde se reajusta lo "
+            "valorizado al contratista.").format(modalidad=tr(modalidad))
     return True, ''
 
 
