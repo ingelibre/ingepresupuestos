@@ -11,6 +11,7 @@ estrictos: un argumento que no está aquí se rechaza, no se ignora.
 from __future__ import annotations
 
 import math
+import re
 
 
 def _obj(props: dict, req: tuple = ()) -> dict:
@@ -670,6 +671,10 @@ def validar(nombre: str, args) -> dict:
     return args
 
 
+#: Lo que no cabe en un Excel ni en un Word (XML): con uno guardado, todos los
+#: reportes de ese formato del proyecto fallaban. Saltos y tabuladores sí.
+_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]")
+
 _TIPOS = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
@@ -699,8 +704,10 @@ def _validar(v, esquema: dict, donde: str) -> None:
             raise ErrorDeArgumentos(f"{donde}: texto vacío o muy corto")
         if len(v) > esquema.get("maxLength", 10 ** 6):
             raise ErrorDeArgumentos(f"{donde}: texto demasiado largo")
+        if _CONTROL.search(v):
+            raise ErrorDeArgumentos(f"{donde}: lleva caracteres de control o "
+                                    "no válidos")
         if "pattern" in esquema:
-            import re
             if not re.fullmatch(esquema["pattern"], v):
                 raise ErrorDeArgumentos(f"{donde}: formato no válido")
     if tipo == "array":

@@ -7513,17 +7513,39 @@ def generar_pdf(tipo: str, pid: int, *, with_cover: bool = True,
 
 
 @con_moneda_del_proyecto
-def generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
-                          with_cover: bool = True,
-                          paper: str = 'A4', orient: str = 'portrait',
-                          pie_offset: int = 0, pie_total: int | None = None,
-                          solo_pids=None, sub=None):
+def generar_pdf_archivo(tipo: str, pid: int, out_path: str, **kw):
     """Genera un PDF y lo guarda en disco.
 
     `pie_offset` / `pie_total` permiten numeración continua cuando este PDF
     forma parte de un compuesto (Reporte Completo merged): el footer mostrará
     `Página {index+offset+1} de {pie_total}`.
+
+    Qt no avisa si no pudo escribir (disco lleno, cuota): el PDF quedaba
+    cortado y se daba por bueno. Se comprueba que termine en %%EOF.
     """
+    _generar_pdf_archivo(tipo, pid, out_path, **kw)
+    comprobar_pdf_completo(out_path)
+
+
+def comprobar_pdf_completo(ruta: str) -> None:
+    from utils.i18n import tr
+    try:
+        with open(ruta, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1024))
+            completo = b'%%EOF' in f.read()
+    except OSError:
+        completo = False
+    if not completo:
+        raise OSError(tr("El PDF quedó incompleto: no se pudo escribir entero "
+                         "(¿disco lleno?)."))
+
+
+def _generar_pdf_archivo(tipo: str, pid: int, out_path: str, *,
+                         with_cover: bool = True,
+                         paper: str = 'A4', orient: str = 'portrait',
+                         pie_offset: int = 0, pie_total: int | None = None,
+                         solo_pids=None, sub=None):
     _BUILD_HTML_PAPER['paper'] = paper
     _BUILD_HTML_PAPER['orient'] = orient
     _pids_fichas = solo_pids        # fichas adjuntas: solo las del sub (#77)

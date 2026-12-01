@@ -546,7 +546,7 @@ class Operaciones:
         from datetime import date
         from core.config import monedas
         from core.database import get_config, get_db
-        from core.paises import impuesto
+        from core.paises import impuesto, indirectos_defecto
         self._puede_escribir()
         moneda = currency or get_config('moneda_defecto', 'Soles')
         if currency and currency not in monedas():
@@ -562,11 +562,13 @@ class Operaciones:
                    (nombre, cliente, ubicacion, sub_presupuesto, costo_al,
                     plazo, gf_pct, utilidad_pct, igv_pct, jornada_laboral,
                     moneda, estado, usuario_id)
-                   VALUES (?,?,?,?,?,?,10.0,5.0,?,?,?,'elaboracion',?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,'elaboracion',?)""",
                 (name.strip(), client.strip(), location.strip(),
                  sub_budget.strip(),
                  cost_date.strip() or date.today().strftime('%d/%m/%Y'),
-                 term_days, impuesto()[1], jornada, moneda,
+                 # Las tasas del país, como «Nuevo proyecto» (#9, #21).
+                 term_days, *indirectos_defecto(), impuesto()[1], jornada,
+                 moneda,
                  self.usuario.id or None)).lastrowid
             despues = mcp_deshacer.huella(mcp_deshacer.volcar(conn, pid))
             tmp = self.pila.preparar(pid=pid, herramienta='create_project',
