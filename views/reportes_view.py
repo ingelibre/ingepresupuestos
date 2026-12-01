@@ -438,10 +438,12 @@ class _TrabajoCompleto:
     (Gantt, Curva S) solo se cuenta dibujándola. Así que se cuentan primero
     todas las 'maquetado' y los divisores, y luego las 'dibujado' con el N
     del momento. Las 'maquetado' se dibujan:
-    - en cuanto ya no queda ninguna 'maquetado' por contar: el N que falta
-      es el de las 'dibujado' (1 hoja, o lo que salieron la última vez:
-      `recordadas`), así que casi siempre es el final;
-    - con `provisional` (la vista previa del Centro), además, las que se
+    - sin `provisional` (Ctrl+P, imprimir, packs), al final, con el N ya
+      sabido: una sola vez;
+    - con `provisional` (la vista previa del Centro), en cuanto ya no queda
+      ninguna 'maquetado' por contar: el N que falta es el de las 'dibujado'
+      (1 hoja, o lo que salieron la última vez: `recordadas`), así que casi
+      siempre es el final; y además las que se
       terminan de contar en los primeros `PROVISIONAL_S` segundos (y siempre
       la primera), con un «de N» provisional: para que la vista previa tenga
       algo que mostrar enseguida.
@@ -561,11 +563,16 @@ class _TrabajoCompleto:
             elif self._por_contar < len(self._orden):
                 self._contar_pieza(self._orden[self._por_contar])
                 self._por_contar += 1
-                if self._diferidas and not self._quedan_maquetado():
+                # Sin vista previa que llenar, lo maquetado espera a que el
+                # Gantt y la Curva S digan sus hojas: dibujarlo antes, con un
+                # N estimado, obligaba a redibujarlo entero si no acertaba.
+                if (self.provisional and self._diferidas
+                        and not self._quedan_maquetado()):
                     self._dibujar.extend(self._diferidas)
                     self._diferidas = []
             elif not self._final:
                 self._final = True
+                self._diferidas = []           # las dibuja el bucle de abajo
                 total = self.total_estimado()          # ya es el exacto
                 for i, p in enumerate(self.piezas):
                     if p['tipo'] == 'divisor' or (self.rutas[i] is None

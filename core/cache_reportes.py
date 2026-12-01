@@ -313,6 +313,47 @@ def maquetas():
     return {}
 
 
+class _DeUnaGeneracion:
+    """El `comp['docs']` de UN reporte compuesto: el almacén de la sesión
+    (`maquetas()`) más una referencia propia a todo lo que esta generación
+    maquetó o reutilizó, que dura lo que dura la generación.
+
+    El Completo pide cada cuerpo dos o tres veces (contar hojas, dibujar y,
+    si cambió el «de N», redibujar). Con un proyecto grande (Llamkasun, ~919
+    partidas) los cuerpos pesan más que el tope de la sesión y el LRU los
+    soltaba antes de que se volvieran a pedir: cada sección se maquetaba tres
+    veces (99 s en vez de ~35). Lo propio no tiene tope pero solo vive
+    mientras vive la generación (el `comp` de `reporte_compuesto` o de
+    `_TrabajoCompleto`), así que no sobrevive a una edición: la clave sigue
+    siendo el HTML mismo."""
+
+    def __init__(self, sesion):
+        self._sesion = sesion
+        self._propias: dict = {}
+
+    def get(self, clave, default=None):
+        k = _clave_maqueta(clave)[0]
+        v = self._propias.get(k)
+        if v is None:
+            v = self._sesion.get(clave)
+            if v is None:
+                return default
+            self._propias[k] = v
+        return v
+
+    def __setitem__(self, clave, valor):
+        self._propias[_clave_maqueta(clave)[0]] = valor
+        self._sesion[clave] = valor
+
+    def __len__(self):
+        return len(self._propias)
+
+
+def maquetas_de_una_generacion():
+    """`comp['docs']` para un reporte compuesto (ver `_DeUnaGeneracion`)."""
+    return _DeUnaGeneracion(maquetas())
+
+
 _enganchado = False
 
 
