@@ -176,6 +176,11 @@ def test_cada_pieza_queda_dibujada_con_su_offset_y_el_total(provisional, gantt_h
     if gantt_hojas == 1:
         assert dibujos.count('acus') == 1 and dibujos.count('gantt') == 1
         assert dibujos.count('memoria') == (2 if provisional else 1)
+    if not provisional:
+        # Sin vista previa nada maquetado se dibuja con un N provisional:
+        # espera a que el Gantt diga sus hojas (con 3 en vez de la 1
+        # estimada se redibujaba todo; en el 396 eran ~7 s).
+        assert all(dibujos.count(n) == 1 for n in ('memoria', 'acus', 'valorizado'))
     # La vista previa solo crece.
     assert vistas == sorted(vistas)
     assert t.hojas_por_clave()['gantt'] == gantt_hojas
