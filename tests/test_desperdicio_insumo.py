@@ -368,6 +368,42 @@ def test_cambiar_el_tipo_del_insumo_desde_el_acu_recalcula_el_pu(vista, conn, mo
     assert d.partidas_pu_inconsistente(conn, x['pid']) == []
 
 
+def test_reemplazar_un_insumo_que_esta_dos_veces_en_el_acu(vista, conn, monkeypatch):
+    """Insumos ▸ Reemplazar por…: si el insumo está dos veces en un ACU
+    («Asignar ACU → Agregar», importaciones), se reemplazan las dos y quedan
+    en una línea, con la misma cantidad efectiva. Antes solo cambiaba la
+    primera y el insumo viejo seguía en el proyecto."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+    conn.execute("INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio)"
+                 " VALUES (?,?,0,1.0,23.17)", (x['part'], x['rec']['cem']))
+    d._recalcular_pu(conn, x['part'])
+    nuevo = conn.execute("INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio)"
+                         " VALUES ('Zcem2','ZZ CEMENTO 2','MAT','bol',23.17)").lastrowid
+    conn.commit()
+    pu = _pu(conn, x['part'])
+
+    class _Dlg:
+        selected_id = nuevo
+
+        def __init__(self, *a, **k):
+            pass
+
+        def exec(self):
+            return PV.QDialog.Accepted
+
+    monkeypatch.setattr(PV, '_SeleccionarRecursoDialog', _Dlg)
+    monkeypatch.setattr(PV.QMessageBox, 'information', lambda *a, **k: None)
+    v._ins_reemplazar_recurso(x['rec']['cem'], 'ZZ CEMENTO')
+    assert conn.execute("SELECT COUNT(*) FROM acu_items WHERE recurso_id=?",
+                        (x['rec']['cem'],)).fetchone()[0] == 0
+    filas = conn.execute("SELECT cantidad, desperdicio FROM acu_items WHERE recurso_id=?",
+                         (nuevo,)).fetchall()
+    assert len(filas) == 1 and filas[0][1] == 5
+    assert filas[0][0] == pytest.approx(9.73 + 1.0 / 1.05)
+    assert _pu(conn, x['part']) == pytest.approx(pu, abs=0.011)
+
+
 def test_en_mano_de_obra_no_se_guarda(vista, conn, monkeypatch):
     import views.proyecto_view as PV
     avisos = []

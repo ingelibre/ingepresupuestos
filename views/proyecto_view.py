@@ -7126,58 +7126,52 @@ class ProyectoView(QWidget):
                     tr("Este recurso no aparece en ningún ACU del proyecto.")
                 )
                 return
-            # Verificar si la fusión crearía colisión: el nuevo recurso ya
-            # existe en algunas de esas partidas. Si sí, hay que sumar
-            # cantidades en lugar de simplemente cambiar el id.
-            placeholders = ','.join('?' * len(part_ids))
-            colisiones = conn.execute(
-                f"SELECT partida_id, id, cuadrilla, cantidad, precio, desperdicio"
-                f" FROM acu_items"
-                f" WHERE recurso_id=? AND sub_partida_id IS NULL"
-                f" AND partida_id IN ({placeholders})",
-                (nuevo_id, *part_ids)
-            ).fetchall()
-            colision_por_part = {c['partida_id']: c for c in colisiones}
-
+            # Si la partida ya tiene el recurso nuevo, se suman cantidades en
+            # vez de cambiar el id. Se mira en cada línea (no una foto previa):
+            # el recurso viejo puede estar DOS veces en un ACU («Asignar ACU →
+            # Agregar», importaciones) y antes solo se cambiaba la primera.
+            from core.database import factor_desperdicio
+            rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?",
+                              (nuevo_id,)).fetchone()
             n_fusionadas = 0
             n_simples = 0
             for pid_aff in part_ids:
-                viejo = conn.execute(
-                    "SELECT id, cuadrilla, cantidad, precio, desperdicio FROM acu_items"
-                    " WHERE recurso_id=? AND partida_id=?"
-                    " AND sub_partida_id IS NULL",
-                    (recurso_id_viejo, pid_aff)
-                ).fetchone()
-                if not viejo:
-                    continue
-                col = colision_por_part.get(pid_aff)
-                if col:
-                    # Hay colisión: sumar cantidad+cuadrilla al item existente,
-                    # borrar el viejo. Para precio override, conservar el del
-                    # item destino (no del nuevo) salvo que sea NULL.
-                    cuad_total = (col['cuadrilla'] or 0) + (viejo['cuadrilla'] or 0)
-                    # Lo que se suma, a la cuenta del desperdicio de la línea
-                    # que queda: la cantidad efectiva no cambia (issue #59).
-                    from core.database import factor_desperdicio
-                    cant_total = ((col['cantidad'] or 0) + (viejo['cantidad'] or 0)
-                                  * factor_desperdicio(viejo['desperdicio'])
-                                  / factor_desperdicio(col['desperdicio']))
-                    conn.execute(
-                        "UPDATE acu_items SET cuadrilla=?, cantidad=? WHERE id=?",
-                        (cuad_total, cant_total, col['id'])
-                    )
-                    conn.execute("DELETE FROM acu_items WHERE id=?", (viejo['id'],))
+                fusion = False
+                for viejo in conn.execute(
+                        "SELECT id, cuadrilla, cantidad, precio, desperdicio FROM acu_items"
+                        " WHERE recurso_id=? AND partida_id=?"
+                        " AND sub_partida_id IS NULL ORDER BY id",
+                        (recurso_id_viejo, pid_aff)).fetchall():
+                    col = conn.execute(
+                        "SELECT id, cuadrilla, cantidad, desperdicio FROM acu_items"
+                        " WHERE recurso_id=? AND partida_id=? AND sub_partida_id IS NULL"
+                        " ORDER BY id LIMIT 1", (nuevo_id, pid_aff)).fetchone()
+                    if col:
+                        # Hay colisión: sumar cantidad+cuadrilla al item existente,
+                        # borrar el viejo. El precio override del item destino se
+                        # conserva. Lo que se suma, a la cuenta del desperdicio de
+                        # la línea que queda: la cantidad efectiva no cambia (#59).
+                        cuad_total = (col['cuadrilla'] or 0) + (viejo['cuadrilla'] or 0)
+                        cant_total = ((col['cantidad'] or 0) + (viejo['cantidad'] or 0)
+                                      * factor_desperdicio(viejo['desperdicio'])
+                                      / factor_desperdicio(col['desperdicio']))
+                        conn.execute(
+                            "UPDATE acu_items SET cuadrilla=?, cantidad=? WHERE id=?",
+                            (cuad_total, cant_total, col['id'])
+                        )
+                        conn.execute("DELETE FROM acu_items WHERE id=?", (viejo['id'],))
+                        fusion = True
+                    else:
+                        conn.execute(
+                            "UPDATE acu_items SET recurso_id=? WHERE id=?",
+                            (nuevo_id, viejo['id'])
+                        )
+                        if rn and not admite_desperdicio(rn['tipo'], rn['unidad']):
+                            conn.execute("UPDATE acu_items SET desperdicio=0 WHERE id=?",
+                                         (viejo['id'],))
+                if fusion:
                     n_fusionadas += 1
                 else:
-                    conn.execute(
-                        "UPDATE acu_items SET recurso_id=? WHERE id=?",
-                        (nuevo_id, viejo['id'])
-                    )
-                    rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?",
-                                      (nuevo_id,)).fetchone()
-                    if rn and not admite_desperdicio(rn['tipo'], rn['unidad']):
-                        conn.execute("UPDATE acu_items SET desperdicio=0 WHERE id=?",
-                                     (viejo['id'],))
                     n_simples += 1
                 # Recalcular PU de la partida afectada
                 _recalcular_pu(conn, pid_aff)
