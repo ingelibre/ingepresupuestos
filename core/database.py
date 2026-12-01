@@ -860,6 +860,9 @@ def init_db():
         ('proy_administrador', "ALTER TABLE proyectos ADD COLUMN administrador TEXT DEFAULT ''"),
         # Proveedor del insumo, para separar las compras (issue #60).
         ('rec_proveedor', "ALTER TABLE recursos ADD COLUMN proveedor TEXT DEFAULT ''"),
+        # PU de la partida al cerrar la valorización: lo cerrado no cambia
+        # aunque después se reajuste el presupuesto. NULL = abierta.
+        ('vd_pu_cerrado', "ALTER TABLE valorizacion_detalle ADD COLUMN pu_cerrado REAL"),
     ]:
         try:
             conn.execute(ddl)
@@ -1228,6 +1231,23 @@ def init_db():
             limpiar_huerfanos(conn)
             conn.execute("INSERT OR REPLACE INTO configuracion (clave, valor)"
                          " VALUES ('huerfanos_limpios', '1')")
+            conn.commit()
+    except Exception:
+        conn.rollback()
+
+    # Las valorizaciones que ya estaban cerradas antes de congelar el PU se
+    # congelan una vez con el PU de hoy: desde ahora no se mueven.
+    try:
+        if not conn.execute("SELECT 1 FROM configuracion"
+                            " WHERE clave='val_pu_congelado'").fetchone():
+            conn.execute(
+                "UPDATE valorizacion_detalle SET pu_cerrado = (SELECT"
+                " p.precio_unitario FROM partidas p"
+                " WHERE p.id = valorizacion_detalle.partida_id)"
+                " WHERE pu_cerrado IS NULL AND valorizacion_id IN"
+                " (SELECT id FROM valorizaciones WHERE estado='cerrada')")
+            conn.execute("INSERT OR REPLACE INTO configuracion (clave, valor)"
+                         " VALUES ('val_pu_congelado', '1')")
             conn.commit()
     except Exception:
         conn.rollback()

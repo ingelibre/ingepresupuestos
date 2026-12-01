@@ -987,7 +987,11 @@ class _ValorizacionesPanel(QWidget):
         if dlg.exec() != QDialog.Accepted:
             return
         desde, hasta = dlg.valores()
-        V.crear_valorizacion(self.pid, desde, hasta)
+        try:
+            V.crear_valorizacion(self.pid, desde, hasta)
+        except V.PeriodoInvalido as e:
+            QMessageBox.warning(self, tr("Nueva valorización"), str(e))
+            return
         self._recargar_lista()
         self.cmb.setCurrentIndex(self.cmb.count() - 1)
 
@@ -1006,7 +1010,12 @@ class _ValorizacionesPanel(QWidget):
         if dlg.exec() != QDialog.Accepted:
             return
         desde, hasta = dlg.valores()
-        if not V.set_periodo(self._val_id, desde, hasta):
+        try:
+            ok = V.set_periodo(self._val_id, desde, hasta)
+        except V.PeriodoInvalido as e:
+            QMessageBox.warning(self, tr("Editar fecha"), str(e))
+            return
+        if not ok:
             QMessageBox.warning(self, tr("Editar fecha"),
                                 tr("No se pudo cambiar el período."))
             return
@@ -1024,8 +1033,9 @@ class _ValorizacionesPanel(QWidget):
         else:
             if QMessageBox.question(
                 self, tr("Cerrar valorización"),
-                tr("Al cerrar, la valorización queda congelada (no se podrá editar "
-                "su metrado). ¿Continuar?")) != QMessageBox.Yes:
+                tr("Al cerrar, la valorización queda congelada: no se podrá editar "
+                "su metrado y su valor se queda con los precios unitarios de hoy, "
+                "aunque después cambie el presupuesto. ¿Continuar?")) != QMessageBox.Yes:
                 return
             V.cerrar_valorizacion(self._val_id)
         self._recargar_lista()

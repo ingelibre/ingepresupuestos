@@ -3413,5 +3413,8 @@
  "Cantidad con desperdicio: {cantidad}": "Quantidade com perda: {cantidad}",
  "quitar insumos del ACU": "remover insumos da CPU",
  "La fórmula polinómica no aplica en obras por {modalidad}: es propia de las obras por contrata, donde se reajusta lo valorizado al contratista.": "A fórmula polinômica não se aplica a obras por {modalidad}: é própria das obras por empreitada, onde se reajusta o valor medido do contratado.",
- "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "O PDF ficou incompleto: não foi possível gravá-lo inteiro (disco cheio?)."
+ "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "O PDF ficou incompleto: não foi possível gravá-lo inteiro (disco cheio?).",
+ "Al cerrar, la valorización queda congelada: no se podrá editar su metrado y su valor se queda con los precios unitarios de hoy, aunque después cambie el presupuesto. ¿Continuar?": "Ao fechar, a medição fica congelada: não será possível editar seu quantitativo e seu valor fica com os preços unitários de hoje, mesmo que o orçamento mude depois. Continuar?",
+ "El período se cruza con la Valorización N°{numero} ({desde} a {hasta}): el avance de esos días se contaría dos veces.": "O período se sobrepõe à Medição Nº {numero} ({desde} a {hasta}): o avanço desses dias seria contado duas vezes.",
+ "La fecha de inicio es posterior a la de fin.": "A data de início é posterior à de término."
 }

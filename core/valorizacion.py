@@ -36,11 +36,55 @@ ORDEN_POR_SUB = (
 
 # ── Cabecera: crear / listar / cerrar / eliminar ─────────────────────────────
 
+class PeriodoInvalido(ValueError):
+    """El período se cruza con el de otra valorización o está al revés."""
+
+
+def periodo_que_choca(proyecto_id: int, periodo_desde: str, periodo_hasta: str,
+                      excluir_id: int | None = None, conn=None) -> dict | None:
+    """La valorización del proyecto cuyo período se cruza con el dado, o None.
+
+    Dos períodos que comparten un día cuentan ese avance dos veces. Solo se
+    comparan los que tienen las dos fechas (``yyyy-MM-dd``)."""
+    if not periodo_desde or not periodo_hasta:
+        return None
+    propia = conn is None
+    if propia:
+        conn = get_db()
+    try:
+        r = conn.execute(
+            "SELECT id, numero, periodo_desde, periodo_hasta FROM valorizaciones"
+            " WHERE proyecto_id=? AND id IS NOT ? AND periodo_desde<>''"
+            " AND periodo_hasta<>'' AND periodo_desde<=? AND periodo_hasta>=?"
+            " ORDER BY numero LIMIT 1",
+            (proyecto_id, excluir_id, periodo_hasta, periodo_desde)).fetchone()
+        return dict(r) if r else None
+    finally:
+        if propia:
+            conn.close()
+
+
+def _validar_periodo(proyecto_id, desde, hasta, excluir_id=None, conn=None):
+    from utils.i18n import tr
+    if desde and hasta and desde > hasta:
+        raise PeriodoInvalido(tr("La fecha de inicio es posterior a la de fin."))
+    otra = periodo_que_choca(proyecto_id, desde, hasta, excluir_id, conn)
+    if otra:
+        raise PeriodoInvalido(tr(
+            "El período se cruza con la Valorización N°{numero} "
+            "({desde} a {hasta}): el avance de esos días se contaría dos veces."
+        ).format(numero=otra['numero'], desde=otra['periodo_desde'],
+                 hasta=otra['periodo_hasta']))
+
+
 def crear_valorizacion(proyecto_id: int, periodo_desde: str = '',
                        periodo_hasta: str = '') -> int:
-    """Crea una valorización nueva con número correlativo. Devuelve su id."""
+    """Crea una valorización nueva con número correlativo. Devuelve su id.
+
+    Lanza `PeriodoInvalido` si el período se cruza con el de otra."""
     conn = get_db()
     try:
+        _validar_periodo(proyecto_id, periodo_desde, periodo_hasta, conn=conn)
         n = obra_crud.siguiente_numero(conn, 'valorizaciones', proyecto_id)
         cur = conn.execute(
             "INSERT INTO valorizaciones (proyecto_id, numero, periodo_desde, "
@@ -67,15 +111,38 @@ def get_valorizacion(val_id: int) -> dict | None:
     return obra_crud.obtener('valorizaciones', val_id)
 
 
+def _fijar_pu_cerrado(val_id: int, congelar: bool):
+    """Guarda (o suelta) el PU de cada partida en el detalle de la
+    valorización: cerrada se valoriza con el PU del día del cierre."""
+    conn = get_db()
+    try:
+        if congelar:
+            conn.execute(
+                "UPDATE valorizacion_detalle SET pu_cerrado = (SELECT"
+                " p.precio_unitario FROM partidas p"
+                " WHERE p.id = valorizacion_detalle.partida_id)"
+                " WHERE valorizacion_id=?", (val_id,))
+        else:
+            conn.execute("UPDATE valorizacion_detalle SET pu_cerrado=NULL"
+                         " WHERE valorizacion_id=?", (val_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def cerrar_valorizacion(val_id: int):
-    """Congela la valorización (no se puede editar su metrado)."""
+    """Congela la valorización: no se edita su metrado y su valor queda con el
+    PU que tenía cada partida al cerrar, aunque después cambie el presupuesto."""
     obra_crud.set_estado('valorizaciones', val_id, abierto=False)
+    _fijar_pu_cerrado(val_id, True)
 
 
 def reabrir_valorizacion(val_id: int):
     """Reabre la valorización y recoge lo que el cuaderno registró en su
-    período mientras estuvo cerrada (cerrada no se sincroniza)."""
+    período mientras estuvo cerrada (cerrada no se sincroniza). Vuelve a
+    valorizarse con el PU vigente hasta que se cierre otra vez."""
     obra_crud.set_estado('valorizaciones', val_id, abierto=True)
+    _fijar_pu_cerrado(val_id, False)
     from core import parte_diario
     parte_diario.sincronizar_valorizacion(val_id)
 
@@ -83,14 +150,17 @@ def reabrir_valorizacion(val_id: int):
 def set_periodo(val_id: int, periodo_desde: str, periodo_hasta: str) -> bool:
     """Cambia el período (fechas) de una valorización ABIERTA y re-sincroniza el
     metrado que le empujan los partes del cuaderno (el período define qué partes
-    caen dentro). Devuelve False si está cerrada."""
+    caen dentro). Devuelve False si está cerrada y lanza `PeriodoInvalido`
+    si el período nuevo se cruza con el de otra valorización."""
     import core.parte_diario as parte_diario
     conn = get_db()
     try:
-        v = conn.execute("SELECT estado FROM valorizaciones WHERE id=?",
+        v = conn.execute("SELECT proyecto_id, estado FROM valorizaciones WHERE id=?",
                          (val_id,)).fetchone()
         if not v or v['estado'] == 'cerrada':
             return False
+        _validar_periodo(v['proyecto_id'], periodo_desde, periodo_hasta,
+                         excluir_id=val_id, conn=conn)
         conn.execute("UPDATE valorizaciones SET periodo_desde=?, periodo_hasta=? "
                      "WHERE id=?", (periodo_desde or '', periodo_hasta or '', val_id))
         conn.commit()
@@ -175,7 +245,8 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         # Metrados ejecutados del proyecto hasta este período, con su número de
         # valorización (para separar «anterior» de «actual»).
         ejec = conn.execute(
-            "SELECT vd.partida_id, v.numero AS num, vd.metrado_periodo AS m "
+            "SELECT vd.partida_id, v.numero AS num, vd.metrado_periodo AS m, "
+            "vd.pu_cerrado AS pu "
             "FROM valorizacion_detalle vd "
             "JOIN valorizaciones v ON v.id = vd.valorizacion_id "
             "WHERE v.proyecto_id=? AND v.numero <= ?", (pid, numero)
@@ -190,10 +261,14 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         conn.close()
     origen_map = {r['partida_id']: (r['origen'] or 'manual') for r in orig}
 
-    # partida_id -> {numero: metrado_periodo}
+    # partida_id -> {numero: metrado_periodo}; y el PU con que se cerró cada
+    # período (None = abierto, se valoriza con el PU vigente).
     por_partida: dict[int, dict[int, float]] = {}
+    pu_cerrado: dict[tuple, float] = {}
     for r in ejec:
         por_partida.setdefault(r['partida_id'], {})[r['num']] = r['m'] or 0
+        if r['pu'] is not None:
+            pu_cerrado[(r['partida_id'], r['num'])] = r['pu']
 
     # 1) Calcular las partidas reales (no títulos).
     calc: dict[int, dict] = {}
@@ -204,11 +279,14 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         base_metr = p['metrado'] or 0
         base_val = parcial_wysiwyg(base_metr, pu)
         periodos = por_partida.get(p['id'], {})
+
+        def _pu(n, _id=p['id'], _pu=pu):
+            return pu_cerrado.get((_id, n), _pu)
         ant_metr = sum(m for n, m in periodos.items() if n < numero)
-        ant_val = _r2(sum(parcial_wysiwyg(m, pu)
+        ant_val = _r2(sum(parcial_wysiwyg(m, _pu(n))
                           for n, m in periodos.items() if n < numero))
         act_metr = periodos.get(numero, 0)
-        act_val = parcial_wysiwyg(act_metr, pu)
+        act_val = parcial_wysiwyg(act_metr, _pu(numero))
         acu_metr = ant_metr + act_metr
         acu_val = _r2(ant_val + act_val)
         calc[p['id']] = {
@@ -244,7 +322,10 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         fila = {
             'id': p['id'], 'item': p['item'], 'descripcion': p['descripcion'],
             'unidad': p['unidad'], 'nivel': p['nivel'],
-            'es_titulo': p['es_titulo'], 'precio_unitario': p['precio_unitario'] or 0,
+            'es_titulo': p['es_titulo'],
+            # El PU con que se valoriza este período (el congelado si cerró).
+            'precio_unitario': pu_cerrado.get((p['id'], numero),
+                                              p['precio_unitario'] or 0),
             'origen': origen_map.get(p['id'], 'manual'),
             # Para que la grilla pueda separar por sub-presupuesto (proyectos
             # importados de PowerCost con varios). None = Principal.

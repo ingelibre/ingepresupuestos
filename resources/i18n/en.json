@@ -3414,5 +3414,8 @@
  "Cantidad con desperdicio: {cantidad}": "Quantity with waste: {cantidad}",
  "quitar insumos del ACU": "remove resources from the UPA",
  "La fórmula polinómica no aplica en obras por {modalidad}: es propia de las obras por contrata, donde se reajusta lo valorizado al contratista.": "The polynomial formula does not apply to {modalidad} works: it belongs to contract works, where the amounts valued to the contractor are adjusted.",
- "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "The PDF is incomplete: it could not be written in full (disk full?)."
+ "El PDF quedó incompleto: no se pudo escribir entero (¿disco lleno?).": "The PDF is incomplete: it could not be written in full (disk full?).",
+ "Al cerrar, la valorización queda congelada: no se podrá editar su metrado y su valor se queda con los precios unitarios de hoy, aunque después cambie el presupuesto. ¿Continuar?": "When closed, the valuation is frozen: its quantities can no longer be edited and its value keeps today's unit prices, even if the budget changes later. Continue?",
+ "El período se cruza con la Valorización N°{numero} ({desde} a {hasta}): el avance de esos días se contaría dos veces.": "The period overlaps Valuation No. {numero} ({desde} to {hasta}): the progress of those days would be counted twice.",
+ "La fecha de inicio es posterior a la de fin.": "The start date is after the end date."
 }
