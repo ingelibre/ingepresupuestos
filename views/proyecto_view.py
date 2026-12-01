@@ -14,6 +14,7 @@ Layout:
 │  └────────────────────────┴──────────────────────────────────┘│
 └───────────────────────────────────────────────────────────────┘
 """
+import math
 import sqlite3
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel,
@@ -3334,9 +3335,12 @@ class ProyectoView(QWidget):
         bar.setStyleSheet(f"background:{SILVER_100}; border-bottom:1px solid {SILVER_300};")
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(8, 0, 8, 0)
-        self.lbl_ins_titulo = QLabel(tr("INSUMOS TOTALES DEL PROYECTO"))
+        # Elidido: un QLabel exige su texto entero de ancho mínimo y, con el
+        # nombre de la partida y el filtro de proveedor, el panel crecía y el
+        # árbol perdía la columna Parcial.
+        self.lbl_ins_titulo = _LabelElidido(tr("INSUMOS TOTALES DEL PROYECTO"))
         self.lbl_ins_titulo.setStyleSheet(f"color:{SLATE_700}; font-size:11px; font-weight:700; border:none;")
-        hl.addWidget(self.lbl_ins_titulo)
+        hl.addWidget(self.lbl_ins_titulo, stretch=1)
         # Botón "Ver todos" — solo visible cuando se filtra por partida
         self.btn_ins_ver_todos = QPushButton(tr("↩ Ver todos"))
         self.btn_ins_ver_todos.setFixedHeight(22)
@@ -3384,6 +3388,12 @@ class ProyectoView(QWidget):
         # proyecto tenga proveedor.
         self.cmb_prov_ins = QComboBox()
         self.cmb_prov_ins.setFixedHeight(24)
+        # Ancho propio, no el del proveedor más largo: con «Distribuidora
+        # Ñañez Hermanos E.I.R.L.» el panel crecía y el árbol perdía la
+        # columna Parcial (montos cortados). La lista abierta sí los muestra.
+        self.cmb_prov_ins.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_prov_ins.setMinimumContentsLength(20)
         self.cmb_prov_ins.addItem(tr("Todos los proveedores"), "")
         self.cmb_prov_ins.setVisible(False)
         self.cmb_prov_ins.currentIndexChanged.connect(
@@ -6405,13 +6415,22 @@ class ProyectoView(QWidget):
         cabe: un monto cortado se lee como otro número. Solo crecen."""
         fuente = QFont(self.tbl_acu.font())
         fuente.setPixelSize(11)
-        fm = QFontMetrics(fuente)
-        for c, margen in ((2, 12), (3, 22), (4, 22), (5, 22), (6, 16)):
+        # Ancho real (con fracción), redondeado hacia arriba: Qt elide si el
+        # texto mide 27,4 px y quedan 27.
+        from PySide6.QtGui import QFontMetricsF
+        fm = QFontMetricsF(fuente)
+        # Und. no tiene delegado: el padding del QSS (0 4px) más el margen de
+        # texto del estilo a cada lado. Con 12 fijos faltaban 2 px y «%MO»
+        # (las herramientas de casi todo ACU) salía «%…».
+        und = 8 + 2 * (self.tbl_acu.style().pixelMetric(
+            QStyle.PM_FocusFrameHMargin, None, self.tbl_acu) + 1)
+        for c, margen in ((2, und), (3, 22), (4, 22), (5, 22), (6, 16)):
             textos = [self.tbl_acu.item(f, c).text()
                       for f in range(self.tbl_acu.rowCount())
                       if self.tbl_acu.columnSpan(f, 0) == 1
                       and self.tbl_acu.item(f, c)]
-            ancho = max((fm.horizontalAdvance(t) for t in textos), default=0) + margen
+            ancho = math.ceil(max((fm.horizontalAdvance(t) for t in textos),
+                                  default=0)) + margen
             if ancho > self.tbl_acu.columnWidth(c):
                 self.tbl_acu.setColumnWidth(c, ancho)
 
@@ -7845,7 +7864,22 @@ class ProyectoView(QWidget):
             col_vl.addStretch(1)
             cols_hbox.addWidget(col_w, 1)
 
-        vl.addLayout(cols_hbox, 1)
+        # Las columnas van en un scroll: desde la 3.2.8 (Ctrl+B y F6–F11 en
+        # todos los perfiles) el contenido mide ~730 px y, como mínimo del
+        # layout, el diálogo no bajaba de eso aunque se pidiera menos: en
+        # 1366×768, o 1080p al 150 %, «Cerrar» quedaba fuera de la pantalla.
+        from PySide6.QtWidgets import QScrollArea
+        cuerpo = QWidget()
+        cuerpo.setObjectName("atajos_cuerpo")
+        cuerpo.setLayout(cols_hbox)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setStyleSheet("QScrollArea, QWidget#atajos_cuerpo { background:#FFFFFF; }")
+        sc.viewport().setStyleSheet("background:#FFFFFF;")
+        sc.setWidget(cuerpo)
+        vl.addWidget(sc, 1)
 
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Close).setText(tr("Cerrar"))
@@ -7856,7 +7890,11 @@ class ProyectoView(QWidget):
         # El alto fijo de 540 recortaba las descripciones de dos líneas con
         # el perfil PowerCost (seis filas más por F6–F11): se pide el alto
         # que el contenido necesita a ese ancho, sin pasar de la pantalla.
-        alto = vl.totalHeightForWidth(dlg.width())
+        m = vl.contentsMargins()
+        alto = (m.top() + m.bottom() + 2 * vl.spacing()
+                + lbl_perfil.heightForWidth(dlg.width() - m.left() - m.right())
+                + cols_hbox.totalHeightForWidth(dlg.width() - m.left() - m.right())
+                + bb.sizeHint().height())
         pantalla = (self.screen() or QApplication.primaryScreen()).availableGeometry()
         dlg.resize(dlg.width(), max(dlg.height(), min(alto, pantalla.height() - 60)))
         dlg.exec()

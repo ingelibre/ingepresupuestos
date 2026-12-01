@@ -326,6 +326,31 @@ def test_pestana_insumos_columna_y_filtro_solo_con_proveedores():
     assert v.tbl_ins.rowCount() == n
 
 
+def test_un_proveedor_de_nombre_largo_no_ensancha_el_panel():
+    """El filtro tomaba el ancho del proveedor más largo: con nombres como
+    «Distribuidora Ñañez Hermanos E.I.R.L.» el panel de Insumos crecía y,
+    con el ACU a la derecha (1366×768), el árbol perdía la columna Parcial."""
+    v = _vista_proyecto()
+    a, b = _recursos_del_proyecto(2)
+    sql("UPDATE recursos SET proveedor='Sol' WHERE id=?", a)
+    v.cargar_insumos(None)
+    corto = v.cmb_prov_ins.minimumSizeHint().width()
+    sql("UPDATE recursos SET proveedor=? WHERE id=?",
+        "Distribuidora de Materiales de Construcción Ñañez Hermanos E.I.R.L.", b)
+    v.cargar_insumos(None)
+    assert v.cmb_prov_ins.minimumSizeHint().width() == corto
+    assert v.cmb_prov_ins.sizeHint().width() <= 260
+    # Y el rótulo con el nombre de la partida se elide en vez de exigir su
+    # ancho entero: la barra entera cabe en el panel de 1366×768 (~615 px).
+    part = sql("SELECT p.id FROM partidas p JOIN acu_items ai ON ai.partida_id=p.id"
+               " WHERE p.proyecto_id=? AND ai.recurso_id=? LIMIT 1", PID, b)[0]['id']
+    sql("UPDATE partidas SET descripcion=? WHERE id=?",
+        "NIPLE ROSCADO AMBOS LADOS DE FºGº DE 2\"X0.10M — SECTOR COCINA Y LAVANDERÍA", part)
+    v.cargar_insumos(part)
+    barra = v.lbl_ins_titulo.parentWidget()
+    assert barra.minimumSizeHint().width() <= 560, barra.minimumSizeHint().width()
+
+
 def test_reporte_pdf_de_insumos_sin_proveedores_no_cambia():
     from core.pdf_reports import _html_insumos
     proy = sql("SELECT * FROM proyectos WHERE id=?", PID)[0]
@@ -340,6 +365,34 @@ def test_reporte_pdf_de_insumos_sin_proveedores_no_cambia():
     assert con.startswith(antes)
     sql("UPDATE recursos SET proveedor='' WHERE id=?", a)
     assert _html_insumos(PID, proy) == antes
+
+
+@pytest.mark.parametrize('n_prov', [8, 11])
+def test_pdf_ningun_proveedor_queda_solo_al_pie(tmp_path, n_prov):
+    """La fila de cada proveedor (nombre, subtotal y %) va con su primer
+    insumo, como un título: sin la marca de título quedaba sola al pie de la
+    hoja y su % pasaba a la siguiente, debajo de la cabecera repetida. Con 8
+    y 11 proveedores en el seed le pasaba a «Sin proveedor» y a uno de ellos."""
+    from pypdf import PdfReader
+    from core.pdf_reports import generar_pdf_archivo
+    nombres = [f"Proveedor número {j}" for j in range(n_prov)]
+    rec = [r['recurso_id'] for r in sql(
+        "SELECT DISTINCT ai.recurso_id FROM acu_items ai JOIN partidas p"
+        " ON p.id=ai.partida_id WHERE p.proyecto_id=? ORDER BY ai.recurso_id", PID)]
+    for i, r in enumerate(rec):
+        if i % 3:
+            sql("UPDATE recursos SET proveedor=? WHERE id=?", nombres[i % n_prov], r)
+    ruta = str(tmp_path / 'ins.pdf')
+    generar_pdf_archivo('insumos', PID, ruta, with_cover=False)
+    vistos = set()
+    for pg in PdfReader(ruta).pages:
+        lineas = [' '.join(x.split()) for x in pg.extract_text().splitlines() if x.strip()]
+        fin = next((j for j, x in enumerate(lineas) if x.startswith('Cliente')), len(lineas))
+        cuerpo = lineas[:fin]
+        vistos.update(n for n in nombres + ['Sin proveedor'] if n in cuerpo)
+        for n in nombres + ['Sin proveedor']:
+            assert n not in cuerpo[-2:], f"«{n}» quedó solo al pie: {cuerpo[-3:]}"
+    assert "Sin proveedor" in vistos and len(vistos) == n_prov + 1
 
 
 def test_reporte_excel_de_insumos_columna_proveedor_solo_si_hay():

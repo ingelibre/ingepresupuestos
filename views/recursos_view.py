@@ -490,6 +490,10 @@ class RecursosView(CatalogoTablaMixin, QWidget):
         # Proveedor (issue #60): solo aparece cuando algún insumo tiene uno;
         # quien no usa proveedores no ve ni el filtro ni la columna.
         self.cmb_prov = QComboBox()
+        # Ancho propio, no el del proveedor más largo (ver cmb_prov_ins).
+        self.cmb_prov.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_prov.setMinimumContentsLength(20)
         self.cmb_prov.addItem(tr("Todos los proveedores"), "")
         self.cmb_prov.currentIndexChanged.connect(self.cargar)
         self.cmb_prov.setVisible(False)

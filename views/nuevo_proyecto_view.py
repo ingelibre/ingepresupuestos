@@ -1148,6 +1148,11 @@ class NuevoProyectoView(QWidget):
         self.inp_costo_al.setText(
             self._parse_fecha_costo(_ca).toString('dd/MM/yyyy') if _ca else '')
         self.inp_grupo.setText(p.get('grupo_analisis', '') or '')
+        # setText deja el cursor al final y un campo angosto mostraba la cola
+        # («d Distrital de Ñaña» por «Municipalidad Distrital de Ñaña»).
+        for _inp in (self.inp_cliente, self.inp_admin, self.inp_ubic,
+                     self.inp_sub, self.inp_grupo):
+            _inp.setCursorPosition(0)
 
         idx = self.cmb_moneda.findData(p.get('moneda', 'Soles'))
         if idx >= 0: self.cmb_moneda.setCurrentIndex(idx)

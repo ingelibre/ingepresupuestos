@@ -1579,7 +1579,8 @@ class ConfiguracionView(QWidget):
             if not u.activo:
                 est_item.setForeground(Qt.red)
             self._usr_table.setItem(i, 4, est_item)
-            fecha = u.creado_en[:10] if u.creado_en else ""
+            from utils.formatting import fecha_local
+            fecha = fecha_local(u.creado_en)
             self._usr_table.setItem(i, 5, QTableWidgetItem(fecha))
             self._usr_table.item(i, 0).setData(Qt.UserRole, u.id)
 

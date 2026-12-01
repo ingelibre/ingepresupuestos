@@ -3865,9 +3865,15 @@ def _html_insumos_por_proveedor(insumos: list, sym: str, dec: int, bg_cab: str,
         lst = grupos[k]
         sub = sum((x.get('parcial_total') or 0) for x in lst)
         pct = (sub / total_general * 100) if total_general else 0
+        # Marcada como fila de título (`_evitar_cortes`): va con su primer
+        # insumo. Sin la marca quedaba sola al pie de la hoja y su % pasaba a
+        # la siguiente, debajo de la cabecera repetida. La marca va DESPUÉS
+        # del nombre: el texto que sigue a un ancla sale partido al extraerlo
+        # del PDF («P» / «roveedor»), y así el nombre se busca entero.
         filas.append(
             f'<tr><td colspan="4" style="background:{bg_cab};font-weight:700;'
-            f'padding:5pt 8pt">{escape(k or "Sin proveedor")}</td>'
+            f'padding:5pt 8pt">{escape(k or "Sin proveedor")}'
+            f'<a name="{_MARCA_TITULO}"></a></td>'
             f'<td class="r" style="background:{bg_cab};font-weight:700">'
             f'{sym} {_fmt(sub, dec)}<br/>'
             f'<span style="font-weight:400;font-size:8pt">{fmt_pct(pct)}</span></td></tr>')

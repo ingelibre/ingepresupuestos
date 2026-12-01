@@ -26,7 +26,7 @@ from core.config import DB_PATH, ESTADOS_PROYECTO
 from core.database import get_db, calcular_totales
 from models.usuario import Usuario
 from widgets.num_item import NumItem
-from utils.formatting import fmt
+from utils.formatting import fmt, fecha_local
 from utils.session import get_ultimo_proyecto, set_ultimo_proyecto
 from utils.i18n import tr, N_
 
@@ -696,7 +696,7 @@ class _ProjectCard(QWidget):
         cliente   = row.get('cliente') or ''
         ubicacion = row.get('ubicacion') or ''
         self._meta1 = '  ·  '.join(filter(None, [cliente, ubicacion]))
-        fecha = (row.get('modificado_en') or row.get('creado_en') or '')[:10]
+        fecha = fecha_local(row.get('modificado_en') or row.get('creado_en'))
         m2 = [fecha] if fecha else []
         m2.append((tr("{n} partida") if n_part == 1
                    else tr("{n} partidas")).format(n=n_part))
@@ -1410,7 +1410,11 @@ class _RowColorDelegate(QStyledItemDelegate):
                     painter.drawText(rect.left(), y0 + i * lh + fm.ascent(), line)
             else:
                 align = index.data(Qt.TextAlignmentRole) or (Qt.AlignLeft | Qt.AlignVCenter)
-                painter.drawText(rect, align, str(text))
+                # Con «…» si no cabe: centrado y sin elidir, un portafolio
+                # largo salía cortado por ambos lados («nda y desarrollo url»).
+                texto = painter.fontMetrics().elidedText(
+                    str(text), Qt.ElideRight, rect.width())
+                painter.drawText(rect, align, texto)
             painter.restore()
 
 
@@ -1658,6 +1662,7 @@ class _ListView(QWidget):
             self.tbl.setItem(r, 5, it_pf)
             it_pf.setTextAlignment(Qt.AlignCenter | Qt.AlignVCenter)
             if portafolio_nombre:
+                it_pf.setToolTip(portafolio_nombre)
                 color_p = row.get('portafolio_color') or SLATE_500
                 cp = QColor(color_p); cp_bg = QColor(cp); cp_bg.setAlphaF(0.15)
                 it_pf.setForeground(cp)
@@ -1698,7 +1703,7 @@ class _ListView(QWidget):
             self.tbl.setItem(r, 8, it)
 
             # Col 9 — Fecha
-            it = QTableWidgetItem((row.get('modificado_en') or row.get('creado_en') or "")[:10])
+            it = QTableWidgetItem(fecha_local(row.get('modificado_en') or row.get('creado_en')))
             it.setForeground(QColor(SLATE_300))
             it.setBackground(bg_fila)
             self.tbl.setItem(r, 9, it)
