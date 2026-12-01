@@ -69,6 +69,20 @@ def _ventanas(base: str, origen, n_dias: int):
             [f"{unidad}{i + 1}" for i in range(n)])
 
 
+def _segmentos_en(segs: list, ini) -> list:
+    """Los segmentos de una tarea dividida, corridos a su inicio `ini` (el ES
+    del CPM). Se guardan con los días en que se dividió la tarea; si después
+    una predecesora la empuja, el Gantt los dibuja corridos (`offset = ES -
+    segs[0].inicio_dia`) y el dinero debe ir con ellos: sin esto el
+    valorizado, la Curva S y las adquisiciones lo dejaban en los días viejos."""
+    if not segs or not ini:
+        return segs
+    off = int(ini) - int(segs[0].get('inicio_dia', ini) or ini)
+    if not off:
+        return segs
+    return [{**s, 'inicio_dia': (s.get('inicio_dia', 1) or 1) + off} for s in segs]
+
+
 def _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas) -> list:
     """Distribuye `parcial` en ventanas arbitrarias (s, e) según el schedule,
     proporcional a la superposición con los segmentos (generaliza
@@ -81,6 +95,7 @@ def _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas) -> list:
             pass
     if not segs and (dur or 0) > 0:
         segs = [{'inicio_dia': ini or 1, 'duracion': dur}]
+    segs = _segmentos_en(segs, ini)
     total_dur = sum(s.get('duracion', 0) for s in segs)
     out = [0.0] * len(ventanas)
     if total_dur <= 0:

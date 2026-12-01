@@ -125,7 +125,7 @@ _PAT_PRED = re.compile(
     r'^\s*([^+\-FfSsCcTt%]+?)\s*'                          # base
     r'(FS|SS|FF|SF|FC|CC|CF|fs|ss|ff|sf|fc|cc|cf)?\s*'     # tipo (opcional)
     r'(?:'                                                 # uno de:
-      r'([+-])\s*(\d+\.?\d*)(%)?'                           #   ±N(%)
+      r'([+-])\s*(\d+\.?\d*)\s*(?:(%)|[dD](?:[ií]as?)?\.?)?'  #   ±N(%) · ±Nd / ±N días
       r'|'
       r'[Tt]\s*(\d+\.?\d*)\s*%?'                            #   TN%
     r')?\s*$'
@@ -362,8 +362,14 @@ def cpm(cronograma_map: dict, partidas: list, plazo: int,
         titem = (tt['item'] or '')
         if not titem:
             continue
+        # Solo hijas del MISMO sub-presupuesto: cada sub numera desde 01, y
+        # por prefijo a secas el «01» del Principal arrastraba las hojas
+        # «01.xx» de todos los demás.
+        tsub = tt.get('sub_presupuesto_id') if hasattr(tt, 'get') else tt['sub_presupuesto_id']
         kids = {p['id'] for p in order
-                if (p['item'] or '').startswith(titem + '.')}
+                if (p['item'] or '').startswith(titem + '.')
+                and (p.get('sub_presupuesto_id') if hasattr(p, 'get')
+                     else p['sub_presupuesto_id']) == tsub}
         if kids:
             title_leaves[tt['id']] = kids
     title_ids = set(title_leaves.keys())
@@ -580,6 +586,8 @@ def distribuir_periodos(segs_json: str, ini: int, dur: int, parcial: float,
             pass
     if not segs and (dur or 0) > 0:
         segs = [{'inicio_dia': ini or 1, 'duracion': dur}]
+    from core.curva_s import _segmentos_en
+    segs = _segmentos_en(segs, ini)
 
     total_dur = sum(s.get('duracion', 0) for s in segs)
     weekly = [0.0] * n_periods
