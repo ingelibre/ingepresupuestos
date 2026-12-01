@@ -10712,6 +10712,9 @@ class ProyectoView(QWidget):
         for r in rows:
             self.tbl_met.removeRow(r)
         self._met_loading = False
+        if not self._met_tiene_datos():
+            self._met_planilla_vaciada()
+            return
         self._metrado_guardar_silencioso()
 
     def _met_pegar(self):
@@ -10760,10 +10763,36 @@ class ProyectoView(QWidget):
         for r in rows:
             self.tbl_met.removeRow(r)
         self._met_loading = False
+        if not self._met_tiene_datos():
+            self._met_planilla_vaciada()
+            return
         # Asegurar que quede al menos una fila vacía
         if self.tbl_met.rowCount() == 0:
             self._metrado_nueva_fila()
         self._metrado_guardar_silencioso()
+
+    def _met_planilla_vaciada(self):
+        """Se quitaron TODAS las filas de la planilla. El guardado silencioso
+        no escribe una tabla vacía (la protege de borrar lo que no llegó a
+        cargarse), así que las filas seguían en la BD, el metrado no cambiaba
+        y al volver a la partida reaparecían. Aquí se borran de verdad, como
+        en la Hoja de Metrados: planilla vacía y metrado 0."""
+        pid = self._met_panel_pid
+        if pid is None:
+            return
+        conn = get_db()
+        try:
+            conn.execute("DELETE FROM metrados_detalle WHERE partida_id=?", (pid,))
+            conn.execute("UPDATE partidas SET metrado=0 WHERE id=?", (pid,))
+            conn.commit()
+        finally:
+            conn.close()
+        self._con_planilla.discard(pid)
+        self.tbl_met.setRowCount(0)
+        self._metrado_nueva_fila()
+        self.lbl_met_total.setText(
+            fmt_doc(0, get_decimales_metrado(), moneda=self._moneda))
+        self.recargar_partidas()
 
     def _met_menu_contextual(self, pos):
         from PySide6.QtWidgets import QMenu

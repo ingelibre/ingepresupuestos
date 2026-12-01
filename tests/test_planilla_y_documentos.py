@@ -158,6 +158,32 @@ def test_parcial_del_arbol_tras_la_planilla_es_un_monto(dec_metrado):
         d.set_decimales_metrado(2)
 
 
+@pytest.mark.parametrize('como', ['eliminar', 'cortar'])
+def test_quitar_todas_las_filas_del_panel_vacia_la_planilla(como):
+    """Quitar TODAS las filas del panel (Supr o Ctrl+X) no llegaba a la BD:
+    el guardado silencioso no escribe una tabla vacía, así que el metrado
+    seguía igual y las filas volvían al elegir otra vez la partida."""
+    pid, (p, _) = _proyecto()
+    c = d.get_db()
+    ops.guardar_planilla(c, p, [dict(descripcion='A', n_elementos=2, largo=3),
+                                dict(descripcion='B', largo=4)])
+    c.commit()
+    c.close()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v._cargar_metrados_auto(p)
+    v._historial.al_dia()
+    v.tbl_met.selectAll()
+    (v._met_eliminar_seleccionadas if como == 'eliminar' else v._met_cortar)()
+    assert _metrado(p) == 0
+    assert _sql("SELECT COUNT(*) FROM metrados_detalle WHERE partida_id=?", p) == [(0,)]
+    assert v._id_to_item[p].text(3) == '0.00'
+    v._cargar_metrados_auto(p)
+    assert not v._met_tiene_datos()
+    v._historial.deshacer()
+    assert _metrado(p) == pytest.approx(10.0)
+
+
 # ── Especificaciones técnicas ────────────────────────────────────────────────
 
 def test_con_un_titulo_elegido_el_editor_de_specs_no_muestra_la_partida_anterior():
