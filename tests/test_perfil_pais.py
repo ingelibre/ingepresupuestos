@@ -182,6 +182,44 @@ def test_proyecto_nuevo_en_colombia_lleva_iva_19():
         _borrar_pais()
 
 
+def test_proyecto_nuevo_en_colombia_nace_con_su_pie_aiu():
+    """El total de un proyecto nuevo no cambia al abrir la pestaña «Pie»:
+    el pie del país (en Colombia AIU, IVA solo sobre la utilidad) se siembra
+    al crearlo. Antes, hasta abrirla, el total salía del pie simple
+    (GG 10 % + utilidad 5 % + IVA sobre el subtotal)."""
+    from views.nuevo_proyecto_view import NuevoProyectoView
+    from models.usuario import Usuario
+    _borrar_pais()
+    paises.aplicar_pais('CO')
+    try:
+        v = NuevoProyectoView(Usuario(id=None, nombre="t", rol="admin"))
+        _VIVAS.append(v)
+        creados = []
+        v.proyecto_creado.connect(creados.append)
+        v.inp_nombre.setText("Prueba AIU")
+        v._crear()
+        assert creados, v.lbl_error.text()
+        pid = creados[0]
+        conn = d.get_db()
+        try:
+            codigos = [r[0] for r in conn.execute(
+                "SELECT codigo FROM pie_rubros WHERE proyecto_id=? AND activo=1"
+                " ORDER BY orden", (pid,))]
+            part = conn.execute(
+                "INSERT INTO partidas (proyecto_id, item, descripcion, unidad, metrado,"
+                " precio_unitario, nivel, es_titulo) VALUES (?, '01', 'X', 'm2',"
+                " 1, 1000, 1, 0)", (pid,)).lastrowid
+            conn.commit()
+        finally:
+            conn.close()
+        assert codigos == ['GG', 'IMP', 'UTIL', 'SUB', 'IGV']
+        # 1000 + 20 % + 2 % + 5 % = 1270; IVA 19 % de la utilidad (50) = 9.50
+        assert d.calcular_totales(pid)[1]['total'] == 1279.5
+        assert part
+    finally:
+        _borrar_pais()
+
+
 def test_la_bienvenida_sale_solo_si_falta_el_pais():
     from views.pais_dialog import PaisBienvenidaDialog
     _borrar_pais()

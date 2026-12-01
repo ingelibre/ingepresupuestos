@@ -1260,6 +1260,18 @@ class NuevoProyectoView(QWidget):
                     )
                 )
                 nuevo_id = cur.lastrowid
+                # El pie del país desde el principio. Sin filas en
+                # `pie_rubros` el total sale del pie simple (GG + utilidad +
+                # impuesto sobre el subtotal), y al abrir la pestaña «Pie» se
+                # sembraba el del país: en Colombia (AIU, IVA solo sobre la
+                # utilidad) el presupuesto total cambiaba con solo mirarla.
+                from core.pie import lineas_por_defecto
+                proy = conn.execute("SELECT * FROM proyectos WHERE id=?",
+                                    (nuevo_id,)).fetchone()
+                conn.executemany(
+                    "INSERT INTO pie_rubros (proyecto_id, codigo, nombre, pct,"
+                    " activo, orden, tipo, mostrar_pct) VALUES (?,?,?,?,?,?,?,?)",
+                    [(nuevo_id, *linea) for linea in lineas_por_defecto(proy)])
                 conn.commit()
                 conn.close()
                 self.btn_crear.setEnabled(True)
