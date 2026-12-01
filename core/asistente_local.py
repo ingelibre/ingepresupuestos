@@ -1391,6 +1391,7 @@ MANUAL = [
 # ── Calculadora local (parser AST seguro) ────────────────────────────────────
 
 import ast
+import math
 import operator as _op
 
 _CALC_OPS = {
@@ -1413,9 +1414,17 @@ def _calc_eval_node(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in _CALC_OPS:
-        return _CALC_OPS[type(node.op)](
-            _calc_eval_node(node.left), _calc_eval_node(node.right)
-        )
+        a, b = _calc_eval_node(node.left), _calc_eval_node(node.right)
+        # «9^9^9» calculaba un entero de 370 millones de cifras en el hilo de
+        # la interfaz: la app quedaba colgada. Una potencia que pase de 1e300
+        # no es un cálculo de obra.
+        if isinstance(node.op, ast.Pow) and abs(a) > 1 and (
+                abs(b) > 1000 or abs(b) * math.log10(abs(a)) > 300):
+            raise OverflowError("potencia demasiado grande")
+        r = _CALC_OPS[type(node.op)](a, b)
+        if isinstance(r, int) and r.bit_length() > 1000:
+            raise OverflowError("resultado demasiado grande")
+        return r
     if isinstance(node, ast.UnaryOp) and type(node.op) in _CALC_OPS:
         return _CALC_OPS[type(node.op)](_calc_eval_node(node.operand))
     raise ValueError("nodo no permitido")
