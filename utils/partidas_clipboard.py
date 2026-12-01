@@ -430,6 +430,9 @@ def pegar(conn, pid_destino: int, sub_ppto_id: int | None,
                 precio_dst = precio_recurso_en_proyecto(conn, pid_destino, rec_id)
                 if precio_dst is None:
                     precio_dst = ai.get('precio')
+                elif abs(precio_dst - float(ai.get('precio') or 0)) > 1e-9:
+                    # Con otro precio, el PU del origen ya no es el de su ACU.
+                    con_subs = True
                 conn.execute(
                     "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla,"
                     " cantidad, precio, orden, desperdicio) VALUES (?,?,?,?,?,?,?)",
@@ -439,6 +442,7 @@ def pegar(conn, pid_destino: int, sub_ppto_id: int | None,
                 )
 
             if con_subs:
+                from core.database import _recalcular_pu
                 _recalcular_pu(conn, new_pid)
 
             # Metrados detalle

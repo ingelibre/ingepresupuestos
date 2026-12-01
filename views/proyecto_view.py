@@ -4389,6 +4389,7 @@ class ProyectoView(QWidget):
                 QAbstractItemView.CurrentChanged  |
                 QAbstractItemView.AnyKeyPressed   |
                 QAbstractItemView.SelectedClicked
+                if self._ed_pie else QAbstractItemView.NoEditTriggers
             )
             tbl.setItemDelegate(_GGDelegate(tbl))
             tbl.setStyleSheet(f"""
@@ -4508,6 +4509,8 @@ class ProyectoView(QWidget):
                     _GG_CLIPBOARD.append(e)
 
             def _paste_sel():
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 if not _GG_CLIPBOARD: return
                 conn = get_db()
                 base_o = self._gg_orden_insercion(conn, cod, len(_GG_CLIPBOARD))
@@ -4527,6 +4530,8 @@ class ProyectoView(QWidget):
                 self._render_pie()
 
             def _del_sel():
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 rows_s = sorted(set(i.row() for i in tbl.selectedIndexes()), reverse=True)
                 ids = [tbl.item(r,0).data(Qt.UserRole)
                        for r in rows_s if tbl.item(r,0) and tbl.item(r,0).data(Qt.UserRole)]
@@ -4538,6 +4543,8 @@ class ProyectoView(QWidget):
 
             def _dup_sel():
                 """Duplica las filas seleccionadas (ítems/grupos) al final del rubro."""
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 rows_s = sorted(set(i.row() for i in tbl.selectedIndexes()))
                 dup = []
                 for r in rows_s:
@@ -4646,7 +4653,7 @@ class ProyectoView(QWidget):
     def _gg_save_cell(self, tbl, row, col):
         # Columnas: 0 Desc · 1 Unidad · 2 %Part · 3 Cantidad · 4 Precio ·
         #           5 Total(calc) · 6 botón. Solo 0-4 son editables.
-        if col in (5, 6):
+        if col in (5, 6) or not self._ed_pie:
             return
         id_cell = tbl.item(row, 0)
         if not id_cell:
@@ -4703,6 +4710,8 @@ class ProyectoView(QWidget):
             self._gg_render_timer.start(600)
 
     def _gg_agregar_grupo(self, cod: str):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         nombre, ok = QInputDialog.getText(self, tr("Nuevo grupo"), tr("Nombre del grupo:"))
         if not ok or not nombre.strip():
             return
@@ -4751,6 +4760,8 @@ class ProyectoView(QWidget):
         return pos
 
     def _gg_agregar_item(self, cod: str):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         conn  = get_db()
         orden = self._gg_orden_insercion(conn, cod)
         conn.execute(
@@ -4806,6 +4817,8 @@ class ProyectoView(QWidget):
         Pregunta si reemplazar los ítems actuales o añadir al final.
         Compartido por la importación desde archivo y las plantillas
         precargadas (`core/plantillas_pie.py`)."""
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         if not items:
             QMessageBox.warning(self, tr("Plantilla"), tr("La plantilla no contiene ítems."))
             return
@@ -4958,6 +4971,8 @@ class ProyectoView(QWidget):
         QTimer.singleShot(0, self._render_pie)
 
     def _gg_del_item(self, item_id: int):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         conn = get_db()
         conn.execute("DELETE FROM gastos_generales WHERE id=?", (item_id,))
         conn.commit()
@@ -5939,6 +5954,12 @@ class ProyectoView(QWidget):
         elif getattr(self, '_rama_visible', None) in self._id_to_item:
             expandir_solo_rama(self.tree.invisibleRootItem(),
                                self._id_to_item[self._rama_visible])
+        # El filtro del buscador también: el árbol se rehace con todo visible
+        # y el texto seguía en la caja, pero tras cualquier edición se veía
+        # el presupuesto entero.
+        _busca = getattr(self, 'inp_buscar', None)
+        if _busca is not None and _busca.text().strip():
+            self._buscar_partida(_busca.text())
         self.tree.resizeColumnToContents(0)   # ajustar col Ítem al contenido
         self._ajustar_anchos_numericos()
         if _id_sel in self._id_to_item:
@@ -7143,58 +7164,52 @@ class ProyectoView(QWidget):
                     tr("Este recurso no aparece en ningún ACU del proyecto.")
                 )
                 return
-            # Verificar si la fusión crearía colisión: el nuevo recurso ya
-            # existe en algunas de esas partidas. Si sí, hay que sumar
-            # cantidades en lugar de simplemente cambiar el id.
-            placeholders = ','.join('?' * len(part_ids))
-            colisiones = conn.execute(
-                f"SELECT partida_id, id, cuadrilla, cantidad, precio, desperdicio"
-                f" FROM acu_items"
-                f" WHERE recurso_id=? AND sub_partida_id IS NULL"
-                f" AND partida_id IN ({placeholders})",
-                (nuevo_id, *part_ids)
-            ).fetchall()
-            colision_por_part = {c['partida_id']: c for c in colisiones}
-
+            # Si la partida ya tiene el recurso nuevo, se suman cantidades en
+            # vez de cambiar el id. Se mira en cada línea (no una foto previa):
+            # el recurso viejo puede estar DOS veces en un ACU («Asignar ACU →
+            # Agregar», importaciones) y antes solo se cambiaba la primera.
+            from core.database import factor_desperdicio
+            rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?",
+                              (nuevo_id,)).fetchone()
             n_fusionadas = 0
             n_simples = 0
             for pid_aff in part_ids:
-                viejo = conn.execute(
-                    "SELECT id, cuadrilla, cantidad, precio, desperdicio FROM acu_items"
-                    " WHERE recurso_id=? AND partida_id=?"
-                    " AND sub_partida_id IS NULL",
-                    (recurso_id_viejo, pid_aff)
-                ).fetchone()
-                if not viejo:
-                    continue
-                col = colision_por_part.get(pid_aff)
-                if col:
-                    # Hay colisión: sumar cantidad+cuadrilla al item existente,
-                    # borrar el viejo. Para precio override, conservar el del
-                    # item destino (no del nuevo) salvo que sea NULL.
-                    cuad_total = (col['cuadrilla'] or 0) + (viejo['cuadrilla'] or 0)
-                    # Lo que se suma, a la cuenta del desperdicio de la línea
-                    # que queda: la cantidad efectiva no cambia (issue #59).
-                    from core.database import factor_desperdicio
-                    cant_total = ((col['cantidad'] or 0) + (viejo['cantidad'] or 0)
-                                  * factor_desperdicio(viejo['desperdicio'])
-                                  / factor_desperdicio(col['desperdicio']))
-                    conn.execute(
-                        "UPDATE acu_items SET cuadrilla=?, cantidad=? WHERE id=?",
-                        (cuad_total, cant_total, col['id'])
-                    )
-                    conn.execute("DELETE FROM acu_items WHERE id=?", (viejo['id'],))
+                fusion = False
+                for viejo in conn.execute(
+                        "SELECT id, cuadrilla, cantidad, precio, desperdicio FROM acu_items"
+                        " WHERE recurso_id=? AND partida_id=?"
+                        " AND sub_partida_id IS NULL ORDER BY id",
+                        (recurso_id_viejo, pid_aff)).fetchall():
+                    col = conn.execute(
+                        "SELECT id, cuadrilla, cantidad, desperdicio FROM acu_items"
+                        " WHERE recurso_id=? AND partida_id=? AND sub_partida_id IS NULL"
+                        " ORDER BY id LIMIT 1", (nuevo_id, pid_aff)).fetchone()
+                    if col:
+                        # Hay colisión: sumar cantidad+cuadrilla al item existente,
+                        # borrar el viejo. El precio override del item destino se
+                        # conserva. Lo que se suma, a la cuenta del desperdicio de
+                        # la línea que queda: la cantidad efectiva no cambia (#59).
+                        cuad_total = (col['cuadrilla'] or 0) + (viejo['cuadrilla'] or 0)
+                        cant_total = ((col['cantidad'] or 0) + (viejo['cantidad'] or 0)
+                                      * factor_desperdicio(viejo['desperdicio'])
+                                      / factor_desperdicio(col['desperdicio']))
+                        conn.execute(
+                            "UPDATE acu_items SET cuadrilla=?, cantidad=? WHERE id=?",
+                            (cuad_total, cant_total, col['id'])
+                        )
+                        conn.execute("DELETE FROM acu_items WHERE id=?", (viejo['id'],))
+                        fusion = True
+                    else:
+                        conn.execute(
+                            "UPDATE acu_items SET recurso_id=? WHERE id=?",
+                            (nuevo_id, viejo['id'])
+                        )
+                        if rn and not admite_desperdicio(rn['tipo'], rn['unidad']):
+                            conn.execute("UPDATE acu_items SET desperdicio=0 WHERE id=?",
+                                         (viejo['id'],))
+                if fusion:
                     n_fusionadas += 1
                 else:
-                    conn.execute(
-                        "UPDATE acu_items SET recurso_id=? WHERE id=?",
-                        (nuevo_id, viejo['id'])
-                    )
-                    rn = conn.execute("SELECT tipo, unidad FROM recursos WHERE id=?",
-                                      (nuevo_id,)).fetchone()
-                    if rn and not admite_desperdicio(rn['tipo'], rn['unidad']):
-                        conn.execute("UPDATE acu_items SET desperdicio=0 WHERE id=?",
-                                     (viejo['id'],))
                     n_simples += 1
                 # Recalcular PU de la partida afectada
                 _recalcular_pu(conn, pid_aff)
@@ -9113,7 +9128,8 @@ class ProyectoView(QWidget):
 
         row = self.tbl_acu.currentRow()
         col = self.tbl_acu.currentColumn()
-        COLS_ED = [3, 4, 5]
+        # En el orden en que se VEN: «Desp. %» va entre Cantidad y Precio.
+        COLS_ED = [3, 4, _COL_DESP_ACU, 5]
 
         if key in (Qt.Key_Return, Qt.Key_Enter):
             if self._es_celda_acu_editable(row, col):
@@ -9159,15 +9175,18 @@ class ProyectoView(QWidget):
         return False
 
     def _es_celda_acu_editable(self, row: int, col: int) -> bool:
-        if col not in (3, 4, 5):
+        """La misma regla con la que el delegado pinta la celda como campo
+        (y abre su editor): antes había aquí una tabla aparte que no sabía
+        del % de desperdicio (#59), del subcontrato ni del equipo por hora,
+        así que Enter no los abría."""
+        if col not in (3, 4, 5, _COL_DESP_ACU):
             return False
         if row < 0 or row >= len(self._acu_row_ids):
             return False
         if self._acu_row_ids[row] == -1:
             return False
-        tipos = {3: {'MO'}, 4: {'MAT', 'EQ'}, 5: {'MO', 'MAT', 'EQ'}}
-        it = self.tbl_acu.item(row, 0)
-        return (it.text() if it else '') in tipos.get(col, set())
+        dlg = self.tbl_acu.itemDelegateForColumn(col)
+        return bool(dlg) and dlg._editable(self.tbl_acu.model().index(row, col))
 
     def _acu_ir_a(self, row: int, col: int):
         """Mueve la selección a (row, col) saltando filas-cabecera."""
@@ -9209,15 +9228,9 @@ class ProyectoView(QWidget):
                 idx = self.tbl_acu.model().index(row, col)
                 QTimer.singleShot(0, lambda: self.tbl_acu.edit(idx))
             return
-        if getattr(self, '_acu_partida_global', False):
-            # Partida global: cantidad directa en todos los tipos, sin cuadrilla
-            tipos_editables = {4: {'MO', 'MAT', 'EQ', 'SC'},
-                               5: {'MO', 'MAT', 'EQ', 'SC'}}
-        else:
-            tipos_editables = {3: {'MO', 'EQ'}, 4: {'MAT', 'EQ'}, 5: {'MO', 'MAT', 'EQ'}}
-        tipo_item = self.tbl_acu.item(row, 0)
-        tipo = tipo_item.text() if tipo_item else ''
-        if tipo not in tipos_editables.get(col, set()):
+        # La regla del delegado, que es la que pinta la celda como campo: el
+        # subcontrato (cantidad y precio) también se abre con un clic.
+        if not self._es_celda_acu_editable(row, col):
             return
         idx = self.tbl_acu.model().index(row, col)
         QTimer.singleShot(0, lambda: self.tbl_acu.edit(idx))
@@ -9449,6 +9462,8 @@ class ProyectoView(QWidget):
             self.tbl_acu.selectRow(nueva)
 
     def _eliminar_acu_item(self, acu_id: int):
+        if not self._require_editable(N_("quitar insumos del ACU")):
+            return
         msg = QMessageBox(self)
         msg.setWindowTitle(tr("Eliminar recurso"))
         msg.setText(tr("¿Eliminar este recurso del análisis de costos?"))
@@ -9504,9 +9519,24 @@ class ProyectoView(QWidget):
             (datos['descripcion'], datos['unidad'], datos['tipo'],
              datos['indice_inei'], datos['proveedor'], recurso_id)
         )
+        # El tipo y la unidad entran en la cuenta del PU (la base de un %MO,
+        # una línea que pasa a ser «%…»): sin recalcular, el árbol se quedaba
+        # con el PU de antes mientras el ACU ya sumaba otro.
+        cambia_pu = (datos['tipo'] != rec['tipo']
+                     or (datos['unidad'] or '') != (rec['unidad'] or ''))
+        if cambia_pu:
+            for (pa,) in conn.execute(
+                    "SELECT DISTINCT ai.partida_id FROM acu_items ai"
+                    " JOIN partidas p ON p.id = ai.partida_id"
+                    " WHERE ai.recurso_id=? AND p.proyecto_id=?",
+                    (recurso_id, self.pid)).fetchall():
+                _recalcular_pu(conn, pa)
         conn.commit()
         conn.close()
         self.cargar_acu(part_id)
+        if cambia_pu:
+            self.recargar_partidas()
+            self.actualizar_total()
         if self.tabs.currentIndex() == 1:
             self.cargar_insumos(self._ins_estado)
 
@@ -9582,6 +9612,8 @@ class ProyectoView(QWidget):
     def _pegar_acu(self):
         """Ctrl+V — pega los items del portapapeles en la partida activa."""
         if not self._acu_clipboard:
+            return
+        if not self._require_editable(N_("pegar insumos en el ACU")):
             return
         if self._partida_actual_id is None:
             QMessageBox.information(self, tr("Pegar"), tr("Seleccione una partida primero."))
@@ -9887,8 +9919,14 @@ class ProyectoView(QWidget):
             return False
         conn = get_db()
         try:
+            # Con alguna compañera viva: al borrar las demás partidas del
+            # grupo, la que queda conserva la clave y el menú ofrecía
+            # «Desvincular ACU» para una partida que no comparte nada.
             return bool(conn.execute(
-                "SELECT 1 FROM partidas WHERE id IN ({}) AND acu_vinculo IS NOT NULL"
+                "SELECT 1 FROM partidas_ppto p WHERE p.id IN ({}) AND p.acu_vinculo"
+                " IS NOT NULL AND EXISTS (SELECT 1 FROM partidas_ppto o"
+                " WHERE o.proyecto_id=p.proyecto_id AND o.acu_vinculo=p.acu_vinculo"
+                " AND o.id<>p.id AND o.es_titulo=0)"
                 " LIMIT 1".format(','.join('?' * len(ids))), list(ids)).fetchone())
         except sqlite3.OperationalError:
             return False

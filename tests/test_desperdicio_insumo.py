@@ -238,6 +238,28 @@ def test_se_conserva_al_copiar_un_acu_y_al_pegar_partidas(conn):
     assert d._recalcular_pu(conn, nuevas[0]) == _pu(conn, x['part'])
 
 
+def test_pegar_en_otro_proyecto_con_otro_precio_recalcula_el_pu(conn):
+    """Pegar en un proyecto donde un insumo ya tiene otro precio: la línea
+    adopta ese precio («un insumo = un precio por proyecto») y el PU debe
+    seguir al ACU. Antes quedaba el PU del origen y la partida pegada salía
+    en «PU inconsistente»."""
+    from utils import partidas_clipboard as clip
+    x = _proyecto(conn)
+    otro = conn.execute("INSERT INTO proyectos (nombre, jornada_laboral, plazo)"
+                        " VALUES ('ZZ destino', 8, 60)").lastrowid
+    ya = _partida_vacia(conn, otro, '01')
+    conn.execute("INSERT INTO acu_items (partida_id, recurso_id, cantidad, precio)"
+                 " VALUES (?,?,1,40.0)", (ya, x['rec']['cem']))   # allí, a 40
+    d._recalcular_pu(conn, ya)
+    conn.commit()
+    clip.copiar(conn, [x['part']], x['pid'])
+    nueva = clip.pegar(conn, otro, None)[0]
+    assert conn.execute("SELECT precio FROM acu_items WHERE partida_id=? AND"
+                        " recurso_id=?", (nueva, x['rec']['cem'])).fetchone()[0] == 40.0
+    assert d.partidas_pu_inconsistente(conn, otro) == []
+    assert _pu(conn, nueva) > _pu(conn, x['part'])
+
+
 def test_se_conserva_en_una_sub_partida_copiada(conn):
     from core import subpartidas as SP
     x = _proyecto(conn)
@@ -305,6 +327,125 @@ def test_editar_el_desperdicio_recalcula_y_ctrl_z_lo_deshace(vista, conn):
     assert _pu(conn, x['part']) == antes
     assert conn.execute("SELECT desperdicio FROM acu_items WHERE id=?",
                         (x['ids']['agua'],)).fetchone()[0] == 0
+
+
+def test_el_desperdicio_se_edita_con_el_teclado(vista, conn):
+    """Sin ratón: → desde Cantidad llega a «Desp. %» (va entre Cantidad y
+    Precio), Enter abre la celda y Enter guarda. Antes la navegación del
+    ACU no conocía la columna: → saltaba a Precio y Enter bajaba de fila.
+    Enter también abre la cantidad de un subcontrato."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractItemView
+    from views.proyecto_view import _COL_DESP_ACU
+    v, x = vista, vista.x
+    v.window().show()
+    t = v.tbl_acu
+    r = _fila(v, x['ids']['agua'])
+    t.setFocus()
+    t.setCurrentCell(r, 4)
+    QTest.keyClick(t, Qt.Key_Right)
+    assert (t.currentRow(), t.currentColumn()) == (r, _COL_DESP_ACU)
+    QTest.keyClick(t, Qt.Key_Return)
+    _app.processEvents()
+    assert t.state() == QAbstractItemView.EditingState
+    ed = _app.focusWidget()
+    ed.selectAll()
+    QTest.keyClicks(ed, '15')
+    QTest.keyClick(ed, Qt.Key_Return)
+    for _ in range(3):
+        _app.processEvents()
+    assert conn.execute("SELECT desperdicio FROM acu_items WHERE id=?",
+                        (x['ids']['agua'],)).fetchone()[0] == 15
+    v.cargar_acu(x['part'])
+    t.setFocus()
+    t.setCurrentCell(_fila(v, x['ids']['bom']), 4)
+    QTest.keyClick(t, Qt.Key_Return)
+    _app.processEvents()
+    assert t.state() == QAbstractItemView.EditingState
+
+
+def test_cambiar_el_tipo_del_insumo_desde_el_acu_recalcula_el_pu(vista, conn, monkeypatch):
+    """«Editar» de una línea del ACU cambia el tipo o la unidad del insumo,
+    que entran en la cuenta (la base del %MT). El PU de la partida debe
+    seguir al ACU; antes el árbol se quedaba con el de antes."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+
+    class _Dlg:
+        def __init__(self, rec, parent):
+            self.rec = rec
+
+        def exec(self):
+            return PV.QDialog.Accepted
+
+        def datos(self):
+            return {'descripcion': self.rec['descripcion'], 'unidad': 'm3',
+                    'tipo': 'SC', 'indice_inei': '', 'proveedor': ''}
+
+    monkeypatch.setattr(PV, '_EditarRecursoDialog', _Dlg)
+    antes = _pu(conn, x['part'])
+    v._editar_recurso_de_acu(x['ids']['agua'])         # MAT → SC: sale de la base del %MT
+    assert _pu(conn, x['part']) != antes
+    assert d.partidas_pu_inconsistente(conn, x['pid']) == []
+
+
+def test_reemplazar_un_insumo_que_esta_dos_veces_en_el_acu(vista, conn, monkeypatch):
+    """Insumos ▸ Reemplazar por…: si el insumo está dos veces en un ACU
+    («Asignar ACU → Agregar», importaciones), se reemplazan las dos y quedan
+    en una línea, con la misma cantidad efectiva. Antes solo cambiaba la
+    primera y el insumo viejo seguía en el proyecto."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+    conn.execute("INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad, precio)"
+                 " VALUES (?,?,0,1.0,23.17)", (x['part'], x['rec']['cem']))
+    d._recalcular_pu(conn, x['part'])
+    nuevo = conn.execute("INSERT INTO recursos (codigo, descripcion, tipo, unidad, precio)"
+                         " VALUES ('Zcem2','ZZ CEMENTO 2','MAT','bol',23.17)").lastrowid
+    conn.commit()
+    pu = _pu(conn, x['part'])
+
+    class _Dlg:
+        selected_id = nuevo
+
+        def __init__(self, *a, **k):
+            pass
+
+        def exec(self):
+            return PV.QDialog.Accepted
+
+    monkeypatch.setattr(PV, '_SeleccionarRecursoDialog', _Dlg)
+    monkeypatch.setattr(PV.QMessageBox, 'information', lambda *a, **k: None)
+    v._ins_reemplazar_recurso(x['rec']['cem'], 'ZZ CEMENTO')
+    assert conn.execute("SELECT COUNT(*) FROM acu_items WHERE recurso_id=?",
+                        (x['rec']['cem'],)).fetchone()[0] == 0
+    filas = conn.execute("SELECT cantidad, desperdicio FROM acu_items WHERE recurso_id=?",
+                         (nuevo,)).fetchall()
+    assert len(filas) == 1 and filas[0][1] == 5
+    assert filas[0][0] == pytest.approx(9.73 + 1.0 / 1.05)
+    assert _pu(conn, x['part']) == pytest.approx(pu, abs=0.011)
+
+
+def test_en_revision_el_acu_no_acepta_pegar_ni_quitar_insumos(vista, conn, monkeypatch):
+    """Un proyecto «En revisión» es de solo lectura: Ctrl+V en el ACU y
+    Supr (o «Eliminar» del menú) sobre un insumo no deben cambiarlo. Antes
+    pegaban y borraban líneas sin preguntar por el estado."""
+    import views.proyecto_view as PV
+    v, x = vista, vista.x
+    avisos = []
+    monkeypatch.setattr(PV.QMessageBox, 'information', lambda *a, **k: avisos.append(a))
+    v.tbl_acu.selectAll()
+    v._copiar_acu_seleccionados()
+    assert v._acu_clipboard
+    conn.execute("UPDATE proyectos SET estado='revision' WHERE id=?", (x['pid'],))
+    conn.commit()
+    antes = conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
+                         (x['part'],)).fetchone()[0]
+    v._pegar_acu()
+    v._eliminar_acu_item(x['ids']['cem'])
+    assert conn.execute("SELECT COUNT(*) FROM acu_items WHERE partida_id=?",
+                        (x['part'],)).fetchone()[0] == antes
+    assert len(avisos) == 2
 
 
 def test_en_mano_de_obra_no_se_guarda(vista, conn, monkeypatch):

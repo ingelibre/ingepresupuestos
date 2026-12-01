@@ -3410,5 +3410,7 @@
  "Desperdicio del material, en %. La cantidad que se compra y se cobra es la cantidad × (1 + %/100).": "Material waste, in %. The quantity bought and charged is quantity × (1 + %/100).",
  "Desperdicio": "Waste",
  "El desperdicio va de 0 a 100 % y solo en materiales y subcontratos.": "Waste goes from 0 to 100 % and only on materials and subcontracts.",
- "Cantidad con desperdicio: {cantidad}": "Quantity with waste: {cantidad}"
+ "Cantidad con desperdicio: {cantidad}": "Quantity with waste: {cantidad}",
+ "pegar insumos en el ACU": "paste resources into the UPA",
+ "quitar insumos del ACU": "remove resources from the UPA"
 }

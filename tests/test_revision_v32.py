@@ -233,3 +233,29 @@ def test_importar_bim_no_ofrece_proyectos_de_otro_usuario(vista, conn, monkeypat
     for uid, ve in ((77, False), (78, True)):
         monkeypatch.setattr(auth, '_usuario_actual', Usuario(id=uid, rol='usuario'))
         assert (ImportarBimDialog(_modelo(2), 'x').cmb.findData(vista.x['pid']) >= 0) == ve
+
+
+def test_aprobado_el_detalle_de_gastos_generales_no_se_edita(vista, conn, monkeypatch):  # noqa: F811
+    """Con el pie bloqueado (Aprobado, En revisión…), el detalle de gastos
+    generales no acepta ediciones ni ítems nuevos. Antes la tabla tenía
+    sus disparadores de edición y «+ Ítem»/Supr/pegar no miraban el estado:
+    se cambiaba el total de un presupuesto aprobado."""
+    pid = vista.x['pid']
+    gid = conn.execute(
+        "INSERT INTO gastos_generales (proyecto_id, rubro, tipo, descripcion, cantidad,"
+        " pct_participacion, precio) VALUES (?,'GG','item','x',1,100,10)",
+        (pid,)).lastrowid
+    conn.execute("UPDATE proyectos SET estado='aprobado' WHERE id=?", (pid,))
+    conn.commit()
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: None)
+    vista._require_editable(nivel='pie')          # la vista lee el estado nuevo
+    tbl = QTableWidget(1, 7)
+    for c, t in enumerate(('x', 'MES', '100', '1', '999', '', '')):
+        tbl.setItem(0, c, QTableWidgetItem(t))
+    tbl.item(0, 0).setData(Qt.UserRole, gid)
+    tbl.item(0, 0).setData(Qt.UserRole + 1, 'item')
+    vista._gg_save_cell(tbl, 0, 4)
+    vista._gg_agregar_item('GG')
+    vista._gg_del_item(gid)
+    assert [r[0] for r in conn.execute(
+        "SELECT precio FROM gastos_generales WHERE proyecto_id=?", (pid,))] == [10]
