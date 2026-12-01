@@ -1693,11 +1693,14 @@ def _html_acus(pid: int, proy: dict, items: list) -> str:
 
 
 @con_moneda_del_proyecto
-def _html_metrados(pid: int, proy: dict, items: list) -> str:
+def _html_metrados(pid: int, proy: dict, items: list, solo_acero: bool = False) -> str:
+    """Hoja de metrados — detalle por partida con metrados_detalle / acero_detalle.
+
+    `solo_acero`: la Planilla de Acero (lo que imprime la pestaña Acero de la
+    Hoja de Metrados): solo las partidas con detalle de acero."""
     o, od, _os = _brand_colors()
-    """Hoja de metrados — detalle por partida con metrados_detalle / acero_detalle."""
     conn = get_db()
-    parts = ['<h2>Hoja de Metrados</h2>']
+    parts = ['<h2>Planilla de Acero</h2>' if solo_acero else '<h2>Hoja de Metrados</h2>']
 
     # Con varios sub-presupuestos, cada bloque abre con su nombre para no
     # leer decenas de planillas seguidas sin saber a cuál pertenecen.
@@ -1728,6 +1731,8 @@ def _html_metrados(pid: int, proy: dict, items: list) -> str:
 
         # Mostrar la partida si tiene planilla, acero, O metrado directo (manual)
         if not detalles and not aceros and not (p.get('metrado') or 0):
+            continue
+        if solo_acero and not aceros:
             continue
         cnt += 1
 
@@ -1865,7 +1870,9 @@ def _html_metrados(pid: int, proy: dict, items: list) -> str:
         )
 
     if cnt == 0:
-        parts.append('<p style="color:#888;font-style:italic">No hay partidas con detalle de metrados.</p>')
+        parts.append('<p style="color:#888;font-style:italic">'
+                     + ('No hay partidas con planilla de acero.' if solo_acero
+                        else 'No hay partidas con detalle de metrados.') + '</p>')
 
     conn.close()
     return "\n".join(parts)
@@ -5535,7 +5542,7 @@ def _decidir_cortes(doc, reglas, lh, med, sin_cabeceras, caben,
 # de siempre (`_evitar_cortes`).
 
 #: Reportes que se paginan por bloques (ver `_PdfRenderer.por_bloques`).
-_TIPOS_POR_BLOQUES = frozenset({'acus', 'metrados'})
+_TIPOS_POR_BLOQUES = frozenset({'acus', 'metrados', 'metrados_acero'})
 
 #: En False, siempre el camino de siempre (para comparar en los tests).
 _POR_BLOQUES = True
@@ -7380,6 +7387,10 @@ def _build_html_de_fabrica(tipo: str, pid: int, solo_pids=None, sub=None) -> tup
     if tipo == 'metrados':
         return ('Hoja de Metrados',
                 _html_metrados(pid, proy, items),
+                proy)
+    if tipo == 'metrados_acero':
+        return ('Planilla de Acero',
+                _html_metrados(pid, proy, items, solo_acero=True),
                 proy)
     if tipo == 'insumos':
         return ('Relación de Insumos',

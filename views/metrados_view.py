@@ -1437,17 +1437,44 @@ class MetradosView(QWidget):
         return super().eventFilter(obj, event)
 
     # ── Acciones ────────────────────────────────────────────────────────────
+    def _en_acero(self) -> bool:
+        """La pestaña Acero está a la vista: los botones sacan la planilla de
+        acero, no la Hoja de Metrados general (ronda visual 3.2.10)."""
+        stack = getattr(self, '_content_stack', None)
+        return stack is not None and stack.currentIndex() == 1
+
+    def _sin_acero_cargado(self) -> bool:
+        """En Acero pero sin ninguna fila de acero_detalle (la pestaña también
+        se muestra por la heurística kg + descripción): avisa y corta."""
+        conn = get_db()
+        try:
+            hay = conn.execute(
+                "SELECT 1 FROM acero_detalle WHERE partida_id IN "
+                "(SELECT id FROM partidas_ppto WHERE proyecto_id=?) LIMIT 1",
+                (self.pid,)).fetchone()
+        finally:
+            conn.close()
+        if hay:
+            return False
+        QMessageBox.information(self, tr("Planilla de acero"),
+                                tr("El proyecto no tiene planillas de acero."))
+        return True
+
     def _exportar_excel(self):
         from datetime import datetime
         import re
+        acero = self._en_acero()
+        if acero and self._sin_acero_cargado():
+            return
         nombre = self._proy.get('nombre') or 'proyecto'
         slug = re.sub(r'[^\w\s-]', '', nombre)[:40].strip()
         slug = re.sub(r'\s+', '_', slug) or "proyecto"
         fecha = datetime.now().strftime("%Y%m%d_%H%M")
-        sugerido = f"{slug}_metrados_{fecha}.xlsx"
+        sugerido = f"{slug}_{'acero' if acero else 'metrados'}_{fecha}.xlsx"
 
         path, _ = QFileDialog.getSaveFileName(
-            self, tr("Exportar Hoja de Metrados"), sugerido, "Excel (*.xlsx)"
+            self, tr("Exportar Planilla de Acero") if acero
+            else tr("Exportar Hoja de Metrados"), sugerido, "Excel (*.xlsx)"
         )
         if not path:
             return
@@ -1455,7 +1482,7 @@ class MetradosView(QWidget):
             path += ".xlsx"
         try:
             from core.exporter import exportar_metrados
-            buf = exportar_metrados(self.pid)
+            buf = exportar_metrados(self.pid, solo_acero=acero)
             with open(path, "wb") as f:
                 f.write(buf.getvalue())
         except Exception as e:
@@ -1467,17 +1494,25 @@ class MetradosView(QWidget):
                                 tr("Archivo guardado:\n{path}").format(path=path))
 
     def _imprimir(self):
-        """Muestra una vista previa de impresión del PDF de metrados."""
+        """Vista previa del PDF de la pestaña a la vista: Hoja de Metrados
+        o Planilla de Acero."""
+        acero = self._en_acero()
+        if acero and self._sin_acero_cargado():
+            return
         try:
             import tempfile, os
             from core.pdf_reports import generar_pdf_archivo
             tmp_pdf = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
             tmp_pdf.close()
-            generar_pdf_archivo("metrados", self.pid, tmp_pdf.name)
+            generar_pdf_archivo("metrados_acero" if acero else "metrados",
+                                self.pid, tmp_pdf.name)
 
             from views.imprimir_seleccion_dialog import VistaPreviaDialog
-            VistaPreviaDialog(self, tmp_pdf.name, tr("Hoja de Metrados"),
-                              nombre_archivo="hoja-de-metrados.pdf").exec()
+            VistaPreviaDialog(
+                self, tmp_pdf.name,
+                tr("Planilla de Acero") if acero else tr("Hoja de Metrados"),
+                nombre_archivo="planilla-de-acero.pdf" if acero
+                else "hoja-de-metrados.pdf").exec()
             try:
                 os.unlink(tmp_pdf.name)
             except Exception:

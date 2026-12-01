@@ -2717,11 +2717,17 @@ def exportar_valorizacion(val_id):
 
 
 @con_moneda_del_proyecto
-def exportar_metrados(proyecto_id, sub=None):
+def exportar_metrados(proyecto_id, sub=None, solo_acero=False):
+    """Hoja de Metrados (+ hoja Acero si hay datos). `solo_acero`: solo la
+    hoja Acero, lo que exporta la pestaña Acero; sin datos → ValueError."""
     wb = _Libro()
     wb.remove(wb.active)
-    _hoja_metrados(wb, proyecto_id, sub=sub)
+    if not solo_acero:
+        _hoja_metrados(wb, proyecto_id, sub=sub)
     _hoja_acero_metrados(wb, proyecto_id, sub=sub)  # solo si hay datos de acero
+    if not wb.worksheets:
+        from utils.i18n import tr
+        raise ValueError(tr("El proyecto no tiene planillas de acero."))
     buf = io.BytesIO()
     _guardar_libro(wb, buf)
     buf.seek(0)

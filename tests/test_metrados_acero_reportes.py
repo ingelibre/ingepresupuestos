@@ -70,3 +70,61 @@ def test_excel_de_metrados_cuadra_el_acero():
                 prod *= v
         assert abs(prod - r[7]) < 1e-3, r
     assert any(r[2] == 2 and abs(r[7] - 115.304) < 1e-6 for r in filas)
+
+
+# ── Pestaña Acero: sus botones sacan la planilla de acero (ronda visual 3.2.10)
+# Antes «Exportar Excel» e «Imprimir…» sacaban siempre la Hoja de Metrados
+# general, también desde la pestaña Acero.
+
+def test_pdf_solo_acero_trae_solo_las_partidas_de_acero():
+    from core import pdf_reports as pr
+    titulo, html, _p = pr._build_html_for('metrados_acero', PID)
+    assert titulo == 'Planilla de Acero'
+    assert '<h2>Planilla de Acero</h2>' in html
+    assert '>N° estr.</th>' in html
+    # Ninguna tabla de metrados normales (su cabecera tiene «Largo»).
+    assert '>Largo</th>' not in html
+    _t, general, _p = pr._build_html_for('metrados', PID)
+    assert '>Largo</th>' in general
+
+
+def test_excel_solo_acero_tiene_una_hoja():
+    import openpyxl
+    from core import exporter
+    wb = openpyxl.load_workbook(exporter.exportar_metrados(PID, solo_acero=True))
+    assert wb.sheetnames == ['Acero']
+
+
+def test_excel_solo_acero_sin_datos_avisa():
+    import pytest
+    from core import exporter
+    with pytest.raises(ValueError):
+        exporter.exportar_metrados(396, solo_acero=True)
+
+
+def test_los_botones_de_la_pestana_acero(monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from views import metrados_view as mv
+    from views import imprimir_seleccion_dialog as isd
+    llamadas = []
+    monkeypatch.setattr('core.pdf_reports.generar_pdf_archivo',
+                        lambda tipo, pid, ruta, **k: llamadas.append(('pdf', tipo)))
+    monkeypatch.setattr(isd.VistaPreviaDialog, 'exec', lambda self: 0)
+    monkeypatch.setattr(isd.VistaPreviaDialog, '__init__',
+                        lambda self, *a, **k: llamadas.append(('vista', a[2])) or None)
+    destino = str(tmp_path / 'x.xlsx')
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName',
+                        staticmethod(lambda *a, **k: (destino, '')))
+    monkeypatch.setattr(QMessageBox, 'information', staticmethod(lambda *a, **k: None))
+    v = mv.MetradosView(PID)
+    v._select_tab(1)
+    assert v._en_acero()
+    v._imprimir()
+    assert llamadas == [('pdf', 'metrados_acero'), ('vista', 'Planilla de Acero')]
+    v._exportar_excel()
+    import openpyxl
+    assert openpyxl.load_workbook(destino).sheetnames == ['Acero']
+    v._select_tab(0)
+    llamadas.clear()
+    v._imprimir()
+    assert llamadas[0] == ('pdf', 'metrados')

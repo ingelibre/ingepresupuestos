@@ -3418,5 +3418,9 @@
  "El período se cruza con la Valorización N°{numero} ({desde} a {hasta}): el avance de esos días se contaría dos veces.": "O período se sobrepõe à Medição Nº {numero} ({desde} a {hasta}): o avanço desses dias seria contado duas vezes.",
  "La fecha de inicio es posterior a la de fin.": "A data de início é posterior à de término.",
  "Por días laborables": "Por dias úteis",
- "Reparte el monto de cada partida entre sus días laborables (sin domingos ni feriados), como cuenta la duración el cronograma. Apagada, se reparte entre los días calendario de su barra. El total no cambia; sí lo que cae en cada período. Vale para todos los cronogramas de este presupuesto y sus reportes.": "Distribui o valor de cada serviço entre seus dias úteis (sem domingos nem feriados), como o cronograma conta a duração. Desligada, distribui entre os dias corridos da barra. O total não muda; muda o que cai em cada período. Vale para todos os cronogramas deste orçamento e seus relatórios."
+ "Reparte el monto de cada partida entre sus días laborables (sin domingos ni feriados), como cuenta la duración el cronograma. Apagada, se reparte entre los días calendario de su barra. El total no cambia; sí lo que cae en cada período. Vale para todos los cronogramas de este presupuesto y sus reportes.": "Distribui o valor de cada serviço entre seus dias úteis (sem domingos nem feriados), como o cronograma conta a duração. Desligada, distribui entre os dias corridos da barra. O total não muda; muda o que cai em cada período. Vale para todos os cronogramas deste orçamento e seus relatórios.",
+ "El proyecto no tiene planillas de acero.": "O projeto não tem planilhas de aço.",
+ "Planilla de Acero": "Planilha de Aço",
+ "Exportar Planilla de Acero": "Exportar Planilha de Aço",
+ "El proyecto está en solo lectura.": "O projeto está somente leitura."
 }
