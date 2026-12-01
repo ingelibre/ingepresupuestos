@@ -4383,6 +4383,7 @@ class ProyectoView(QWidget):
                 QAbstractItemView.CurrentChanged  |
                 QAbstractItemView.AnyKeyPressed   |
                 QAbstractItemView.SelectedClicked
+                if self._ed_pie else QAbstractItemView.NoEditTriggers
             )
             tbl.setItemDelegate(_GGDelegate(tbl))
             tbl.setStyleSheet(f"""
@@ -4502,6 +4503,8 @@ class ProyectoView(QWidget):
                     _GG_CLIPBOARD.append(e)
 
             def _paste_sel():
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 if not _GG_CLIPBOARD: return
                 conn = get_db()
                 base_o = self._gg_orden_insercion(conn, cod, len(_GG_CLIPBOARD))
@@ -4521,6 +4524,8 @@ class ProyectoView(QWidget):
                 self._render_pie()
 
             def _del_sel():
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 rows_s = sorted(set(i.row() for i in tbl.selectedIndexes()), reverse=True)
                 ids = [tbl.item(r,0).data(Qt.UserRole)
                        for r in rows_s if tbl.item(r,0) and tbl.item(r,0).data(Qt.UserRole)]
@@ -4532,6 +4537,8 @@ class ProyectoView(QWidget):
 
             def _dup_sel():
                 """Duplica las filas seleccionadas (ítems/grupos) al final del rubro."""
+                if not self._require_editable(N_("editar el pie"), nivel='pie'):
+                    return
                 rows_s = sorted(set(i.row() for i in tbl.selectedIndexes()))
                 dup = []
                 for r in rows_s:
@@ -4640,7 +4647,7 @@ class ProyectoView(QWidget):
     def _gg_save_cell(self, tbl, row, col):
         # Columnas: 0 Desc · 1 Unidad · 2 %Part · 3 Cantidad · 4 Precio ·
         #           5 Total(calc) · 6 botón. Solo 0-4 son editables.
-        if col in (5, 6):
+        if col in (5, 6) or not self._ed_pie:
             return
         id_cell = tbl.item(row, 0)
         if not id_cell:
@@ -4697,6 +4704,8 @@ class ProyectoView(QWidget):
             self._gg_render_timer.start(600)
 
     def _gg_agregar_grupo(self, cod: str):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         nombre, ok = QInputDialog.getText(self, tr("Nuevo grupo"), tr("Nombre del grupo:"))
         if not ok or not nombre.strip():
             return
@@ -4745,6 +4754,8 @@ class ProyectoView(QWidget):
         return pos
 
     def _gg_agregar_item(self, cod: str):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         conn  = get_db()
         orden = self._gg_orden_insercion(conn, cod)
         conn.execute(
@@ -4800,6 +4811,8 @@ class ProyectoView(QWidget):
         Pregunta si reemplazar los ítems actuales o añadir al final.
         Compartido por la importación desde archivo y las plantillas
         precargadas (`core/plantillas_pie.py`)."""
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         if not items:
             QMessageBox.warning(self, tr("Plantilla"), tr("La plantilla no contiene ítems."))
             return
@@ -4952,6 +4965,8 @@ class ProyectoView(QWidget):
         QTimer.singleShot(0, self._render_pie)
 
     def _gg_del_item(self, item_id: int):
+        if not self._require_editable(N_("editar el pie"), nivel='pie'):
+            return
         conn = get_db()
         conn.execute("DELETE FROM gastos_generales WHERE id=?", (item_id,))
         conn.commit()
