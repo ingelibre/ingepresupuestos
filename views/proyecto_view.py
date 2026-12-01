@@ -10303,6 +10303,9 @@ class ProyectoView(QWidget):
             self.tbl_acero.removeRow(r)
         self._acero_actualizar_numeros()
         self._acero_loading = False
+        if not self._acero_tiene_datos():
+            self._planilla_vaciada()
+            return
         self._acero_guardar_silencioso()
 
     def _acero_pegar(self):
@@ -10324,6 +10327,9 @@ class ProyectoView(QWidget):
             self.tbl_acero.removeRow(r)
         self._acero_actualizar_numeros()
         self._acero_loading = False
+        if not self._acero_tiene_datos():
+            self._planilla_vaciada()
+            return
         if self.tbl_acero.rowCount() == 0:
             self._acero_nueva_fila_vacia()
         self._acero_guardar_silencioso()
@@ -10504,6 +10510,8 @@ class ProyectoView(QWidget):
                 tbl.removeRow(r)
                 self._acero_actualizar_numeros()
                 self._acero_actualizar_total()
+                if not self._acero_tiene_datos():
+                    self._planilla_vaciada()
                 return
 
     def _acero_actualizar_numeros(self):
@@ -10713,7 +10721,7 @@ class ProyectoView(QWidget):
             self.tbl_met.removeRow(r)
         self._met_loading = False
         if not self._met_tiene_datos():
-            self._met_planilla_vaciada()
+            self._planilla_vaciada()
             return
         self._metrado_guardar_silencioso()
 
@@ -10764,32 +10772,40 @@ class ProyectoView(QWidget):
             self.tbl_met.removeRow(r)
         self._met_loading = False
         if not self._met_tiene_datos():
-            self._met_planilla_vaciada()
+            self._planilla_vaciada()
             return
         # Asegurar que quede al menos una fila vacía
         if self.tbl_met.rowCount() == 0:
             self._metrado_nueva_fila()
         self._metrado_guardar_silencioso()
 
-    def _met_planilla_vaciada(self):
-        """Se quitaron TODAS las filas de la planilla. El guardado silencioso
-        no escribe una tabla vacía (la protege de borrar lo que no llegó a
-        cargarse), así que las filas seguían en la BD, el metrado no cambiaba
-        y al volver a la partida reaparecían. Aquí se borran de verdad, como
-        en la Hoja de Metrados: planilla vacía y metrado 0."""
+    def _planilla_vaciada(self):
+        """Se quitaron TODAS las filas de la planilla (metrados o acero). El
+        guardado silencioso no escribe una tabla vacía (la protege de borrar
+        lo que no llegó a cargarse), así que las filas seguían en la BD, el
+        metrado no cambiaba y al volver a la partida reaparecían. Aquí se
+        borran de verdad, como en la Hoja de Metrados: planilla vacía y
+        metrado 0."""
         pid = self._met_panel_pid
-        if pid is None:
+        if pid is None or not self._ed_presupuesto:
             return
         conn = get_db()
         try:
             conn.execute("DELETE FROM metrados_detalle WHERE partida_id=?", (pid,))
+            conn.execute("DELETE FROM acero_detalle WHERE partida_id=?", (pid,))
             conn.execute("UPDATE partidas SET metrado=0 WHERE id=?", (pid,))
             conn.commit()
         finally:
             conn.close()
         self._con_planilla.discard(pid)
-        self.tbl_met.setRowCount(0)
-        self._metrado_nueva_fila()
+        if self._met_modo == 'acero':
+            self._acero_loading = True
+            self.tbl_acero.setRowCount(0)
+            self._acero_loading = False
+            self._acero_nueva_fila_vacia()
+        else:
+            self.tbl_met.setRowCount(0)
+            self._metrado_nueva_fila()
         self.lbl_met_total.setText(
             fmt_doc(0, get_decimales_metrado(), moneda=self._moneda))
         self.recargar_partidas()

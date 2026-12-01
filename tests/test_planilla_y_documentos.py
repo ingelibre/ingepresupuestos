@@ -184,6 +184,37 @@ def test_quitar_todas_las_filas_del_panel_vacia_la_planilla(como):
     assert _metrado(p) == pytest.approx(10.0)
 
 
+@pytest.mark.parametrize('como', ['eliminar', 'cortar', 'boton'])
+def test_quitar_todas_las_filas_de_acero_vacia_la_planilla(como):
+    """Lo mismo en la planilla de acero: Supr, Ctrl+X o el × de la última
+    fila dejaban las filas y el metrado en la BD."""
+    pid, (_, _) = _proyecto()
+    p = _sql("SELECT id FROM partidas WHERE proyecto_id=? AND unidad='kg'", pid)
+    if not p:
+        p = _sql("SELECT id FROM partidas WHERE proyecto_id=? AND es_titulo=0"
+                 " ORDER BY id DESC LIMIT 1", pid)
+    p = p[0][0]
+    c = d.get_db()
+    c.execute("INSERT INTO acero_detalle (partida_id, orden, descripcion, diametro,"
+              " n_estructuras, n_veces, longitud, kg_ml, parcial)"
+              " VALUES (?,1,'fila','1/2\"',2,10,5.8,0.994,115.304)", (p,))
+    c.execute("UPDATE partidas SET metrado=115.3 WHERE id=?", (p,))
+    c.commit()
+    c.close()
+    v = _vista(pid)
+    v.tree.setCurrentItem(v._id_to_item[p])
+    v._cargar_metrados_auto(p)
+    assert v._met_modo == 'acero'
+    if como == 'boton':
+        v.tbl_acero.cellWidget(0, 10).click()
+    else:
+        v.tbl_acero.selectAll()
+        (v._acero_eliminar_seleccionadas if como == 'eliminar'
+         else v._acero_cortar)()
+    assert _metrado(p) == 0
+    assert _sql("SELECT COUNT(*) FROM acero_detalle WHERE partida_id=?", p) == [(0,)]
+
+
 # ── Especificaciones técnicas ────────────────────────────────────────────────
 
 def test_con_un_titulo_elegido_el_editor_de_specs_no_muestra_la_partida_anterior():
