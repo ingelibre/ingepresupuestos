@@ -24,6 +24,15 @@ Ver `[[project_modulo_ejecucion_obra]]`.
 from core.database import get_db, parcial_wysiwyg, _r2
 from core import obra_crud
 
+# Orden de las filas: por sub-presupuesto (el Principal primero, luego en el
+# orden de sus pestañas) y dentro de cada uno por ítem. Cada sub-presupuesto
+# numera desde «01»: ordenar solo por ítem intercalaba sus filas (01, 01, 01,
+# 01.01, 01.01…) y la grilla ponía una cabecera de sub entre cada una.
+ORDEN_POR_SUB = (
+    "(p.sub_presupuesto_id IS NOT NULL), "
+    "(SELECT s.orden FROM sub_presupuestos s WHERE s.id = p.sub_presupuesto_id), "
+    "p.sub_presupuesto_id, p.item")
+
 
 # ── Cabecera: crear / listar / cerrar / eliminar ─────────────────────────────
 
@@ -64,7 +73,11 @@ def cerrar_valorizacion(val_id: int):
 
 
 def reabrir_valorizacion(val_id: int):
+    """Reabre la valorización y recoge lo que el cuaderno registró en su
+    período mientras estuvo cerrada (cerrada no se sincroniza)."""
     obra_crud.set_estado('valorizaciones', val_id, abierto=True)
+    from core import parte_diario
+    parte_diario.sincronizar_valorizacion(val_id)
 
 
 def set_periodo(val_id: int, periodo_desde: str, periodo_hasta: str) -> bool:
@@ -156,7 +169,8 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         pid = val['proyecto_id']
         numero = val['numero']
         partidas = conn.execute(
-            "SELECT * FROM partidas_ppto WHERE proyecto_id=? ORDER BY item", (pid,)
+            "SELECT * FROM partidas_ppto p WHERE proyecto_id=? ORDER BY "
+            + ORDEN_POR_SUB, (pid,)
         ).fetchall()
         # Metrados ejecutados del proyecto hasta este período, con su número de
         # valorización (para separar «anterior» de «actual»).
@@ -208,14 +222,21 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
         }
 
     # 2) Agregar títulos (subtotal de las partidas cuyo ítem cuelga del título).
-    def _subtotal(prefijo: str, campo: str) -> float:
-        tot = 0.0
-        for p in partidas:
-            if p['es_titulo']:
-                continue
-            it = p['item'] or ''
-            if it == prefijo or it.startswith(prefijo + '.'):
-                tot += calc[p['id']][campo]
+    # Solo las del MISMO sub-presupuesto: cada uno numera desde «01» y el
+    # título «01» del Principal sumaba también los «01.xx» de los demás.
+    hojas = [(p['sub_presupuesto_id'], p['item'] or '', calc[p['id']])
+             for p in partidas if not p['es_titulo']]
+    _CAMPOS = ('base_val', 'ant_val', 'act_val', 'acu_val')
+
+    def _subtotales(titulo) -> dict:
+        prefijo = titulo['item'] or ''
+        hijo = prefijo + '.'
+        sub = titulo['sub_presupuesto_id']
+        tot = dict.fromkeys(_CAMPOS, 0.0)
+        for s_id, it, c in hojas:
+            if s_id == sub and (it == prefijo or it.startswith(hijo)):
+                for k in _CAMPOS:
+                    tot[k] += c[k]
         return tot
 
     filas: list[dict] = []
@@ -230,12 +251,13 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
             'sub_presupuesto_id': p['sub_presupuesto_id'],
         }
         if p['es_titulo']:
-            base_val = _subtotal(p['item'], 'base_val')
-            acu_val = _subtotal(p['item'], 'acu_val')
+            st = _subtotales(p)
+            base_val = st['base_val']
+            acu_val = st['acu_val']
             fila.update({
                 'base_metr': None, 'base_val': base_val,
-                'ant_metr': None, 'ant_val': _subtotal(p['item'], 'ant_val'),
-                'act_metr': None, 'act_val': _subtotal(p['item'], 'act_val'),
+                'ant_metr': None, 'ant_val': st['ant_val'],
+                'act_metr': None, 'act_val': st['act_val'],
                 'acu_metr': None, 'acu_val': acu_val,
                 'sal_metr': None, 'sal_val': _r2(base_val - acu_val),
                 'pct': (acu_val / base_val * 100) if base_val else 0.0,

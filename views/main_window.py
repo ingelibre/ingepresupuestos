@@ -795,6 +795,7 @@ class MainWindow(QMainWindow):
                 v.abrir_proyecto.connect(self._abrir_proyecto)
                 v.nuevo_proyecto.connect(self._nuevo_proyecto)
                 v.editar_proyecto_solicitado.connect(self._abrir_editar_proyecto)
+                v.proyecto_eliminado.connect(self._proyecto_eliminado)
                 v.ir_a_importar.connect(self._ir_a_importar)
                 return v
             case "recursos":
@@ -1028,6 +1029,22 @@ class MainWindow(QMainWindow):
         else:
             self._ir_a_dashboard()
 
+        self._notificar_tabs_proyectos()
+
+    def _proyecto_eliminado(self, proyecto_id: int):
+        """Se borró desde Inicio: su pestaña quedaba abierta sobre un
+        proyecto que ya no existe. Se quita sin salir de Inicio."""
+        if not any(p['pid'] == proyecto_id for p in self._proyectos_abiertos):
+            return
+        self._proyectos_abiertos = [p for p in self._proyectos_abiertos
+                                    if p['pid'] != proyecto_id]
+        nombre_vista = f"proyecto_{proyecto_id}"
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            if w.property("vista_nombre") == nombre_vista:
+                self.stack.removeWidget(w)
+                w.deleteLater()
+                break
         self._notificar_tabs_proyectos()
 
     def _notificar_tabs_proyectos(self):

@@ -210,3 +210,34 @@ def test_valorizacion_sin_cifras_pegadas(grande, tmp_path):
     pr.generar_valorizacion_pdf(vid, str(ruta))
     malas = _cifras_pegadas(ruta)
     assert not malas, malas[:6]
+
+
+def test_valorizacion_cifras_separadas_de_la_barra_de_grupo(grande, tmp_path):
+    """Tras la barra que separa Base | Anterior | Actual | Acumulado | Saldo,
+    el metrado más ancho de la columna quedaba a 1,9 pt de ella («|216.00»):
+    la celda que sigue a la barra no llevaba `_HUECO_MONTO`."""
+    import pdfplumber
+    import core.valorizacion as val
+    vid = val.crear_valorizacion(grande, '2026-04-01', '2026-04-30')
+    conn = d.get_db()
+    partidas = conn.execute(
+        "SELECT id, metrado FROM partidas_ppto WHERE proyecto_id=? "
+        "AND COALESCE(es_titulo, 0)=0", (grande,)).fetchall()
+    conn.close()
+    for p in partidas:
+        val.set_metrado_ejecutado(vid, p['id'], (p['metrado'] or 1) * 0.37)
+    ruta = tmp_path / 'valorizacion_barras.pdf'
+    pr.generar_valorizacion_pdf(vid, str(ruta))
+    pegadas = []
+    with pdfplumber.open(ruta) as pdf:
+        pag = pdf.pages[0]
+        barras = [r for r in pag.rects if r['width'] < 3 and r['height'] > 5]
+        assert barras
+        for w in pag.extract_words(x_tolerance=0.5):
+            if not re.match(r'^[\d.,%-]+$', w['text']):
+                continue
+            for b in barras:
+                if (b['top'] - 1 <= w['top'] and w['bottom'] <= b['bottom'] + 1
+                        and -0.1 < w['x0'] - b['x1'] < 3):
+                    pegadas.append((w['text'], round(w['x0'] - b['x1'], 2)))
+    assert not pegadas, pegadas[:6]

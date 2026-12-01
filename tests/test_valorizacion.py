@@ -149,6 +149,108 @@ def test_cerrar_y_eliminar():
     V.crear_valorizacion(pid, '2026-03-01', '2026-03-31')
 
 
+# ── Títulos con sub-presupuestos: cada uno numera desde «01» ─────────────────
+
+def test_titulo_suma_solo_su_sub_presupuesto():
+    """El título «01» del Principal no suma los «01.xx» de otro
+    sub-presupuesto (en el seed 396 los tres «01» salían iguales)."""
+    _setup()
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, estado) "
+                       "VALUES ('OBRA SUBS','ejecutado')").lastrowid
+    sub = conn.execute("INSERT INTO sub_presupuestos (proyecto_id, nombre) "
+                       "VALUES (?, 'Sub B')", (pid,)).lastrowid
+    for item, metr, pu, tit, s in [('01', 0, 0, 1, None), ('01.01', 10, 100, 0, None),
+                                   ('01', 0, 0, 1, sub), ('01.01', 4, 50, 0, sub)]:
+        conn.execute(
+            "INSERT INTO partidas (proyecto_id, item, descripcion, unidad, metrado,"
+            " precio_unitario, nivel, es_titulo, sub_presupuesto_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (pid, item, 'X', '' if tit else 'm3', metr, pu, 1 if tit else 2, tit, s))
+    conn.commit()
+    hoja_b = conn.execute("SELECT id FROM partidas WHERE proyecto_id=? AND"
+                          " sub_presupuesto_id=? AND es_titulo=0", (pid, sub)).fetchone()[0]
+    conn.close()
+    vid = V.crear_valorizacion(pid, '2026-02-01', '2026-02-28')
+    V.set_metrado_ejecutado(vid, hoja_b, 2)
+    filas, resumen = V.get_valorizacion_detalle(vid)
+    tit = {f['sub_presupuesto_id']: f for f in filas if f['es_titulo']}
+    assert tit[None]['base_val'] == 1000 and tit[None]['act_val'] == 0
+    assert tit[sub]['base_val'] == 200 and tit[sub]['act_val'] == 100
+    assert resumen['base_val'] == 1200 and resumen['act_val'] == 100
+    # Las filas de cada sub-presupuesto van juntas (antes, por ítem: 01, 01,
+    # 01.01, 01.01 — y la grilla ponía una cabecera de sub entre cada una).
+    assert [f['sub_presupuesto_id'] for f in filas] == [None, None, sub, sub]
+    import core.parte_diario as PD
+    assert [p['sub_presupuesto_id'] for p in PD.partidas_proyecto(pid)] == \
+        [None, None, sub, sub]
+
+
+# ── Cuaderno → valorización ─────────────────────────────────────────────────
+
+def _proyecto_una_partida(nombre):
+    _setup()
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, estado) VALUES (?,"
+                       "'ejecutado')", (nombre,)).lastrowid
+    part = conn.execute(
+        "INSERT INTO partidas (proyecto_id, item, descripcion, unidad, metrado,"
+        " precio_unitario, nivel, es_titulo) VALUES (?,'01','X','m3',100,10,1,0)",
+        (pid,)).lastrowid
+    conn.commit()
+    conn.close()
+    return pid, part
+
+
+def _metr(vid, part):
+    conn = d.get_db()
+    try:
+        r = conn.execute("SELECT metrado_periodo FROM valorizacion_detalle WHERE "
+                         "valorizacion_id=? AND partida_id=?", (vid, part)).fetchone()
+        return r[0] if r else 0
+    finally:
+        conn.close()
+
+
+def test_el_cuaderno_no_toca_una_valorizacion_cerrada():
+    """«Una cerrada queda fija» (manual): un parte nuevo en su período le
+    cambiaba el metrado igual. Al reabrirla, sí lo recoge."""
+    import core.parte_diario as PD
+    pid, part = _proyecto_una_partida('OBRA CERRADA')
+    vid = V.crear_valorizacion(pid, '2026-01-01', '2026-01-31')
+    PD.set_metrado_dia(PD.crear_parte(pid, '2026-01-10'), part, 5)
+    V.cerrar_valorizacion(vid)
+    PD.set_metrado_dia(PD.crear_parte(pid, '2026-01-20'), part, 7)
+    assert _metr(vid, part) == 5
+    V.reabrir_valorizacion(vid)
+    assert _metr(vid, part) == 12
+
+
+def test_sin_partes_el_metrado_del_cuaderno_vuelve_a_cero():
+    """Borrar el único parte de una partida (o dejar su metrado del día en 0)
+    dejaba su metrado en la valorización, ya sin parte que lo respalde; y al
+    acortar el período se contaba dos veces."""
+    import core.parte_diario as PD
+    pid, part = _proyecto_una_partida('OBRA SIN PARTES')
+    vid = V.crear_valorizacion(pid, '2026-02-01', '2026-02-28')
+    pa = PD.crear_parte(pid, '2026-02-05')
+    PD.set_metrado_dia(pa, part, 3)
+    assert _metr(vid, part) == 3
+    PD.eliminar_parte(pa)
+    assert _metr(vid, part) == 0
+    pb = PD.crear_parte(pid, '2026-02-06')
+    PD.set_metrado_dia(pb, part, 4)
+    PD.set_metrado_dia(pb, part, 0)
+    assert _metr(vid, part) == 0
+    # Período acortado: el parte del 20 pasa a la valorización siguiente y
+    # deja de contar en esta.
+    PD.set_metrado_dia(PD.crear_parte(pid, '2026-02-20'), part, 6)
+    assert V.set_periodo(vid, '2026-02-01', '2026-02-15')
+    v2 = V.crear_valorizacion(pid, '2026-02-16', '2026-02-28')
+    assert _metr(vid, part) == 0 and _metr(v2, part) == 6
+    assert V.get_valorizacion_detalle(v2)[1]['acu_val'] == 60
+
+
 def _partidas(pid):
     conn = d.get_db()
     try:
@@ -162,7 +264,10 @@ if __name__ == "__main__":
     fallos = 0
     # Orden explícito: el correlativo y los períodos dependen del estado previo.
     orden = [test_correlativo, test_valorizacion_periodo_1,
-             test_valorizacion_periodo_2_acumula, test_cerrar_y_eliminar]
+             test_valorizacion_periodo_2_acumula, test_cerrar_y_eliminar,
+             test_titulo_suma_solo_su_sub_presupuesto,
+             test_el_cuaderno_no_toca_una_valorizacion_cerrada,
+             test_sin_partes_el_metrado_del_cuaderno_vuelve_a_cero]
     for fn in orden:
         try:
             fn()

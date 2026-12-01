@@ -280,7 +280,27 @@ class ControlObraView(QWidget):
         from utils.theme import tab_topbar
         return tab_topbar(sel)
 
+    def _estado_de_la_bd(self):
+        """Relee el estado del proyecto: pudo cambiar desde Inicio (el badge
+        de la tarjeta) con esta vista abierta, y los paneles deciden si se
+        edita con `self._proy`. Antes seguían editables en «En revisión»."""
+        try:
+            conn = get_db()
+            try:
+                row = conn.execute("SELECT estado FROM proyectos WHERE id=?",
+                                   (self.pid,)).fetchone()
+            finally:
+                conn.close()
+        except Exception:
+            return
+        if row is None or self._proy is None:
+            return
+        if (row['estado'] or '') != (self._proy.get('estado') or ''):
+            self._proy['estado'] = row['estado']
+            self._aplicar_banner()
+
     def _select_tab(self, idx: int):
+        self._estado_de_la_bd()
         self._stack.setCurrentIndex(idx)
         for i, b in enumerate(self._tab_btns):
             b.setStyleSheet(self._tab_style(i == idx))
@@ -333,6 +353,11 @@ class ControlObraView(QWidget):
         for pnl in (self._valo_panel, self._cuaderno_panel, self._req_panel,
                     self._almacen_panel, self._curva_panel):
             pnl._proy = self._proy
+        self._aplicar_banner()
+        # Cargar la pestaña visible (la primera = Requerimientos).
+        self._select_tab(self._stack.currentIndex())
+
+    def _aplicar_banner(self):
         # Banner de solo lectura fuera de «En ejecución».
         if _co_editable(self._proy):
             self._ro_banner.hide()
@@ -345,8 +370,6 @@ class ControlObraView(QWidget):
                 "Obra se registra cuando la obra pasa a «En ejecución». "
                 "Cambia el estado para editar.").format(est=est))
             self._ro_banner.show()
-        # Cargar la pestaña visible (la primera = Requerimientos).
-        self._select_tab(self._stack.currentIndex())
 
 
 class _ValorizacionesPanel(QWidget):
@@ -2844,6 +2867,10 @@ class _CuadernoPanel(QWidget):
     # ── Acciones ───────────────────────────────────────────────────────────────
 
     def _nuevo(self):
+        # También llega por el clic en el aviso «Sin días registrados», que
+        # se ve aunque el botón «+ Días» esté deshabilitado.
+        if not _co_editable(self._proy):
+            return
         dlg = _FechaDialog(self)
         if dlg.exec() != QDialog.Accepted:
             return
