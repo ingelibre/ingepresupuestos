@@ -440,15 +440,16 @@ def _mostrar_menu_proyecto(pid: int, pos, parent,
         "aprobado":    ("✅  " + tr("Aprobado"),        "aprobado"),
         "ejecutado":   ("🏗  " + tr("En ejecución"),    "ejecutado"),
     }
+    # Un invitado no cambia el estado (en el proyecto el pill tampoco).
+    invitado = usuario and usuario.es_invitado
     act_estados = {}
     for key, (lbl, _) in estados_items.items():
         a = sub_estado.addAction(lbl + ("  ✓" if key == estado else ""))
-        a.setEnabled(key != estado)
+        a.setEnabled(key != estado and not invitado)
         act_estados[a] = key
     menu.addSeparator()
 
     # ── Edición ────────────────────────────────────────────────────────────
-    invitado = usuario and usuario.es_invitado
     act_edit  = _act(tr("Editar"),   "editar",   disabled=invitado)
     act_copy  = _act(tr("Copiar"),   "copiar",   disabled=invitado)
     menu.addSeparator()
@@ -988,6 +989,8 @@ class _ProjectCard(QWidget):
     # ── Estado ────────────────────────────────────────────────────────────
 
     def _cambiar_estado(self):
+        if self.usuario and self.usuario.es_invitado:
+            return
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         estados = [

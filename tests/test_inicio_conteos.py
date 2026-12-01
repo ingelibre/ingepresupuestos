@@ -131,3 +131,36 @@ def test_borrar_desde_inicio_cierra_su_pestana(monkeypatch):
                    for i in range(mw.stack.count()))
     assert mw.stack.currentWidget() is dash
     mw.hide()
+
+
+def test_un_invitado_no_cambia_el_estado_desde_inicio(monkeypatch):
+    """El badge de la tarjeta y «Cambiar estado» del clic derecho dejaban a un
+    invitado (solo lectura) cambiar el estado; en el proyecto, el pill no."""
+    import views.dashboard_view as DV
+    import PySide6.QtWidgets as QW
+    from PySide6.QtCore import QPoint
+    monkeypatch.setattr(DV, 'DB_PATH', d.DB_PATH)
+    habilitadas = []
+
+    class _Menu(QW.QMenu):
+        def exec(self, *a, **k):
+            for x in self.actions():
+                if 'revisión' in x.text() or 'elaboración' in x.text():
+                    habilitadas.append(x.isEnabled())
+                    return x
+            for x in self.actions():
+                if x.menu():
+                    for y in x.menu().actions():
+                        if 'revisión' in y.text():
+                            habilitadas.append(y.isEnabled())
+            return None
+    monkeypatch.setattr(QW, 'QMenu', _Menu)
+    sql("UPDATE proyectos SET estado='ejecutado' WHERE id=397")
+    from views.dashboard_view import DashboardView
+    dv = DashboardView(Usuario(id=1, nombre="t", rol="invitado"))
+    card = next(c for c in dv._cards_cache if c.pid == 397)
+    card._cambiar_estado()
+    DV._mostrar_menu_proyecto(397, QPoint(0, 0), card, card.usuario,
+                              card_signals=card)
+    assert sql("SELECT estado FROM proyectos WHERE id=397")[0]['estado'] == 'ejecutado'
+    assert not any(habilitadas)
