@@ -13,7 +13,11 @@ permissions:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    # 22.04 (glibc 2.35), NO ubuntu-latest: PyInstaller empaqueta las
+    # librerías del sistema donde compila, y con ubuntu-latest (glibc 2.43)
+    # la 3.2.x no abría en Debian 13, Ubuntu 24.04 ni Mint 22. El AppImage
+    # se compila en la distro más vieja que se quiere soportar.
+    runs-on: ubuntu-22.04
     env:
       # Se rellena solo si agregaste los secretos R2_* en el repo. Si no están,
       # los pasos de R2 se saltan y el build sigue igual (GitHub Releases).
@@ -80,6 +84,22 @@ jobs:
       - name: Listar archivos generados
         run: |
           ls -lh dist/
+
+      # Guardia: ninguna librería empaquetada puede pedir glibc > 2.35.
+      - name: Comprobar la glibc que exige el AppImage
+        run: |
+          cd dist && rm -rf squashfs-root
+          ./IngePresupuestos-*-x86_64.AppImage --appimage-extract >/dev/null
+          MAX=$(find squashfs-root -type f \( -name '*.so*' -o -perm -u+x \) \
+                  -exec objdump -T {} \; 2>/dev/null \
+                | grep -o 'GLIBC_2\.[0-9]*' | sort -t. -k2 -n -u | tail -1)
+          rm -rf squashfs-root
+          echo "glibc máxima requerida: $MAX"
+          MINOR=${MAX#GLIBC_2.}
+          if [ "${MINOR:-0}" -gt 35 ]; then
+            echo "::error::El AppImage exige $MAX; no abriría en Debian 12/13 ni Ubuntu 22.04/24.04"
+            exit 1
+          fi
 
       - name: Subir artifacts (descargables desde la corrida)
         uses: actions/upload-artifact@v4
