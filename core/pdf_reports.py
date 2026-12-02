@@ -2235,16 +2235,33 @@ def _cpm_reporte(pid: int, proy: dict, cron: dict, plazo: int) -> dict:
     `calcular_totales`, o un extracto— cada «#» apuntaba a otra partida.
     `{}` si algo falla: el reporte cae al `inicio_dia` guardado."""
     from core.cronograma import cpm
-    from core.partidas_ops import partidas_en_orden
+    from core.partidas_ops import COLUMNAS_CPM, partidas_en_orden
     try:
         conn = get_db()
         try:
-            partidas = partidas_en_orden(conn, pid)
+            partidas = partidas_en_orden(conn, pid, COLUMNAS_CPM)
         finally:
             conn.close()
-        return cpm(cron, partidas, plazo, _non_working_set_for(proy, plazo + 365))
+        nw = _non_working_set_for(proy, plazo + 365)
+        # Gantt, valorizado, adquisiciones y Curva S (y su vista previa)
+        # piden el mismo CPM: la clave lleva TODO lo que entra al cálculo,
+        # así que cualquier cambio lo recalcula.
+        clave = (pid, plazo, frozenset(nw),
+                 tuple(tuple(p[c] for c in COLUMNAS_CPM) for p in partidas),
+                 tuple(sorted((k, tuple(sorted(v.items())))
+                              for k, v in cron.items())))
+        res = _CPM_CACHE.get(clave)
+        if res is None:
+            res = cpm(cron, partidas, plazo, nw)
+            if len(_CPM_CACHE) >= 8:
+                _CPM_CACHE.pop(next(iter(_CPM_CACHE)))
+            _CPM_CACHE[clave] = res
+        return {k: dict(v) for k, v in res.items()}
     except Exception:                                   # noqa: BLE001
         return {}
+
+
+_CPM_CACHE: dict = {}
 
 
 #: Hueco ante cada monto de los cronogramas por período (issue #49).

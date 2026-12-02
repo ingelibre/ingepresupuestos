@@ -131,6 +131,7 @@ def test_formulario_de_nuevo_proyecto_sin_ubigeo_fuera_del_peru():
     _borrar_pais()
     v = NuevoProyectoView(Usuario(id=1, nombre="t", rol="admin"))
     _VIVAS.append(v)
+    v.inp_ubic.textEdited.emit('l')                     # se arma con la 1.ª tecla
     assert v.inp_ubic.completer() is not None          # Perú: UBIGEO
     paises.aplicar_pais('CO')
     try:
@@ -148,6 +149,10 @@ def test_ubigeo_pone_primero_lo_que_empieza_por_lo_escrito():
     _borrar_pais()
     v = NuevoProyectoView(Usuario(id=1, nombre="t", rol="admin"))
     _VIVAS.append(v)
+    # El autocompletado se arma con la primera tecla (perezoso, 3.2.10).
+    assert v.inp_ubic.completer() is None
+    v.inp_ubic.textEdited.emit('b')
+    assert v.inp_ubic.completer() is not None
     proxy = v._ubigeo_proxy
     proxy.set_query('bog')
     primeros = [proxy.data(proxy.index(i, 0)) for i in range(min(3, proxy.rowCount()))]

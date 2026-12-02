@@ -11,7 +11,7 @@ el texto en `lineas` renglones como mucho y elide el último.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QTextLayout
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
@@ -27,6 +27,7 @@ class LabelElidido(QLabel):
         super().__init__(parent)
         self._completo = ''
         self._cortado = False
+        self._clave = None     # (texto, ancho, fuente) del último recorte
         self._lineas = max(1, lineas)
         self._con_tooltip = tooltip
         self.setTextFormat(Qt.PlainText)
@@ -65,6 +66,13 @@ class LabelElidido(QLabel):
         return self._alto() if self._lineas > 1 else -1
 
     def sizeHint(self) -> QSize:
+        if self._lineas == 1:
+            # El texto ENTERO: con política Preferred crece hasta aquí y se
+            # achica con «…». Más barato que el sizeHint de QLabel.
+            m = self.contentsMargins()
+            ancho = (self.fontMetrics().horizontalAdvance(self._completo) + 4
+                     + m.left() + m.right() + 2 * self.margin())
+            return QSize(ancho, self._alto())
         return QSize(super().sizeHint().width(), self._alto())
 
     def minimumSizeHint(self) -> QSize:
@@ -74,15 +82,24 @@ class LabelElidido(QLabel):
         super().resizeEvent(ev)
         self._aplicar()
 
-    def changeEvent(self, ev):
-        super().changeEvent(ev)
-        if ev.type() in (QEvent.FontChange, QEvent.StyleChange):
-            self._aplicar()
+    # Sin changeEvent: cada StyleChange de un ancestro pasaba por Python
+    # (~2000 al armar el Centro de Reportes). Un cambio de fuente se nota
+    # al pintar: la clave de `_aplicar` incluye la fuente.
+    def paintEvent(self, ev):
+        self._aplicar()
+        super().paintEvent(ev)
 
     def _aplicar(self):
-        fm = self.fontMetrics()
         ancho = max(0, self.contentsRect().width() - 2)
         texto = self._completo
+        # Al armar una vista, cada cambio de estilo de un ancestro llega
+        # como StyleChange: sin esto el Centro de Reportes recortaba sus
+        # 32 rótulos unas 2000 veces (+50 ms al abrir, 3.2.10).
+        clave = (texto, ancho, self.font().key(), self._lineas)
+        if clave == self._clave:
+            return
+        self._clave = clave
+        fm = self.fontMetrics()
         if self._lineas == 1:
             visible = fm.elidedText(texto, Qt.ElideRight, ancho)
             self._cortado = visible != texto
@@ -108,4 +125,6 @@ class LabelElidido(QLabel):
         if visible != super().text():
             super().setText(visible)
         if self._con_tooltip:
-            self.setToolTip(self._completo if self.recortado() else '')
+            tip = self._completo if self.recortado() else ''
+            if tip != self.toolTip():
+                self.setToolTip(tip)

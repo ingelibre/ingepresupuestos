@@ -91,14 +91,21 @@ def dias_no_laborables(proy: dict, n_dias: int) -> set:
         tok = tok.strip()
         if tok:
             try:
-                datetime.strptime(tok, '%Y-%m-%d')
-                feriados.add(tok)
+                # fromisoformat solo para la forma canónica (es la que se
+                # guarda); «2026-1-5» y similares siguen por strptime.
+                if len(tok) == 10 and tok[4] == '-' and tok[7] == '-':
+                    feriados.add(date.fromisoformat(tok))
+                else:
+                    feriados.add(datetime.strptime(tok, '%Y-%m-%d').date())
             except ValueError:
                 pass
+    # Fechas comparadas como `date`, sin strftime por día: los reportes
+    # piden plazo + 365 días y el formateo era un tercio del CPM del PDF.
+    d0 = f_ini.date() if isinstance(f_ini, datetime) else f_ini
     out = set()
     for d in range(1, max(1, n_dias) + 1):
-        fecha = f_ini + timedelta(days=d - 1)
-        if fecha.weekday() == 6 or fecha.strftime('%Y-%m-%d') in feriados:
+        fecha = d0 + timedelta(days=d - 1)
+        if fecha.weekday() == 6 or fecha in feriados:
             out.add(d)
     return out
 
@@ -428,23 +435,25 @@ def cpm(cronograma_map: dict, partidas: list, plazo: int,
     # (CC/SS) o al FIN del grupo (FC/FS). El grupo = sus partidas hoja
     # descendientes (por prefijo de item). `title_leaves[pid_título]` = set de
     # ids hoja; `title_ids` = títulos referenciables.
-    title_leaves: dict = {}
+    # Solo hijas del MISMO sub-presupuesto: cada sub numera desde 01, y por
+    # prefijo a secas el «01» del Principal arrastraba las hojas «01.xx» de
+    # todos los demás. Se buscan los prefijos de cada hoja («01», «01.02»…)
+    # en vez de cruzar cada título con cada hoja.
+    def _sub(r):
+        return r.get('sub_presupuesto_id') if hasattr(r, 'get') else r['sub_presupuesto_id']
+    titulos_por_item: dict = {}
     for tt in partidas:
-        if not tt['es_titulo']:
-            continue
-        titem = (tt['item'] or '')
-        if not titem:
-            continue
-        # Solo hijas del MISMO sub-presupuesto: cada sub numera desde 01, y
-        # por prefijo a secas el «01» del Principal arrastraba las hojas
-        # «01.xx» de todos los demás.
-        tsub = tt.get('sub_presupuesto_id') if hasattr(tt, 'get') else tt['sub_presupuesto_id']
-        kids = {p['id'] for p in order
-                if (p['item'] or '').startswith(titem + '.')
-                and (p.get('sub_presupuesto_id') if hasattr(p, 'get')
-                     else p['sub_presupuesto_id']) == tsub}
-        if kids:
-            title_leaves[tt['id']] = kids
+        if tt['es_titulo'] and (tt['item'] or ''):
+            titulos_por_item.setdefault((tt['item'], _sub(tt)), []).append(tt['id'])
+    title_leaves: dict = {}
+    for p in order:
+        item = p['item'] or ''
+        sub = _sub(p)
+        k = item.find('.')
+        while k > 0:
+            for tid in titulos_por_item.get((item[:k], sub), ()):
+                title_leaves.setdefault(tid, set()).add(p['id'])
+            k = item.find('.', k + 1)
     title_ids = set(title_leaves.keys())
     _quitar_ciclos(tasks, title_leaves)
 
@@ -539,6 +548,27 @@ def cpm(cronograma_map: dict, partidas: list, plazo: int,
     # Backward pass — recorre los sucesores de cada tarea y aplica la regla
     # inversa según el tipo de dependencia (FS/SS/FF/SF + lag), respetando
     # días no laborables (LS se computa restando duración LABORABLE).
+    # Sucesores de cada tarea, armados UNA vez (antes se recorrían las
+    # predecesoras de todas las tareas por cada tarea y por cada vuelta).
+    # Un título como predecesor: la fecha límite del FIN del grupo (FS/FF)
+    # recae en cada hija; SS/SF/% se omiten (la programación ya la fija el
+    # forward). Anti-ciclo: si el sucesor pertenece al grupo, la dependencia
+    # se ignoró en el forward → también aquí.
+    sucesores: dict = {}
+    for s_id, s in tasks.items():
+        if s['dur'] <= 0:
+            continue
+        for pr in s['preds']:
+            tgt = pr['pid']
+            if tgt in title_ids:
+                kids = title_leaves.get(tgt, ())
+                if s_id in kids or pr.get('tipo', 'FS') not in ('FS', 'FF'):
+                    continue
+                for k in kids:
+                    sucesores.setdefault(k, []).append((s, pr))
+            else:
+                sucesores.setdefault(tgt, []).append((s, pr))
+
     for _ in range(len(order) + 5):
         chg = False
         for p in reversed(order):
@@ -546,52 +576,32 @@ def cpm(cronograma_map: dict, partidas: list, plazo: int,
             if t['dur'] <= 0:
                 continue
             lf = proj_end
-            for s_id, s in tasks.items():
-                if s['dur'] <= 0:
+            for s, pr in sucesores.get(p['id'], ()):
+                tipo = pr.get('tipo', 'FS')
+                lag = round(pr.get('lag', 0))
+                if pr.get('pct', 0) > 0:
                     continue
-                for pr in s['preds']:
-                    tgt = pr['pid']
-                    tipo = pr.get('tipo', 'FS')
-                    if tgt in title_ids:
-                        # Título como predecesor: la fecha límite del FIN del
-                        # grupo (FS/FF) recae en cada hija. SS/SF/% se omiten
-                        # (la programación ya la fija el forward; el fin del
-                        # grupo = techo de fin de cada hija).
-                        kids = title_leaves.get(tgt, ())
-                        # Anti-ciclo: si el sucesor pertenece al grupo, la
-                        # dependencia se ignoró en el forward → ignorar aquí.
-                        if s_id in kids:
-                            continue
-                        if p['id'] not in kids:
-                            continue
-                        if tipo not in ('FS', 'FF'):
-                            continue
-                    elif tgt != p['id']:
-                        continue
-                    lag = round(pr.get('lag', 0))
-                    if pr.get('pct', 0) > 0:
-                        continue
-                    if pr.get('tgt_pct', 0) > 0:
-                        # B llega al tgt_pct% cuando A termina.
-                        # A.LF debe ser ≤ B.LS + B.dur * tgt_pct/100 - 1
-                        cand_lf = s['LS'] + math.ceil(s['dur'] * pr['tgt_pct'] / 100) - 1
-                        cand_lf = _prev_working(cand_lf)
-                        if cand_lf < lf:
-                            lf = cand_lf
-                        continue
-                    if tipo == 'SS':
-                        cand_ls = s['LS'] - lag
-                        cand_lf = _end_skipping(cand_ls, t['dur'])
-                    elif tipo == 'FF':
-                        cand_lf = s['LF'] - lag
-                    elif tipo == 'SF':
-                        cand_ls = s['LF'] - lag
-                        cand_lf = _end_skipping(cand_ls, t['dur'])
-                    else:  # FS
-                        cand_lf = s['LS'] - 1 - lag
+                if pr.get('tgt_pct', 0) > 0:
+                    # B llega al tgt_pct% cuando A termina.
+                    # A.LF debe ser ≤ B.LS + B.dur * tgt_pct/100 - 1
+                    cand_lf = s['LS'] + math.ceil(s['dur'] * pr['tgt_pct'] / 100) - 1
                     cand_lf = _prev_working(cand_lf)
                     if cand_lf < lf:
                         lf = cand_lf
+                    continue
+                if tipo == 'SS':
+                    cand_ls = s['LS'] - lag
+                    cand_lf = _end_skipping(cand_ls, t['dur'])
+                elif tipo == 'FF':
+                    cand_lf = s['LF'] - lag
+                elif tipo == 'SF':
+                    cand_ls = s['LF'] - lag
+                    cand_lf = _end_skipping(cand_ls, t['dur'])
+                else:  # FS
+                    cand_lf = s['LS'] - 1 - lag
+                cand_lf = _prev_working(cand_lf)
+                if cand_lf < lf:
+                    lf = cand_lf
             ls = _start_skipping(lf, t['dur'])
             if lf != t['LF'] or ls != t['LS']:
                 t['LF'] = lf
@@ -660,8 +670,7 @@ def distribuir_periodos(segs_json: str, ini: int, dur: int, parcial: float,
             pass
     if not segs and (dur or 0) > 0:
         segs = [{'inicio_dia': ini or 1, 'duracion': dur}]
-    from core.curva_s import _segmentos_en
-    segs = _segmentos_en(segs, ini)
+    segs = _curva_s()._segmentos_en(segs, ini)
 
     total_dur = sum(s.get('duracion', 0) for s in segs)
     weekly = [0.0] * n_periods
@@ -725,12 +734,27 @@ def ventanas_periodos(proy: dict, n_dias: int, period_days: int) -> list:
     return out
 
 
+_MOD_CURVA_S = None
+
+
+def _curva_s():
+    """`core.curva_s`, importado una sola vez (importa este módulo al
+    cargarse, así que no puede ir arriba). Un `from … import` dentro de
+    `distribuir_ventanas` pasaba por el gancho de importación de PySide en
+    cada partida de cada reporte."""
+    global _MOD_CURVA_S
+    if _MOD_CURVA_S is None:
+        from core import curva_s
+        _MOD_CURVA_S = curva_s
+    return _MOD_CURVA_S
+
+
 def distribuir_ventanas(segs_json: str, ini: int, dur: int, parcial: float,
                         ventanas: list) -> list:
     """`distribuir_periodos` sobre las ventanas de `ventanas_periodos`."""
-    from core.curva_s import _distribuir_ventanas
-    return _distribuir_ventanas(segs_json, ini, dur, parcial, ventanas,
-                                getattr(ventanas, 'no_laborables', None))
+    return _curva_s()._distribuir_ventanas(
+        segs_json, ini, dur, parcial, ventanas,
+        getattr(ventanas, 'no_laborables', None))
 
 
 def nombre_mes_corte(proy: dict, ventana: tuple) -> str:

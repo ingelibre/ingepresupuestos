@@ -2141,6 +2141,9 @@ class DashboardView(QWidget):
         self._portafolios_hl = _FlowLayout(bar, margin_h=20, margin_v=4,
                                             h_spacing=6, v_spacing=4)
         self._recargar_portafolios_bar()
+        # La primera `cargar_proyectos` llega en el mismo arranque, sin nada
+        # que pueda cambiar los conteos entre medio: no vuelve a consultarlos.
+        self._pf_recien_armada = True
         return bar
 
     def _recargar_portafolios_bar(self):
@@ -2208,6 +2211,9 @@ class DashboardView(QWidget):
         llaman a `cargar_proyectos`: la barra se quedaba con el número viejo.
         Se reconstruye solo si algo cambió (no en cada tecla del buscador)."""
         if getattr(self, '_portafolios_hl', None) is None:
+            return
+        if getattr(self, '_pf_recien_armada', False):
+            self._pf_recien_armada = False
             return
         from core.database import listar_portafolios as _listar
         try:

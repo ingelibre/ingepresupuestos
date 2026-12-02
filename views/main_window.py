@@ -682,6 +682,33 @@ class MainWindow(QMainWindow):
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(2)
 
+        # En un scroll: los nueve botones piden ~620 px de alto y, fijos,
+        # imponían ese mínimo a la ventana entera. En una pantalla baja
+        # (1366×768 al 125 %, o la app al 200 %) «Salir» quedaba cortado y la
+        # ventana no cabía (ronda visual 3.2.10). Ahora la barra se desplaza.
+        from PySide6.QtWidgets import QScrollArea
+        sb_scroll = QScrollArea()
+        sb_scroll.setWidgetResizable(True)
+        sb_scroll.setFrameShape(QFrame.NoFrame)
+        sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sb_scroll.setMinimumHeight(0)
+        sb_scroll.setStyleSheet(
+            "QScrollArea { background:transparent; border:none; }"
+            " QScrollArea > QWidget > QWidget { background:transparent; }"
+            " QScrollBar:vertical { background:transparent; width:6px; margin:0; }"
+            " QScrollBar::handle:vertical { background:rgba(255,255,255,0.25);"
+            " border-radius:3px; min-height:24px; }"
+            " QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical"
+            " { height:0; }"
+            " QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
+            " { background:transparent; }")
+        # El scroll se arma con el contenido VACÍO y ya colgado de la barra:
+        # meterlo después, lleno, repulía los nueve botones (+5 ms al abrir).
+        sb_scroll.setWidget(self._sb_content)
+        self._sb_scroll = sb_scroll
+        vl.addWidget(sb_scroll, 1)
+
         # Helper: separador horizontal sutil entre grupos
         def _add_sep(alpha: float = 0.10, gap_before: int = 6,
                      gap_after: int = 4, width: int = 44):
@@ -740,30 +767,6 @@ class MainWindow(QMainWindow):
             cv.addWidget(btn, alignment=Qt.AlignHCenter)
             self._bot_btns.append(btn)
 
-        # En un scroll: los nueve botones piden ~620 px de alto y, fijos,
-        # imponían ese mínimo a la ventana entera. En una pantalla baja
-        # (1366×768 al 125 %, o la app al 200 %) «Salir» quedaba cortado y la
-        # ventana no cabía (ronda visual 3.2.10). Ahora la barra se desplaza.
-        from PySide6.QtWidgets import QScrollArea
-        sb_scroll = QScrollArea()
-        sb_scroll.setWidget(self._sb_content)
-        sb_scroll.setWidgetResizable(True)
-        sb_scroll.setFrameShape(QFrame.NoFrame)
-        sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        sb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        sb_scroll.setMinimumHeight(0)
-        sb_scroll.setStyleSheet(
-            "QScrollArea { background:transparent; border:none; }"
-            " QScrollArea > QWidget > QWidget { background:transparent; }"
-            " QScrollBar:vertical { background:transparent; width:6px; margin:0; }"
-            " QScrollBar::handle:vertical { background:rgba(255,255,255,0.25);"
-            " border-radius:3px; min-height:24px; }"
-            " QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical"
-            " { height:0; }"
-            " QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
-            " { background:transparent; }")
-        self._sb_scroll = sb_scroll
-        vl.addWidget(sb_scroll, 1)
         return sb
 
     # ── Headerbar ─────────────────────────────────────────────────────────────
@@ -1328,7 +1331,8 @@ class MainWindow(QMainWindow):
         def _al_cancelar():
             self.stack.removeWidget(vista)
             vista.deleteLater()
-            self._volver_a_proyecto(proyecto_id)
+            # Nada cambió: volver sin recargar árbol ni Inicio.
+            self._volver_a_proyecto(proyecto_id, recargar=False)
 
         def _al_guardar(pid):
             self.stack.removeWidget(vista)
@@ -1342,7 +1346,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(vista)
         self.stack.setCurrentWidget(vista)
 
-    def _volver_a_proyecto(self, proyecto_id: int):
+    def _volver_a_proyecto(self, proyecto_id: int, recargar: bool = True):
         """Vuelve a la vista del proyecto (o dashboard) y recarga datos.
 
         Optimización: la recarga del dashboard (cara con muchos proyectos) y
@@ -1374,7 +1378,8 @@ class MainWindow(QMainWindow):
                 vista_proy.recargar_tras_edicion()
 
         if vista_proy is not None:
-            QTimer.singleShot(0, _refrescar_diferido)
+            if recargar:
+                QTimer.singleShot(0, _refrescar_diferido)
             return
 
         # Si no hay vista del proyecto abierta, ir al dashboard (este sí se ve,

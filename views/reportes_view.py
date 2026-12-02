@@ -901,8 +901,8 @@ class ReportesView(QWidget):
         sl.setContentsMargins(14, 0, 14, 0)
         sl.setSpacing(8)
 
-        from views.proyecto_view import _LabelElidido
-        self._lbl_titulo = _LabelElidido(tr("Vista previa"))
+        from widgets.label_elidido import LabelElidido
+        self._lbl_titulo = LabelElidido(tr("Vista previa"))
         self._lbl_titulo.setStyleSheet(f"color:{SLATE_900}; font-size:13px; font-weight:600;")
         self._lbl_titulo.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         sl.addWidget(self._lbl_titulo)

@@ -367,11 +367,18 @@ def multiplicar_metrados(conn, ids, factor: float) -> dict:
 
 # ── Cronograma ───────────────────────────────────────────────────────────────
 
-def partidas_en_orden(conn, pid: int) -> list[dict]:
+#: Lo que leen `core.cronograma.cpm` y `numerar_filas`: pedir solo esto
+#: evita traer especificaciones y demás textos largos de cada partida.
+COLUMNAS_CPM = ('id', 'item', 'es_titulo', 'sub_presupuesto_id')
+
+
+def partidas_en_orden(conn, pid: int, columnas: tuple | None = None) -> list[dict]:
     """Partidas AGRUPADAS por sub-presupuesto, el orden que piden
-    `core.cronograma.numerar_filas` y `cpm`."""
+    `core.cronograma.numerar_filas` y `cpm`. `columnas` (nombres de la
+    tabla, p. ej. `COLUMNAS_CPM`) limita lo que se lee; por defecto todo."""
+    sel = ', '.join(f'p."{c}"' for c in columnas) if columnas else 'p.*'
     return [dict(r) for r in conn.execute(
-        """SELECT p.* FROM partidas_ppto p
+        f"""SELECT {sel} FROM partidas_ppto p
            LEFT JOIN sub_presupuestos s ON s.id = p.sub_presupuesto_id
            WHERE p.proyecto_id=?
            ORDER BY (CASE WHEN p.sub_presupuesto_id IS NULL THEN 0 ELSE 1 END),

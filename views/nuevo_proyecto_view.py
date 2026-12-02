@@ -728,7 +728,14 @@ class NuevoProyectoView(QWidget):
         _uh.addWidget(self.btn_mapa)
         grid.addWidget(_ubic_cont, 1, 1, 1, 3)
         if es_peru():
-            self._setup_ubigeo_completer()
+            # Perezoso: los 1893 distritos se cargan con la primera tecla,
+            # no al abrir «Editar proyecto» (se notaba al entrar).
+            def _primera_tecla(t, self=self):
+                self.inp_ubic.textEdited.disconnect(_primera_tecla)
+                self._setup_ubigeo_completer()
+                if getattr(self, '_ubigeo_al_escribir', None):
+                    self._ubigeo_al_escribir(t)
+            self.inp_ubic.textEdited.connect(_primera_tecla)
 
         grid.addWidget(_label(tr("Cliente")), 2, 0)
         self.inp_cliente = _inp(tr("Cliente"))
@@ -956,6 +963,7 @@ class NuevoProyectoView(QWidget):
             if t.strip():
                 comp.complete()
         self.inp_ubic.textEdited.connect(_on_text)
+        self._ubigeo_al_escribir = _on_text
 
     def _seccion_financiero(self) -> QWidget:
         card = QFrame()
