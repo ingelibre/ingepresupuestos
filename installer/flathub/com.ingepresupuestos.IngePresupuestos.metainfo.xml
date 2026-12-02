@@ -89,6 +89,11 @@
   </branding>
 
   <releases>
+    <release version="3.2.10" date="2026-12-02">
+      <description>
+        <p>Versión de correcciones tras una revisión a fondo de la 3.2.8. El AppImage vuelve a abrir en Debian 12 y 13, Ubuntu 22.04 y 24.04 y Linux Mint. Cuentas en las celdas de metrados («2+3» da 5); valorizaciones que no se cruzan de fechas y que conservan su monto al cerrarse; valorizado por días laborables; la planilla de acero se imprime y exporta sola. La app cabe en 1366×768 al 125 % y los proyectos en revisión, aprobados o en ejecución no se modifican por accidente. Reporte Completo y Excel grandes más rápidos. Corrige los datos que dejaban los proyectos borrados desde Inicio y la pérdida de texto en especificaciones y memoria.</p>
+      </description>
+    </release>
     <release version="3.2.8" date="2026-11-30">
       <description>
         <p>Versión de pedidos de usuarios. Asignar un ACU de la biblioteca a una partida que ya existe sin cambiarle el nombre; partidas con ACU vinculado que se editan juntas; ajustar el presupuesto a un importe objetivo con vista previa; porcentaje de desperdicio por insumo en el ACU; cargas sociales en porcentaje para Argentina (planilla UOCRA); administrador de la obra y proveedor de los insumos, con filtros y reporte. Ctrl+B y F6 a F11 funcionan con cualquier perfil de teclas. Corrige el monto en letras cuando nunca se abrió la pestaña Pie y las cifras pegadas o diminutas en los reportes con montos muy grandes.</p>
