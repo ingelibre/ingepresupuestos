@@ -1311,8 +1311,10 @@ class _PresupuestoTree(QTreeWidget):
     # Ancho por debajo del cual la Descripción deja de encogerse y el árbol
     # pasa a barra horizontal, como el resumen de costos (issue #15). Antes
     # la Descripción en Stretch se comprimía sin límite y en un panel
-    # estrecho quedaban tres letras por línea.
-    DESC_MIN = 240
+    # estrecho quedaban tres letras por línea. Con 240, a 1366×768 en
+    # Windows (columnas numéricas más anchas) PARCIAL quedaba fuera de la
+    # vista; con 180 la descripción parte en más líneas pero PARCIAL se ve.
+    DESC_MIN = 180
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2124,6 +2126,17 @@ class _LabelElidido(QLabel):
 
     def text(self) -> str:
         return self._completo
+
+    def sizeHint(self):
+        # El texto entero (con política Preferred crece hasta aquí y
+        # se achica con «…»).
+        h = super().sizeHint()
+        return QSize(self.fontMetrics().horizontalAdvance(self._completo) + 4,
+                     h.height())
+
+    def minimumSizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance('Mmm…'),
+                     super().minimumSizeHint().height())
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -2996,7 +3009,7 @@ class ProyectoView(QWidget):
             "QScrollArea { background:transparent; border:none; }"
             "QScrollBar:horizontal { height:6px; background:transparent; border:none; }"
             f"QScrollBar::handle:horizontal {{ background:{SILVER_300};"
-            " border-radius:4px; }}"
+            " border-radius:4px; }"
             "QScrollBar::add-line:horizontal,"
             "QScrollBar::sub-line:horizontal { width:0px; background:none; }"
         )
@@ -13227,7 +13240,12 @@ class ProyectoView(QWidget):
     def _completar_panel_tabs(self):
         """Segunda etapa de la construcción (ver _build_ui): reemplaza el
         placeholder del splitter por el panel real de tabs y encadena el
-        ajuste de layout y la carga de datos."""
+        ajuste de layout y la carga de datos. Solo una vez: si el QTimer y
+        una llamada directa coinciden, la segunda reconstruía el panel y
+        dejaba atributos apuntando a widgets ya borrados."""
+        if getattr(self, '_panel_tabs_listo', False):
+            return
+        self._panel_tabs_listo = True
         try:
             panel = self._make_panel_tabs()
             self.hsplit.replaceWidget(1, panel)

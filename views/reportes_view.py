@@ -654,6 +654,40 @@ class _TrabajoCompleto:
 
 # ── Vista principal anclada ──────────────────────────────────────────────────
 
+
+class _BarraDesplazable(QScrollArea):
+    """La barra de exportar se desplaza de lado si no cabe, en vez de
+    aplastar los botones uno encima del otro. La barra de desplazamiento
+    solo ocupa alto cuando hace falta."""
+
+    def __init__(self, barra: QWidget):
+        super().__init__()
+        self._barra = barra
+        self.setWidget(barra)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.horizontalScrollBar().setStyleSheet(
+            "QScrollBar:horizontal { height:6px; background:transparent; }"
+            "QScrollBar::handle:horizontal { background:#C9D3DC;"
+            " border-radius:3px; min-width:30px; }"
+            "QScrollBar::add-line, QScrollBar::sub-line { width:0; }")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self._ajustar_alto()
+
+    def _ajustar_alto(self):
+        extra = 6 if self._barra.minimumSizeHint().width() > self.viewport().width() else 0
+        self.setFixedHeight(self._barra.height() + extra
+                            if self._barra.height() > 0 else 60 + extra)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._ajustar_alto()
+
+    def minimumSizeHint(self):
+        return QSize(0, self.height())
+
 class ReportesView(QWidget):
     """Centro de Reportes anclado al stack del proyecto.
     Sidebar de tipos + vista previa PDF + acciones de exportación.
@@ -739,7 +773,7 @@ class ReportesView(QWidget):
         body_w.setLayout(body)
         root.addWidget(body_w, stretch=1)
 
-        root.addWidget(self._build_actionbar())
+        root.addWidget(_BarraDesplazable(self._build_actionbar()))
 
     def _build_topbar(self) -> QWidget:
         bar = QFrame()
@@ -867,8 +901,10 @@ class ReportesView(QWidget):
         sl.setContentsMargins(14, 0, 14, 0)
         sl.setSpacing(8)
 
-        self._lbl_titulo = QLabel(tr("Vista previa"))
+        from views.proyecto_view import _LabelElidido
+        self._lbl_titulo = _LabelElidido(tr("Vista previa"))
         self._lbl_titulo.setStyleSheet(f"color:{SLATE_900}; font-size:13px; font-weight:600;")
+        self._lbl_titulo.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         sl.addWidget(self._lbl_titulo)
         self._build_selector_sub(sl)
 
@@ -1266,7 +1302,9 @@ class ReportesView(QWidget):
             b = QPushButton(text)
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedHeight(38)
-            b.setMinimumWidth(140)
+            # 140 fijos sumaban 1800 px con todos los botones: a 1366 al
+            # 160 % la barra se aplastaba y montaba «Tema» sobre «Configurar
+            # formato…» (ronda visual 3.2.10). Ahora el ancho es el del texto.
             if primary:
                 from utils.theme import BTN_PRIMARY_SS
                 b.setStyleSheet(BTN_PRIMARY_SS)
@@ -1278,6 +1316,8 @@ class ReportesView(QWidget):
                     f"QPushButton:hover {{ background:{SILVER_100}; border-color:{ORANGE};"
                     f"  color:{ORANGE_DARK}; }}"
                 )
+            b.ensurePolished()
+            b.setMinimumWidth(max(72, b.sizeHint().width()))
             b.clicked.connect(lambda _=False, h=handler: self._con_aviso_precios(h))
             return b
 

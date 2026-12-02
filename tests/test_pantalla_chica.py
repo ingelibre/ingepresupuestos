@@ -396,3 +396,73 @@ def test_configurar_formato_no_se_corta():
     b = next(b for b in rv.findChildren(QPushButton)
              if b.text().startswith("Configurar formato"))
     assert b.minimumWidth() >= b.fontMetrics().horizontalAdvance(b.text()) + 18
+
+
+# ── Reverificación en Windows (ronda visual 3.2.10, segunda vuelta) ─────────
+
+def test_completar_el_panel_dos_veces_no_deja_widgets_borrados():
+    # En Windows el QTimer de 30 ms llegaba antes que la llamada directa
+    # y la segunda reconstruía el panel: «C++ object already deleted».
+    v = _vista()
+    v._completar_panel_tabs()
+    tbl = v.tbl_acu
+    v._completar_panel_tabs()
+    _pump()
+    assert v.tbl_acu is tbl
+    assert tbl.horizontalHeaderItem(3) is not None
+
+
+def test_la_barra_de_exportar_se_desplaza_en_vez_de_aplastarse():
+    from views.reportes_view import ReportesView, _BarraDesplazable
+    win = QMainWindow()
+    rv = ReportesView(PID, autoselect=False)
+    win.setCentralWidget(rv)
+    win.resize(760, 600)
+    win.show()
+    _pump(10)
+    _VIVAS.append(win)
+    sa = rv.findChild(_BarraDesplazable)
+    assert sa is not None
+    # Ningún botón queda más angosto que su texto.
+    from PySide6.QtWidgets import QPushButton
+    for b in sa.widget().findChildren(QPushButton):
+        if b.isVisible():
+            assert b.width() >= max(b.minimumWidth(), b.sizeHint().width()), b.text()
+    assert sa.horizontalScrollBar().maximum() > 0
+    # Los botones de exportar ya no piden 140 px cada uno.
+    assert rv._btn_xlsx.minimumWidth() < 140
+
+
+def test_el_titulo_de_la_vista_previa_elide():
+    from views.reportes_view import ReportesView
+    rv = ReportesView(PID, autoselect=False)
+    _VIVAS.append(rv)
+    lbl = rv._lbl_titulo
+    lbl.resize(60, 20)
+    lbl.setText("Memoria Descriptiva")
+    assert QLabel.text(lbl).endswith("…")
+    assert lbl.toolTip() == "Memoria Descriptiva"
+    assert lbl.sizeHint().width() > 60
+
+
+def test_parcial_se_ve_con_las_columnas_anchas_de_windows():
+    # 1366×768 al 100 %: el árbol queda en ~705 px y en Windows las
+    # columnas numéricas miden más; con DESC_MIN 240 PARCIAL se salía.
+    from views.proyecto_view import _PresupuestoTree
+    from PySide6.QtWidgets import QHeaderView, QTreeWidgetItem
+    t = _PresupuestoTree()
+    t.setHeaderLabels(["Ítem", "Descripción", "Und.", "Cantidad", "P.U.", "Parcial"])
+    hdr = t.header()
+    hdr.setStretchLastSection(False)
+    for c in range(6):
+        hdr.setSectionResizeMode(c, QHeaderView.Stretch if c == 1 else QHeaderView.Interactive)
+    for c, w in {0: 72, 2: 55, 3: 106, 4: 104, 5: 120}.items():
+        t.setColumnWidth(c, w)
+    QTreeWidgetItem(t, ["01", "PARTIDA", "m2", "1", "2", "3"])
+    t.resize(705, 300)
+    t.show()
+    _pump()
+    _VIVAS.append(t)
+    t.ajustar_modo_descripcion()
+    _pump()
+    assert t.horizontalScrollBar().maximum() == 0
