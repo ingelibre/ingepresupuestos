@@ -193,7 +193,9 @@ def test_un_tema_vacio_no_cambia_ni_un_pixel(tmp_path):
     {'columnas': {'presupuesto': [{'campo': 'descripcion'}] * 2}},
     {'columnas': {'insumos': [{'campo': 'parcial'}, {'campo': 'descripcion'}]}},
     {'columnas': {'insumos': [{'campo': 'descripcion', 'ancho': 5000}]}},
-    {'columnas': {'acus': []}}, {'firmas': [{}] * 5}, {'firmas': [{'x': 'y'}]}])
+    {'columnas': {'acus': []}}, {'firmas': [{}] * 5}, {'firmas': [{'x': 'y'}]},
+    {'rotulos': {'Texto inventado': 'x'}}, {'rotulos': {'Und': ''}},
+    {'rotulos': {'Und': 'x' * 61}}, {'idioma': 'español'}, {'idioma': 'es_ES'}])
 def test_esquema_de_tema_rechaza(cambio):
     with pytest.raises(esquema.ErrorEsquema):
         esquema.validar(tema(**cambio))
@@ -458,3 +460,58 @@ def test_los_de_ejemplo(nombre, tmp_path):
     if nombre == 'tema-propuesta':
         t = _texto()
         assert 'Propuesta económica' in t and 'Importe' in t and 'Aceptado por' in t
+
+
+# ── Rótulos e idioma de Excel y Word (PR #78, español de España) ────────────
+
+ESPANA = {'Hoja de Metrados': 'Mediciones', 'Und': 'Ud.', 'Parcial': 'Importe',
+          'Análisis de Costos Unitarios': 'Cuadro de precios descompuestos'}
+
+
+def _textos_excel(buf):
+    import openpyxl
+    wb = openpyxl.load_workbook(buf)
+    return {str(c.value) for ws in wb.worksheets for fila in ws.iter_rows()
+            for c in fila if c.value is not None}
+
+
+def test_sin_tema_los_rotulos_son_los_de_fabrica():
+    assert all(temas.rotulo(PID, t) == t for t in temas.ROTULOS)
+    assert temas.idioma(PID) is None
+
+
+def test_los_rotulos_del_tema_llegan_al_excel(tmp_path):
+    from core import exporter
+    antes = _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Hoja de Metrados' in antes and 'Mediciones' not in antes
+    poner_tema(tmp_path, rotulos=ESPANA)
+    despues = _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Mediciones' in despues and 'Hoja de Metrados' not in despues
+    acus = _textos_excel(exporter.exportar_acus(PID))
+    assert 'Cuadro de precios descompuestos' in acus and 'Importe' in acus
+    assert 'Parcial' not in acus
+
+
+def test_el_idioma_del_tema_llega_al_word(tmp_path):
+    import zipfile
+    from core import word_reports
+    poner_tema(tmp_path, rotulos=ESPANA, idioma='es-ES')
+    archivo = word_reports.generar_word_resumen_ejecutivo(
+        PID, str(tmp_path / 'resumen.docx'))
+    estilos = zipfile.ZipFile(archivo).read('word/styles.xml').decode()
+    assert 'w:val="es-ES"' in estilos and 'es-PE' not in estilos
+    doc = zipfile.ZipFile(archivo).read('word/document.xml').decode()
+    assert '>Importe<' in doc
+
+
+def test_cada_rotulo_del_codigo_esta_en_la_lista():
+    """`rotulo(pid, 'texto')` solo con textos de `temas.ROTULOS`: si no, un
+    tema no podría cambiarlo (el esquema lo rechazaría)."""
+    import ast
+    usados = set()
+    for f in ('core/exporter.py', 'core/word_reports.py'):
+        for n in ast.walk(ast.parse((RAIZ / f).read_text(encoding='utf-8'))):
+            if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'rotulo':
+                assert isinstance(n.args[1], ast.Constant), f
+                usados.add(n.args[1].value)
+    assert usados and usados <= set(temas.ROTULOS), usados - set(temas.ROTULOS)
