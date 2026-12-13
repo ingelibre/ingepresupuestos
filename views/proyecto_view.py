@@ -2193,7 +2193,7 @@ class ProyectoView(QWidget):
         # Sub-partidas en el panel ACU: de dónde se abrió la que se está
         # viendo, {fila: id} de las líneas, {fila: id} de su desglose y
         # cuáles están desplegadas.
-        self._acu_volver_a: int | None = None
+        self._acu_volver_a: list[int] = []
         self._acu_subs: dict[int, int] = {}
         self._acu_hojas_sub: dict[int, int] = {}
         self._acu_subs_abiertas: set[int] = set()
@@ -6545,7 +6545,7 @@ class ProyectoView(QWidget):
     def _acu_en_blanco(self):
         """Panel ACU como al abrir el presupuesto: sin partida."""
         self._partida_actual_id = None
-        self._acu_volver_a = None
+        self._acu_volver_a = []
         self._btn_volver_sub.hide()
         self._acu_subs, self._acu_hojas_sub = {}, {}
         self.tbl_acu.setRowCount(0)
@@ -6581,7 +6581,7 @@ class ProyectoView(QWidget):
         # metrado ni planilla; «‹» vuelve a la partida desde la que se abrió.
         es_sub = bool(partida['es_subanalisis'])
         if not es_sub:
-            self._acu_volver_a = None
+            self._acu_volver_a = []
         self._btn_volver_sub.setVisible(es_sub and bool(self._acu_volver_a))
         self._acu_subs, self._acu_hojas_sub = {}, {}
 
@@ -8326,7 +8326,7 @@ class ProyectoView(QWidget):
             else:
                 self.cargar_insumos(None)
         elif idx == 2 and self._partida_actual_id:  # Metrados
-            if self._acu_volver_a:      # una sub-partida no lleva planilla
+            while self._acu_volver_a:  # volver hasta la partida de presupuesto
                 self._volver_de_subpartida()
             self._cargar_metrados_auto(self._partida_actual_id)
         elif idx == 4:  # Resumen
@@ -9665,14 +9665,15 @@ class ProyectoView(QWidget):
         if self._spec_modificada and self._partida_actual_id:
             self._guardar_spec()
         if self._partida_actual_id != sub_id:
-            self._acu_volver_a = self._partida_actual_id
+            if self._partida_actual_id is not None:
+                self._acu_volver_a.append(self._partida_actual_id)
         self.cargar_acu(sub_id)
 
     def _volver_de_subpartida(self):
         if self._spec_modificada and self._partida_actual_id:
             self._guardar_spec()
         if self._acu_volver_a:
-            self.cargar_acu(self._acu_volver_a)
+            self.cargar_acu(self._acu_volver_a.pop())
 
     def _editar_ficha_subpartida(self, sub_id: int):
         if not self._require_editable(N_("editar insumos")):
@@ -10019,7 +10020,7 @@ class ProyectoView(QWidget):
                 try:
                     entro = enlazar_copia(conn, self._partida_actual_id,
                                           it['sub_partida_id'], it['cantidad'] or 0,
-                                          partida['proyecto_id'])
+                                          partida['proyecto_id'], recurso_id=it['recurso_id'])
                 except ValueError:
                     entro = False
                 if not entro:
@@ -10053,7 +10054,7 @@ class ProyectoView(QWidget):
         self.cargar_insumos()
         if sin_pegar:
             QMessageBox.information(self, tr("Pegar"), tr(
-                "Una sub-partida no puede contener otra sub-partida."))
+                "No se pudo pegar alguna sub-partida: enlace cíclico o referencia no válida."))
 
     def _actualizar_lbl_clipboard(self):
         """Avisa en la barra de estado, como al copiar partidas. Antes era un

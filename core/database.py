@@ -355,16 +355,26 @@ _VISTAS_SUBPARTIDAS = (
      "SELECT * FROM partidas WHERE COALESCE(es_subanalisis, 0) = 0"),
     # `cantidad` es la EFECTIVA, con el desperdicio del insumo (issue #59).
     ('acu_hojas',
-     "SELECT id, partida_id, recurso_id, cuadrilla,"
-     "       " + SQL_CANT_EFECTIVA.format(a='') + " AS cantidad, precio, orden,"
-     "       1.0 AS factor, partida_id AS origen_id, 0 AS linea_sub"
-     "  FROM acu_items WHERE sub_partida_id IS NULL"
-     " UNION ALL "
-     "SELECT h.id, ai.partida_id, h.recurso_id, h.cuadrilla,"
-     "       " + SQL_CANT_EFECTIVA.format(a='h.') + " * ai.cantidad, h.precio, h.orden,"
-     "       ai.cantidad, ai.sub_partida_id, ai.id"
-     "  FROM acu_items ai JOIN acu_items h ON h.partida_id = ai.sub_partida_id"
-     " WHERE ai.sub_partida_id IS NOT NULL"),
+     """WITH RECURSIVE expansion(id, partida_id, recurso_id, cuadrilla,
+                              cantidad, precio, orden, factor, origen_id,
+                              linea_sub, sub_partida_id, camino) AS (
+         SELECT ai.id, ai.partida_id, ai.recurso_id, ai.cuadrilla,
+                ai.cantidad * (1 + COALESCE(ai.desperdicio,0)/100.0),
+                ai.precio, ai.orden, 1.0, ai.partida_id, 0,
+                ai.sub_partida_id, ',' || ai.partida_id || ','
+         FROM acu_items ai
+         UNION ALL
+         SELECT h.id, e.partida_id, h.recurso_id, h.cuadrilla,
+                h.cantidad * (1 + COALESCE(h.desperdicio,0)/100.0) * e.cantidad,
+                h.precio, h.orden, e.cantidad, h.partida_id,
+                CASE WHEN e.linea_sub=0 THEN e.id ELSE e.linea_sub END,
+                h.sub_partida_id, e.camino || h.partida_id || ','
+         FROM expansion e JOIN acu_items h ON h.partida_id=e.sub_partida_id
+         WHERE INSTR(e.camino, ',' || h.partida_id || ',')=0
+       )
+       SELECT id, partida_id, recurso_id, cuadrilla, cantidad, precio,
+              orden, factor, origen_id, linea_sub
+       FROM expansion WHERE sub_partida_id IS NULL"""),
 )
 
 
@@ -1509,14 +1519,34 @@ _BASES_OVERHEAD = (
 def base_overhead(unidad) -> str:
     """Sobre qué subtotal del ACU se aplica un insumo con unidad «porcentaje».
 
-    Devuelve 'MO', 'MAT' o 'EQ'. Lo que no reconoce cae en 'MO', que es la
+    Devuelve 'MO', 'MAT', 'EQ' o 'CI' (suma de componentes no porcentuales). Lo que no reconoce cae en 'MO', que es la
     conducta histórica: cambiarla movería números de proyectos existentes.
     """
     u = (unidad or '').lower()
+    if u.strip() == '%ci':
+        return 'CI'
+    if u.strip() == '%ci_bruto':
+        return 'CI_BRUTO'
+    if u.strip() in ('%prev','%ci_prev'):
+        return 'PREV'
     for marca, base in _BASES_OVERHEAD:
         if marca in u:
             return base
     return 'MO'
+
+
+def importe_base_overhead(unidad, subtotales, base_directa=None, base_bruta=None) -> float:
+    """%ci se aplica a los componentes no porcentuales del propio ACU.
+
+    No modifica la semántica histórica de %cd ni %pu. El subtotal directo
+    se captura antes de incorporar porcentajes, evitando autoinclusión.
+    """
+    base = base_overhead(unidad)
+    if base == 'CI_BRUTO' and base_bruta is not None:
+        return base_bruta
+    if base in ('CI','CI_BRUTO'):
+        return sum(subtotales.values()) if base_directa is None else base_directa
+    return subtotales.get(base, 0.0)
 
 
 def es_herramienta_pct(tipo, unidad) -> bool:
@@ -1527,25 +1557,64 @@ def es_herramienta_pct(tipo, unidad) -> bool:
     return u.startswith('%') and tipo != 'MO' and base_overhead(u) == 'MO'
 
 
+def porcentajes_encadenados(items, base_bruta):
+    """Calcula los porcentajes BC3 sobre las líneas anteriores de origen.
+    El id conserva la secuencia de inserción; una lista sin ids conserva
+    su orden (importación). Los subtotales tradicionales no cambian.
+    Recibe los parciales normales calculados, devuelve las bases/parciales
+    en las mismas filas. La tabla puede mostrarse agrupada sin cambiar el PU.
+    """
+    base_tipo = {'MO': 0.0, 'MAT': 0.0, 'EQ': 0.0, 'SC': 0.0}
+    for it in items:
+        if not (it['unidad'] or '').startswith('%'):
+            tipo = it['tipo'] if it['tipo'] in base_tipo else 'MAT'
+            base_tipo[tipo] += it['parcial']
+    base_directa = sum(base_tipo.values())
+    secuencia = sorted(items, key=lambda it: it['id']) if all(it.get('id') is not None for it in items) else items
+    acumulado = 0.0
+    for it in secuencia:
+        if (it['unidad'] or '').startswith('%'):
+            base = (acumulado if base_overhead(it['unidad']) == 'PREV' else
+                    importe_base_overhead(it['unidad'],base_tipo,base_directa,base_bruta))
+            it['parcial'] = _rn((it['cantidad'] or 0) / 100 * base, _DECIMALES_PPTO)
+            it['precio'] = base
+        acumulado += it['parcial']
+    return _rn(acumulado,_DECIMALES_PPTO)
+
+
 def _pu_desde_items(items) -> float:
     """Suma el costo unitario a partir de filas (cantidad, precio, unidad, tipo
     y, si viene, desperdicio) del ACU. Mismas reglas que la app: parciales
     redondeados a decimales de montos, con la cantidad efectiva (issue #59);
     overhead %MO/%MAT al final sobre el subtotal de su tipo, ya con
     desperdicio."""
+    items = [dict(i) for i in items]
+    if any(base_overhead(i['unidad'])=='PREV' for i in items):
+        base_bruta = 0.0
+        for it in items:
+            if (it['unidad'] or '').startswith('%'):
+                it['parcial'] = 0.0
+            else:
+                bruto = cantidad_efectiva(it['cantidad'], _desp_item(it), _tipo_item(it)) * (it['precio'] or 0)
+                base_bruta += bruto
+                it['parcial'] = _rn(bruto,_DECIMALES_PPTO)
+        return porcentajes_encadenados(items,base_bruta)
     totales_tipo = {'MO': 0.0, 'MAT': 0.0, 'EQ': 0.0, 'SC': 0.0}
     pct_pending = []
+    base_bruta = 0.0
     for it in items:
         if (it['unidad'] or '').startswith('%'):
             pct_pending.append(it)
         else:
-            parcial = _rn(cantidad_efectiva(it['cantidad'], _desp_item(it), _tipo_item(it))
-                          * (it['precio'] or 0), _DECIMALES_PPTO)
+            bruto = cantidad_efectiva(it['cantidad'], _desp_item(it), _tipo_item(it)) * (it['precio'] or 0)
+            base_bruta += bruto
+            parcial = _rn(bruto, _DECIMALES_PPTO)
             tipo = it['tipo'] if it['tipo'] in totales_tipo else 'MAT'
             totales_tipo[tipo] += parcial
     cu = sum(totales_tipo.values())
+    base_directa = cu
     for it in pct_pending:
-        base = totales_tipo.get(base_overhead(it['unidad']), 0)
+        base = importe_base_overhead(it['unidad'], totales_tipo, base_directa, base_bruta)
         cu += _rn((it['cantidad'] or 0) / 100 * base, _DECIMALES_PPTO)
     return _rn(cu, _DECIMALES_PPTO)
 
@@ -1560,7 +1629,7 @@ def _recalcular_pu(conn, part_id: int, _vistos: frozenset = frozenset()) -> floa
     para que los llamadores no tengan que saber que existe. `_vistos` corta
     un ciclo que se hubiera colado por un archivo ajeno."""
     items = conn.execute(
-        """SELECT ai.cantidad, ai.desperdicio, COALESCE(ai.precio, r.precio, 0) as precio,
+        """SELECT ai.id, ai.cantidad, ai.desperdicio, COALESCE(ai.precio, r.precio, 0) as precio,
                   r.unidad, r.tipo
            FROM acu_items ai JOIN recursos r ON r.id=ai.recurso_id WHERE ai.partida_id=?""",
         (part_id,)
@@ -1595,7 +1664,7 @@ def partidas_pu_inconsistente(conn, pid: int) -> list[dict]:
     ``[{'partida_id', 'item', 'descripcion', 'pu_guardado', 'pu_acu'}, ...]``
     ordenado por ítem."""
     rows = conn.execute(
-        """SELECT ai.partida_id, ai.cantidad, ai.desperdicio,
+        """SELECT ai.id, ai.partida_id, ai.cantidad, ai.desperdicio,
                   COALESCE(ai.precio, r.precio, 0) AS precio, r.unidad, r.tipo,
                   p.item, p.descripcion, p.precio_unitario,
                   p.es_subanalisis, ai.sub_partida_id
@@ -1612,15 +1681,23 @@ def partidas_pu_inconsistente(conn, pid: int) -> list[dict]:
         grupos.setdefault(x['partida_id'], []).append(x)
         meta[x['partida_id']] = x
     out = []
-    cu_sub: dict[int, float] = {}   # costo real de cada sub-partida
-    for part_id, items in grupos.items():
-        if any(x['sub_partida_id'] for x in items):
-            # El precio de la línea es derivado: manda el costo del hijo.
-            items = [dict(x, precio=cu_sub.get(x['sub_partida_id'], x['precio']))
-                     for x in items]
-        cu = _pu_desde_items(items)
-        if meta[part_id]['es_subanalisis']:
-            cu_sub[part_id] = cu
+    cu_sub: dict[int, float] = {}
+    def calcular(part_id, camino=frozenset()):
+        if part_id in cu_sub:
+            return cu_sub[part_id]
+        items = grupos[part_id]
+        nuevos = []
+        for x in items:
+            sid = x['sub_partida_id']
+            if sid in grupos and sid not in camino and sid != part_id:
+                nuevos.append(dict(x, precio=calcular(sid, camino | {part_id})))
+            else:
+                nuevos.append(x)
+        cu = _pu_desde_items(nuevos)
+        cu_sub[part_id] = cu
+        return cu
+    for part_id in grupos:
+        cu = calcular(part_id)
         guardado = meta[part_id]['precio_unitario'] or 0
         # Tolerancia 0.02: PowerCost/Delphin/S10 suman parciales sin redondear
         # cada uno — ±1-2 céntimos de PU es criterio de redondeo entre
@@ -1730,6 +1807,7 @@ def get_acu_items(conn, part_id: int) -> list[dict]:
     result = [dict(i) for i in items]
     totales_tipo = {'MO': 0.0, 'MAT': 0.0, 'EQ': 0.0, 'SC': 0.0}
     pct_pending = []
+    base_bruta = 0.0
 
     for it in result:
         # `cantidad_neta` = la tecleada (la que se edita); `cantidad` = la
@@ -1743,13 +1821,24 @@ def get_acu_items(conn, part_id: int) -> list[dict]:
             it['cantidad_neta'] = cantidad_acu(it['cantidad'], it['tipo'])
             it['cantidad'] = cantidad_efectiva(it['cantidad'], it['desperdicio'],
                                                it['tipo'])
-            parcial = _rn(it['cantidad'] * (it['precio'] or 0), _DECIMALES_PPTO)
+            bruto = it['cantidad'] * (it['precio'] or 0)
+            base_bruta += bruto
+            parcial = _rn(bruto, _DECIMALES_PPTO)
             it['parcial'] = parcial
             tipo = it['tipo'] if it['tipo'] in totales_tipo else 'MAT'
             totales_tipo[tipo] += parcial
 
+    if any(base_overhead(i['unidad'])=='PREV' for i in pct_pending):
+        porcentajes_encadenados(result,base_bruta)
+        for it in pct_pending:
+            tipo = it['tipo'] if it['tipo'] in totales_tipo else 'EQ'
+            totales_tipo[tipo] += it['parcial']
+        return result,totales_tipo
+    base_directa = sum(totales_tipo.values())
+    # Mantener CI fuera de las bases de los demás porcentajes.
+    pct_pending.sort(key=lambda it: base_overhead(it['unidad']) in ('CI','CI_BRUTO'))
     for it in pct_pending:
-        base = totales_tipo.get(base_overhead(it['unidad']), 0)
+        base = importe_base_overhead(it['unidad'], totales_tipo, base_directa, base_bruta)
         it['parcial'] = _rn((it['cantidad'] or 0) / 100 * base, _DECIMALES_PPTO)
         it['precio'] = _rn(base, _DECIMALES_PPTO)
         tipo = it['tipo'] if it['tipo'] in totales_tipo else 'EQ'
@@ -1758,7 +1847,7 @@ def get_acu_items(conn, part_id: int) -> list[dict]:
     return result, totales_tipo
 
 
-def get_acu_hojas(conn, part_id: int, _cache: dict | None = None) -> list[dict]:
+def get_acu_hojas(conn, part_id: int, _cache: dict | None = None, _camino=frozenset()) -> list[dict]:
     """El ACU con las sub-partidas abiertas en sus insumos (issue #23): lo que
     de verdad se compra y se contrata. Sin sub-partidas es exactamente
     `get_acu_items`.
@@ -1774,11 +1863,11 @@ def get_acu_hojas(conn, part_id: int, _cache: dict | None = None) -> list[dict]:
     out = []
     for it in items:
         sid = it['sub_partida_id']
-        if not sid or sid == part_id:
+        if not sid or sid == part_id or sid in _camino:
             out.append(it)
             continue
         if sid not in _cache:
-            _cache[sid] = get_acu_items(conn, sid)[0]
+            _cache[sid] = get_acu_hojas(conn, sid, _cache, _camino | {part_id})
         hojas = _cache[sid]
         suma = sum(h['parcial'] or 0 for h in hojas)
         if suma <= 0:
@@ -1992,7 +2081,7 @@ def acu_de_pool(conn, origen: str, ref_id: int) -> dict | None:
             return None
         items = conn.execute(
             "SELECT recurso_id, cuadrilla, cantidad, precio, desperdicio "
-            "FROM biblioteca_acu_items WHERE cu_id=?", (ref_id,)).fetchall()
+            "FROM biblioteca_acu_items WHERE cu_id=? ORDER BY id", (ref_id,)).fetchall()
         return {'rendimiento': cu['rendimiento'],
                 'costo_unitario': cu['costo_unitario'],
                 'items': [dict(i) for i in items]}
@@ -2003,7 +2092,7 @@ def acu_de_pool(conn, origen: str, ref_id: int) -> dict | None:
         return None
     items = conn.execute(
         "SELECT recurso_id, cuadrilla, cantidad, precio, sub_partida_id, desperdicio "
-        "FROM acu_items WHERE partida_id=?", (ref_id,)).fetchall()
+        "FROM acu_items WHERE partida_id=? ORDER BY id", (ref_id,)).fetchall()
     return {'rendimiento': p['rendimiento'],
             'costo_unitario': p['precio_unitario'],
             'items': [dict(i) for i in items]}
@@ -2034,7 +2123,8 @@ def copiar_items_acu(conn, partida_id: int, items, *, proyecto_id: int,
             from core.subpartidas import enlazar_copia
             if enlazar_copia(conn, partida_id, it['sub_partida_id'],
                              it.get('cantidad') or 0, proyecto_id,
-                             solo_estructura=solo_estructura):
+                             solo_estructura=solo_estructura, recurso_id=rid,
+                             orden=it.get('orden')):
                 n += 1
             continue
         precio = precio_recurso_en_proyecto(conn, proyecto_id, rid)

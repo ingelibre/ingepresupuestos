@@ -15,9 +15,9 @@ fuera). La línea que la usa es un `acu_items` con `sub_partida_id`.
 hacen JOIN con `recursos` pierde la línea, la suma del ACU sale bien aunque
 quien la lea no sepa de sub-partidas, y no hay que reconstruir la tabla.
 
-Reglas (decididas por Marco, nov 2026): la base de %MO/%MT del padre no
-incluye lo que hay dentro de la sub-partida, que entra como bloque; y hay un
-solo nivel: una sub-partida no contiene otra.
+La base de porcentajes del padre utiliza el tipo de la línea que lo enlaza,
+no los recursos abiertos del hijo. Los enlaces forman un grafo acíclico del
+mismo proyecto. Los enlaces manuales usan SC; el BC3 conserva el tipo de origen.
 """
 from utils.i18n import tr
 
@@ -115,9 +115,6 @@ def _crear_con_items(conn, proyecto_id, descripcion, unidad, rendimiento, items,
                      solo_estructura=False) -> int:
     from core.database import _recalcular_pu, copiar_items_acu
     items = [dict(i) for i in items]
-    if any(i.get('sub_partida_id') for i in items):
-        raise ValueError(tr("Ese análisis ya usa una sub-partida, y una sub-partida "
-                            "no puede contener otra."))
     if (unidad or '').strip().startswith('%'):
         raise ValueError(tr("La unidad de una sub-partida no puede ser un porcentaje."))
     sid = crear(conn, proyecto_id,
@@ -139,7 +136,7 @@ def crear_desde_partida(conn, proyecto_id, part_id) -> int:
         "       ai.desperdicio,"
         "       COALESCE(ai.precio, r.precio) AS precio FROM acu_items ai"
         " JOIN recursos r ON r.id = ai.recurso_id WHERE ai.partida_id=?"
-        " ORDER BY ai.orden IS NULL, ai.orden, ai.id", (part_id,)).fetchall()
+        " ORDER BY ai.id", (part_id,)).fetchall()
     return _crear_con_items(conn, proyecto_id, p['descripcion'], p['unidad'],
                             p['rendimiento'], items)
 
@@ -164,16 +161,22 @@ def validar_enlace(conn, part_id, sub_id):
         raise ValueError(tr("Elija una sub-partida del proyecto."))
     if part_id == sub_id:
         raise ValueError(tr("Una sub-partida no puede usarse a sí misma."))
-    if padre['es_subanalisis']:
-        raise ValueError(tr("Una sub-partida no puede contener otra sub-partida."))
     if padre['proyecto_id'] != sub['proyecto_id']:
         raise ValueError(tr("La sub-partida es de otro proyecto."))
-    if contiene_subpartidas(conn, sub_id):
-        raise ValueError(tr("Ese análisis ya usa una sub-partida, y una sub-partida "
-                            "no puede contener otra."))
+    # UNION (no UNION ALL): también termina si un archivo antiguo trae
+    # un ciclo. Rechazar cualquier enlace que cree un ciclo.
+    ciclo = conn.execute(
+        """WITH RECURSIVE hijos(id) AS (
+             SELECT ?
+             UNION
+             SELECT ai.sub_partida_id FROM acu_items ai JOIN hijos h
+             ON h.id=ai.partida_id WHERE ai.sub_partida_id IS NOT NULL
+           ) SELECT 1 FROM hijos WHERE id=?""", (sub_id, part_id)).fetchone()
+    if ciclo:
+        raise ValueError(tr("El enlace produciría un ciclo entre sub-partidas."))
 
 
-def enlazar(conn, part_id, sub_id, cantidad=1.0, orden=None) -> int:
+def enlazar(conn, part_id, sub_id, cantidad=1.0, orden=None, *, recurso_id=None) -> int:
     """Agrega la sub-partida como línea del ACU. No recalcula el PU."""
     validar_enlace(conn, part_id, sub_id)
     pu = conn.execute("SELECT precio_unitario FROM partidas WHERE id=?",
@@ -181,12 +184,14 @@ def enlazar(conn, part_id, sub_id, cantidad=1.0, orden=None) -> int:
     return conn.execute(
         "INSERT INTO acu_items (partida_id, recurso_id, cuadrilla, cantidad,"
         " precio, orden, sub_partida_id) VALUES (?,?,0,?,?,?,?)",
-        (part_id, recurso_subpartida(conn), cantidad, pu, orden, sub_id)).lastrowid
+        (part_id, recurso_id if recurso_id is not None else recurso_subpartida(conn),
+         cantidad, pu, orden, sub_id)).lastrowid
 
 
 def _firma(items) -> list:
     from core.database import _desp_item
-    return sorted((i['recurso_id'], round(i['cantidad'] or 0, 6),
+    return sorted((i['recurso_id'], dict(i).get('sub_partida_id') or 0,
+                   round(i['cantidad'] or 0, 6),
                    round(_desp_item(i), 6)) for i in items)
 
 
@@ -195,37 +200,43 @@ def _gemela(conn, proyecto_id, descripcion, unidad, items):
     (los precios los pone el proyecto). None si no hay."""
     firma = _firma(items)
     for sid in _buscar(conn, proyecto_id, descripcion, unidad):
-        if _firma(conn.execute("SELECT recurso_id, cantidad, desperdicio FROM acu_items"
+        if _firma(conn.execute("SELECT recurso_id, cantidad, desperdicio, sub_partida_id FROM acu_items"
                                " WHERE partida_id=?", (sid,)).fetchall()) == firma:
             return sid
     return None
 
 
-def traer(conn, sub_id, proyecto_id, solo_estructura=False):
+def traer(conn, sub_id, proyecto_id, solo_estructura=False, _camino=frozenset()):
     """Id de la sub-partida DENTRO de `proyecto_id`: la misma si ya es suya,
     su gemela si la hay, o una copia. None si el origen no existe."""
+    if sub_id in _camino:
+        raise ValueError(tr("El análisis de origen contiene un ciclo entre sub-partidas."))
     s = conn.execute("SELECT * FROM partidas WHERE id=?", (sub_id,)).fetchone()
-    if not s:
+    if not s or not s['es_subanalisis']:
         return None
     if s['proyecto_id'] == proyecto_id:
         return sub_id
-    items = conn.execute("SELECT * FROM acu_items WHERE partida_id=?",
-                         (sub_id,)).fetchall()
+    items = [dict(i) for i in conn.execute("SELECT * FROM acu_items WHERE partida_id=? ORDER BY id",
+                         (sub_id,)).fetchall()]
+    for i in items:
+        if i.get('sub_partida_id'):
+            hijo = traer(conn, i['sub_partida_id'], proyecto_id, solo_estructura,
+                         _camino | {sub_id})
+            if hijo is None:
+                raise ValueError(tr("Falta una sub-partida del análisis de origen."))
+            i['sub_partida_id'] = hijo
     return (_gemela(conn, proyecto_id, s['descripcion'], s['unidad'], items)
             or _crear_con_items(conn, proyecto_id, s['descripcion'], s['unidad'],
                                 s['rendimiento'], items, solo_estructura))
 
 
 def enlazar_copia(conn, part_id, sub_id, cantidad, proyecto_id,
-                  solo_estructura=False, orden=None) -> bool:
-    """Para copiar ACU entre partidas o proyectos. False si no puede entrar
-    (p. ej. pegar una sub-partida dentro de otra)."""
-    if es_subpartida(conn, part_id):
-        return False
+                  solo_estructura=False, orden=None, recurso_id=None) -> bool:
+    """Copia un enlace, incluyendo su árbol de auxiliares cuando sea necesario."""
     sid = traer(conn, sub_id, proyecto_id, solo_estructura)
     if sid is None:
         return False
-    enlazar(conn, part_id, sid, cantidad, orden)
+    enlazar(conn, part_id, sid, cantidad, orden, recurso_id=recurso_id)
     return True
 
 
@@ -292,9 +303,17 @@ def usadas_en(conn, part_ids) -> list:
     """Las sub-partidas (filas de `partidas`) que usan esas partidas, para
     imprimir su análisis después de los del presupuesto."""
     ids = set(part_ids)
-    sub_ids = {r[1] for r in conn.execute(
-        "SELECT partida_id, sub_partida_id FROM acu_items"
-        " WHERE sub_partida_id IS NOT NULL") if r[0] in ids}
+    grafo = {}
+    for r in conn.execute("SELECT partida_id, sub_partida_id FROM acu_items "
+                          "WHERE sub_partida_id IS NOT NULL"):
+        grafo.setdefault(r[0], set()).add(r[1])
+    sub_ids = set()
+    pendientes = list(ids)
+    while pendientes:
+        for sid in grafo.get(pendientes.pop(), ()):
+            if sid not in sub_ids:
+                sub_ids.add(sid)
+                pendientes.append(sid)
     filas = [conn.execute("SELECT * FROM partidas WHERE id=?", (i,)).fetchone()
              for i in sub_ids]
     return sorted((f for f in filas if f), key=lambda f: (f['item'], f['id']))

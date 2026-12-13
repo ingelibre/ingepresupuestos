@@ -46,8 +46,9 @@ Decisiones (ver también CLAUDE.md, «Importador BC3»):
   exprese y se CONGELA: una línea con unidad = divisa («€»), precio 1 y
   cantidad = importe. Reproduce el precio del fichero al céntimo, pero no
   se recalcula si luego cambian los insumos.
-- **Auxiliares anidados:** la app no tiene sub-análisis (CLAUDE.md,
-  «Trabajo futuro»), así que se aplanan como en PowerCost y Delphin.
+- **Auxiliares:** se guardan sus análisis propios. Se enlazan los usos SC
+  compatibles con el modelo de un nivel; los usos de otras naturalezas y
+  los anidados mantienen su precio calculado y se notifican.
 - **Mano de obra:** cantidad DIRECTA (cuadrilla 0) y rendimiento de la
   partida vacío (0 = «no aplica»): el BC3 no tiene cuadrillas ni
   producción diaria, y con cuadrilla 0 la app no re-deriva la cantidad
@@ -222,6 +223,8 @@ def leer_bc3(ruta: str) -> dict:
         'programa': '', 'divisa': '', 'tipo_info': '',
         'k': {'ci': 0.0, 'gg': 0.0, 'bi': 0.0, 'baja': 0.0, 'iva': 0.0},
         'conceptos': {}, 'descomp': {}, 'textos': {}, 'mediciones': [],
+        'decimales_medicion': 2, 'decimales_linea_medicion': 2,
+        'rendimientos_vacios_exportador': 0,
         'raiz': None, 'capitulos': set(), 'alias': {},
     }
     conceptos = bc3['conceptos']
@@ -254,6 +257,23 @@ def leer_bc3(ruta: str) -> dict:
                     if subs and re.fullmatch(r'[A-Za-z]{3}', subs[-1]):
                         bc3['divisa'] = subs[-1].upper()
                         break
+            # DS y DSP: el campo completo de 2007+ conserva dos
+            # posiciones reservadas. En archivos antiguos, DS del
+            # campo de compatibilidad; no se presupone el diseño moderno.
+            def decimales(subs, i, defecto):
+                if i < len(subs) and re.fullmatch(r'[0-6]', subs[i]):
+                    return int(subs[i])
+                return defecto
+            corto = _sub(f[0]) if f else []
+            largo = _sub(f[2]) if len(f)>2 else []
+            ds = decimales(corto, 2, 2)
+            if len(largo) >= 15 and re.fullmatch(r'[A-Za-z]{3}', largo[14]):
+                ds = decimales(largo, 11, ds)
+                dsp = decimales(largo, 12, 2)
+            else:
+                dsp = 2
+            bc3['decimales_medicion'] = ds
+            bc3['decimales_linea_medicion'] = dsp
             if len(f) > 1:
                 pct = _sub(f[1]) + [''] * 5
                 for i, k in enumerate(('ci', 'gg', 'bi', 'baja', 'iva')):
@@ -278,6 +298,7 @@ def leer_bc3(ruta: str) -> dict:
                 'precio': _num(precios[0]) if precios and precios[0] else 0.0,
                 'fecha': fechas[0] if fechas else '',
                 'tipo': tipo,
+                'tipo_original': tipo_txt,
             }
             if cod_crudo.endswith('##'):
                 bc3['raiz'] = cod
@@ -305,6 +326,13 @@ def leer_bc3(ruta: str) -> dict:
                     continue
                 fac = _num(subs[i + 1], 1.0) if i + 1 < len(subs) and subs[i + 1] else 1.0
                 ren = _num(subs[i + 2], 1.0) if i + 2 < len(subs) and subs[i + 2] else 1.0
+                # FIEBDC establece 1 por defecto. Esta exportación concreta
+                # de Menfis 10.1 omite ceros; conservar la excepción acotada.
+                if (i + 2 < len(subs) and not subs[i + 2]
+                        and re.match(r'^menfis\s+10\.1\.', bc3['programa'], re.I)
+                        and bc3['version'].startswith('FIEBDC-3/2016')):
+                    ren = 0.0
+                    bc3['rendimientos_vacios_exportador'] += 1
                 pcts = []
                 if paso == 4 and i + 3 < len(subs) and subs[i + 3]:
                     pcts = [_cod(x) for x in subs[i + 3].split(';') if x.strip()]
@@ -409,11 +437,46 @@ class _Calculo:
         self.caps = bc3['capitulos']
         self._precio: dict[str, float] = {}
         self._pila: set[str] = set()
+        # Algunos exportadores identifican porcentajes por su tipo y lista
+        # explícita, sin utilizar % o & en el código (SISPRE: CI).
+        self._porcentajes_explicitos = {
+            p for lineas in self.d.values() for _, _, _, refs in lineas
+            for p in refs
+        }
+        self._sispre = bool(re.match(r"^SISPRE(?:\s|$)",
+                                      bc3.get('programa', ''), re.I))
+        self.factores_cero_normalizados = set()
         div = bc3['divisa'] or 'EUR'
         self.unidad_dinero = _SIMBOLO_DIVISA.get(div, div)
 
+    def porcentaje(self, cod: str) -> bool:
+        con = self.c.get(cod, {})
+        return (es_porcentaje(cod) or
+                (cod in self._porcentajes_explicitos
+                 and con.get('tipo_original') == '%'
+                 and (con.get('unidad') or '').strip() == '%'))
+
+    def cantidad_linea(self, padre: str, hijo: str, fac: float, ren: float) -> float:
+        # Convención observada en descompuestos SISPRE, contrastada con
+        # los precios y mediciones oficiales del expediente de Sakana.
+        # NO afecta al árbol de capítulos ni a otros exportadores.
+        if self._sispre and padre not in self.caps and fac == 0:
+            self.factores_cero_normalizados.add((padre, hijo))
+            fac = 1.0
+        return fac * ren
     def es_descompuesto(self, cod: str) -> bool:
         return cod not in self.caps and bool(self.d.get(cod))
+
+    def descomposicion_sin_rendimientos(self, cod: str) -> bool:
+        """Precio declarado con un desglose exclusivamente de rendimientos 0.
+
+        Un precio no nulo no puede justificarse con esos datos. Se conserva
+        como precio sin descomposición utilizable, nunca se inventan los
+        rendimientos. No afecta a un análisis con alguna línea efectiva.
+        """
+        lineas = self.d.get(cod) or []
+        return (self.es_descompuesto(cod) and self.precio_archivo(cod) != 0
+                and all(ren == 0 for _, _, ren, _ in lineas))
 
     def precio_archivo(self, cod: str) -> float:
         return float(self.c.get(cod, {}).get('precio') or 0)
@@ -435,8 +498,8 @@ class _Calculo:
         explicitos = any(p for *_, p in lineas)
         out: list[tuple[str, float, float, bool]] = []
         for hijo, fac, ren, _p in lineas:
-            cant = fac * ren
-            if es_porcentaje(hijo):
+            cant = self.cantidad_linea(cod, hijo, fac, ren)
+            if self.porcentaje(hijo):
                 base = sum(out[i][2] for i in self._cubiertas(
                     hijo, lineas, out, explicitos))
                 out.append((hijo, cant, _rn(base * cant, 2), True))
@@ -455,6 +518,8 @@ class _Calculo:
         return [i for i, x in enumerate(previas) if x[0].startswith(mask)]
 
     def precio_calculado(self, cod: str) -> float:
+        if self.descomposicion_sin_rendimientos(cod):
+            return self.precio_archivo(cod)
         if cod in self._precio:
             return self._precio[cod]
         if cod in self._pila:                       # ciclo: cortar
@@ -479,6 +544,13 @@ class _Calculo:
         (`codigo` BC3, `descripcion`, `tipo`, `unidad`, `precio`,
         `cantidad`, `cuadrilla`). El `codigo` es el BC3: quien guarda le
         asigna el de la app."""
+        if self.descomposicion_sin_rendimientos(cod):
+            con = self.c[cod]
+            return [{'codigo_bc3': cod, 'descripcion':
+                     f"Precio declarado sin desglose utilizable: {con['resumen']}",
+                     'tipo': 'SC', 'unidad': _unidad_insumo(con.get('unidad')),
+                     'precio': self.precio_archivo(cod), 'cantidad': 1.0,
+                     'cuadrilla': 0.0, 'precio_declarado': True}]
         lineas = self.d.get(cod) or []
         imps = self.importes(cod)
         tipos = [None if e else self.tipo_de(h) for h, _c, _i, e in imps]
@@ -506,9 +578,21 @@ class _Calculo:
                 todos_t = {i for i in range(len(imps)) if tipos[i] == t}
                 if todos_t == idx_cub:
                     unidad_app = {'MO': '%mo', 'MAT': '%mt', 'EQ': '%eq'}[t]
+            # Una máscara que cubre todas las líneas anteriores puede
+            # mantenerse dinámica incluso con otros porcentajes o líneas
+            # ordinarias posteriores. No ampliar una máscara parcial.
+            es_ci = (hijo.upper() in ('CI','%CI') or
+                     bool(re.match(r"^(?:costes?|costos?|c\.)\s+indirectos\b",desc,re.I)))
+            if not unidad_app and k>0 and idx_cub == set(range(k)):
+                normales = {i for i,t in enumerate(tipos) if t is not None}
+                if es_ci and idx_cub == normales:
+                    unidad_app = '%ci'
+                else:
+                    unidad_app = '%ci_prev' if es_ci else '%prev'
             if unidad_app:
                 items.append({
-                    'codigo_bc3': hijo, 'descripcion': desc, 'tipo': 'EQ',
+                    'codigo_bc3': hijo, 'descripcion': desc,
+                    'tipo': 'SC' if unidad_app in ('%ci','%ci_prev','%prev') else 'EQ',
                     'unidad': unidad_app, 'precio': 0.0,
                     'cantidad': cant * 100, 'cuadrilla': 0.0,
                 })
@@ -676,7 +760,7 @@ def evaluar_expresion(expr: str, variables: dict) -> float:
     return v
 
 
-def filas_medicion(lineas: list[list[str]]) -> list[dict]:
+def filas_medicion(lineas: list[list[str]], *, factor_numerico=False, decimales=_DSP, decimales_dimensiones=None) -> list[dict]:
     """Líneas de un ~M → filas de `metrados_detalle`.
 
     - Línea normal: comentario + N (unidades) / L / A / H; parcial = producto
@@ -699,6 +783,8 @@ def filas_medicion(lineas: list[list[str]]) -> list[dict]:
         tipo, com, *dims_txt = ln
         tipo = tipo.strip()
         dims = [_num(x) if x.strip() else None for x in dims_txt]
+        if decimales_dimensiones is not None:
+            dims = [_rn(x,decimales_dimensiones) if x is not None else None for x in dims]
         if tipo in ('1', '2'):
             filas.append({'descripcion': com or 'Subtotal', 'parcial': None})
             continue
@@ -708,12 +794,20 @@ def filas_medicion(lineas: list[list[str]]) -> list[dict]:
             vars_ = dict(zip('abcd', [x or 0 for x in dims]))
             try:
                 val = evaluar_expresion(expr, vars_)
+                # Compatibilidad con mediciones de exportadores antiguos
+                # que escriben el coeficiente como expresión numérica sola.
+                # Solo se solicita desde el importador si la lectura
+                # normal no concuerda con la medición total declarada.
+                if (factor_numerico and re.fullmatch(
+                        r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)", expr.strip())
+                        and any(x is not None for x in dims)):
+                    val *= math.prod(x for x in dims if x is not None)
             except (ValueError, ZeroDivisionError, OverflowError):
                 val = 0.0
             vals = ' '.join(f"{k}={_fmt(v)}" for k, v in zip('abcd', dims)
                             if v is not None)
             filas.append({'descripcion': f"{expr}  ({vals})" if vals else expr,
-                          'n_elementos': _rn(val, 4), 'parcial': _rn(val, _DSP)})
+                          'n_elementos': _rn(val, max(4, decimales)), 'parcial': _rn(val, decimales)})
             continue
         presentes = [x for x in dims if x is not None]
         if not presentes:
@@ -724,7 +818,7 @@ def filas_medicion(lineas: list[list[str]]) -> list[dict]:
             parcial *= x
         filas.append({'descripcion': com, 'n_elementos': dims[0],
                       'largo': dims[1], 'ancho': dims[2], 'alto': dims[3],
-                      'parcial': _rn(parcial, _DSP)})
+                      'parcial': _rn(parcial, decimales)})
     return filas
 
 
@@ -786,6 +880,48 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
     recursos_uniq: dict[str, dict] = {}
     specs: dict[str, str] = {}
     n_med_ok = n_med_desc = 0
+    dm = bc3.get('decimales_medicion', 2)
+    dsp = bc3.get('decimales_linea_medicion', 2)
+    if bc3.get('rendimientos_vacios_exportador'):
+        avisos.append(f"{bc3['rendimientos_vacios_exportador']} rendimientos vacíos "
+                      "interpretados como cero según el exportador de origen.")
+    from core.database import get_decimales_metrado
+    if dm != get_decimales_metrado():
+        avisos.append(f"El BC3 declara {dm} decimales de medición; la configuración "
+                      f"activa usa {get_decimales_metrado()}. Revisar antes de valorar. "
+                      "No se modifica la configuración global de otros proyectos.")
+
+    # Algunas exportaciones guardan los PU sin CI y el presupuesto y sus
+    # capítulos con CI. Aceptar esa interpretación únicamente si todos
+    # los capítulos y la raíz reconcilian al céntimo con ella, y no con
+    # los precios declarados sin CI. Nunca añadir un CI dos veces.
+    ci = bc3['k']['ci']
+    def concilia_ci(aplicar):
+        if not raiz:
+            return False
+        def total(cod, pila):
+            if cod in pila:
+                raise ValueError("Ciclo")
+            p = calc.precio_archivo(cod)
+            if cod not in caps:
+                return _rn(p + _rn(p*ci/100, 2), 2) if aplicar else p
+            if not d.get(cod):
+                return p
+            resultado = _rn(sum(_rn(_rn(fa*ren, dm)*total(h, pila | {cod}), 2)
+                                for h, fa, ren, _ in d[cod]
+                                if not (h in caps and ren == 0)), 2)
+            if abs(resultado-p) >= .005:
+                raise ValueError("Capítulo distinto")
+            return resultado
+        try:
+            total(raiz, set())
+            return True
+        except ValueError:
+            return False
+    ci_implicito = bool(ci > 0 and not concilia_ci(False) and concilia_ci(True))
+    if ci_implicito:
+        avisos.append(f"CI del registro ~K ({ci:g} %): se aplica por unidad de obra "
+                      "tras verificar todos los capítulos y el presupuesto de origen.")
 
     def emitir(cod, padre, fac, ren, prefijo, indice, nivel, ruta_pos, pila):
         nonlocal n_med_ok, n_med_desc
@@ -798,6 +934,24 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
                 'nivel': min(nivel, _NIVEL_MAX), 'es_titulo': 1,
             })
             if cod in pila:
+                return
+            if not d.get(cod) and con['precio'] != 0:
+                # Capítulo importado como importe global. Conservar su
+                # jerarquía y precio, sin atribuirle recursos inventados.
+                subitem = item + '.01'
+                desc = con['resumen'] + ' — importe global sin desglose'
+                unidad = con.get('unidad') or 'ud'
+                it = {'codigo_bc3': cod, 'descripcion': desc, 'tipo': 'SC',
+                      'unidad': unidad, 'precio': con['precio'],
+                      'cantidad': 1.0, 'cuadrilla': 0.0, 'precio_declarado': True}
+                partidas.append({'item': subitem, 'descripcion': desc, 'unidad': unidad,
+                                 'metrado': fac*ren, 'precio_unitario': con['precio'],
+                                 'nivel': min(nivel+1,_NIVEL_MAX), 'es_titulo': 0,
+                                 'codigo_bc3': cod})
+                acus[subitem] = {'rendimiento': 0.0, 'items': [it]}
+                specs[subitem] = _texto_specs(bc3,cod) + '\nCapítulo sin descomposición: importe global declarado.'
+                recursos_uniq.setdefault(_clave_recurso(it),it)
+                avisos.append(f"{item} ({cod}): capítulo sin desglose conservado como importe global.")
                 return
             k = 0
             for j, (h, fa, re_, _p) in enumerate(d.get(cod, []), 1):
@@ -824,6 +978,20 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
                       'precio': calc.precio_archivo(cod),
                       'cantidad': 1.0, 'cuadrilla': 0.0}]
             pu = calc.precio_archivo(cod)
+        if ci_implicito:
+            indirecto = _rn(pu * ci / 100, 2)
+            # Un precio sin descomposición puede declarar más decimales
+            # que el importe mostrado. El CI de ~K usa ese precio original.
+            base_bruta = (not calc.es_descompuesto(cod)
+                          and abs(pu - _rn(pu,2)) > 1e-8)
+            # CI de cabecera se aplica después de todos los componentes,
+            # incluidos otros porcentajes que sean parte del precio base.
+            otros = any(it['unidad'].startswith('%') or it.get('congelado') for it in items)
+            unidad_ci = '%ci_prev' if otros else ('%ci_bruto' if base_bruta else '%ci')
+            items.append({'codigo_bc3': 'CI~K', 'descripcion': 'Costes indirectos (~K)',
+                          'tipo': 'SC', 'unidad': unidad_ci,
+                          'precio': 0.0, 'cantidad': ci, 'cuadrilla': 0.0})
+            pu = _rn(pu + indirecto, 2)
         partidas.append({
             'item': item, 'descripcion': con['resumen'],
             'unidad': con.get('unidad') or '', 'metrado': metrado,
@@ -832,17 +1000,77 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
         })
         acus[item] = {'rendimiento': 0.0, 'items': items}
         specs[item] = _texto_specs(bc3, cod)
+        if calc.descomposicion_sin_rendimientos(cod):
+            specs[item] += ("\n\nBC3: precio declarado sin descomposición utilizable. "
+                            "Todos los rendimientos originales son cero. "
+                            "La línea de precio declarado debe sustituirse si se "
+                            "dispone de la composición real.\nComponentes originales:\n"
+                            + "\n".join(f"{h}: factor {fa:g}; rendimiento {ren:g}"
+                                        for h, fa, ren, _ in d[cod]))
+            avisos.append(f"{item} ({cod}): precio declarado conservado; "
+                          "todos los rendimientos del desglose son cero.")
         for it in items:
             recursos_uniq.setdefault(_clave_recurso(it), it)
         m = medicion(padre, cod, ruta_pos)
         if m and m['lineas']:
-            filas = filas_medicion(m['lineas'])
+            filas = filas_medicion(m['lineas'], decimales=dsp)
             suma = sum(f.get('parcial') or 0 for f in filas)
-            if filas and abs(_rn(suma, 2) - _rn(metrado, 2)) <= 0.005:
+            # Una exportación antigua puede guardar un coeficiente de
+            # medición como número en el campo expresión. Solo aceptar
+            # esa interpretación alternativa cuando concuerda con el
+            # total tanto del ~M como del árbol ~D, sin cambiar el total.
+            if (abs(_rn(suma, dm) - _rn(metrado, dm)) >= 0.5 * 10**(-dm)
+                    and bc3['version'].startswith('FIEBDC-3/2002')
+                    and re.match(r'^Presto\s+8\.', bc3.get('programa', ''), re.I)
+                    and m['total'] is not None
+                    and abs(_rn(m['total'], dm) - _rn(metrado, dm)) < 0.5 * 10**(-dm)):
+                alternativa = filas_medicion(m['lineas'], factor_numerico=True, decimales=dsp)
+                suma_alt = sum(f.get('parcial') or 0 for f in alternativa)
+                if alternativa and abs(_rn(suma_alt, dm) - _rn(metrado, dm)) < 0.5 * 10**(-dm):
+                    filas, suma = alternativa, suma_alt
+                    avisos.append(f"{item} ({cod}): coeficientes numéricos de "
+                                  "medición interpretados como factores; "
+                                  "total contrastado con ~M y ~D.")
+            # Algunas exportaciones declaran DSP inferior a DS, pero
+            # conservan dimensiones de precisión DS. Probar ese único
+            # criterio alternativo si el total ~M confirma el total ~D.
+            if (dsp < dm and abs(_rn(suma, dm) - _rn(metrado, dm)) >= 0.5*10**(-dm)
+                    and m['total'] is not None
+                    and _rn(m['total'],dm) == _rn(metrado,dm)):
+                alternativa = filas_medicion(m['lineas'], decimales=dm)
+                suma_alt = sum(f.get('parcial') or 0 for f in alternativa)
+                if alternativa and _rn(suma_alt,dm) == _rn(metrado,dm):
+                    filas, suma = alternativa, suma_alt
+            # Presto 18.04 calcula las líneas con dimensiones previamente
+            # redondeadas a la precisión de medición (ver PDF de Landaben).
+            # Conservar también los valores originales, y no activar esta
+            # regla si no concuerda con ambas referencias del BC3.
+            if (abs(_rn(suma,dm)-_rn(metrado,dm)) >= 0.5*10**(-dm)
+                    and re.match(r'^Presto\s+18\.04\b',bc3.get('programa',''),re.I)
+                    and m['total'] is not None and _rn(m['total'],dm)==_rn(metrado,dm)
+                    and all(not ln[0].strip() or ln[0].strip() in ('0','1','2')
+                            for ln in m['lineas'])):
+                alt=filas_medicion(m['lineas'],decimales=dm,decimales_dimensiones=dm)
+                suma_alt=sum(f.get('parcial') or 0 for f in alt)
+                if alt and _rn(suma_alt,dm)==_rn(metrado,dm):
+                    filas,suma=alt,suma_alt
+                    avisos.append(f"{item} ({cod}): dimensiones redondeadas a {dm} "
+                                  "decimales antes de multiplicar; total contrastado.")
+                    specs[item] += ("\n\nBC3: dimensiones originales, antes del "
+                                    "redondeo de mediciones:\n"
+                                    + "\n".join(" | ".join(ln) for ln in m['lineas']))
+            if filas and abs(_rn(suma, dm) - _rn(metrado, dm)) < 0.5 * 10**(-dm):
                 metrados[item] = filas
                 n_med_ok += 1
             else:
                 n_med_desc += 1
+                # Conservar el detalle original discrepante en el texto
+                # de la partida sin introducirlo en la planilla editable
+                # que sustituiría su medición contractual.
+                specs[item] += ("\n\nBC3: medición original pendiente de conciliación. "
+                                f"Total ~D: {metrado:g}; total ~M: {m['total']}; "
+                                f"suma calculada: {suma:g}.\n"
+                                + "\n".join(" | ".join(ln) for ln in m['lineas']))
 
     k = 0
     for j, (h, fa, re_) in enumerate(tops, 1):
@@ -869,6 +1097,36 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
         if dif <= 0.0205 and dif * abs(p['metrado']) <= 1.0:
             p['precio_unitario'] = cu_app
 
+    # Conservar los análisis auxiliares y sus referencias transitivas.
+    auxiliares = {}
+    def recoger_aux(cod, pila):
+        if cod in pila:
+            return
+        for h, *_ in d.get(cod, []):
+            if calc.es_descompuesto(h) and h not in auxiliares:
+                auxiliares[h] = {
+                    'codigo_bc3': h, 'descripcion': c[h]['resumen'],
+                    'unidad': _unidad_insumo(c[h].get('unidad')),
+                    'precio_unitario': calc.precio_calculado(h),
+                    'especificaciones': _texto_specs(bc3, h),
+                    'items': calc.items_acu(h),
+                }
+                recoger_aux(h, pila | {cod})
+    for p in partidas:
+        if not p['es_titulo']:
+            recoger_aux(p['codigo_bc3'], set())
+    for a in auxiliares.values():
+        for it in a['items']:
+            recursos_uniq.setdefault(_clave_recurso(it), it)
+    if calc.factores_cero_normalizados:
+        avisos.append(f"SISPRE: {len(calc.factores_cero_normalizados)} líneas de "
+                      "descompuestos con factor 0 interpretado como 1.")
+    congelados = sum(bool(it.get('congelado')) for a in
+                    [*acus.values(), *auxiliares.values()] for it in a['items'])
+    if congelados:
+        avisos.append(f"{congelados} líneas de porcentaje conservadas por su "
+                      "importe calculado; no se actualizan automáticamente.")
+
     raiz_c = c.get(raiz, {}) if raiz else {}
     k_ = bc3['k']
     info = {
@@ -887,9 +1145,18 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
         'bc3_avisos': avisos,
         'bc3_precio_raiz': float(raiz_c.get('precio') or 0) if raiz else None,
         'bc3_metrados_desglosados': n_med_ok,
+        'bc3_auxiliares': auxiliares,
+        'bc3_ci_implicito': ci if ci_implicito else 0,
+        'bc3_decimales_medicion': dm,
+        'bc3_decimales_linea_medicion': dsp,
+        'bc3_precios_sin_desglose_utilizable': [
+            p['item'] for p in partidas if not p['es_titulo']
+            and calc.descomposicion_sin_rendimientos(p['codigo_bc3'])],
+
     }
     recursos = list(recursos_uniq.values())
-    _asignar_codigos(recursos, [it for a in acus.values() for it in a['items']])
+    _asignar_codigos(recursos, [it for a in [*acus.values(), *auxiliares.values()]
+                                for it in a['items']])
     return info, partidas, acus, recursos, (metrados or None)
 
 
@@ -934,6 +1201,85 @@ def _asignar_codigos(recursos: list[dict], items: list[dict]) -> None:
         it['codigo'] = asignado[k]
 
 
+def _guardar_auxiliares_bc3(conn, pid, info, acus):
+    """Crea los análisis y enlaza las referencias por código BC3.
+    Mantiene la naturaleza del recurso original en las líneas enlazadas.
+    Un enlace incompatible o cíclico queda como precio declarado y se avisa.
+    """
+    from core import importer, subpartidas
+    from core.database import _recalcular_pu
+    auxiliares = info.get('bc3_auxiliares', {})
+    if not auxiliares:
+        return
+    ids, scope, pendientes = {}, {}, []
+    for cod, a in sorted(auxiliares.items()):
+        nombre = a['descripcion']
+        if subpartidas._buscar(conn, pid, nombre, a['unidad']):
+            nombre += f" [{cod}]"
+        sid = subpartidas.crear(conn, pid, nombre, a['unidad'])
+        ids[cod] = sid
+        conn.execute("UPDATE partidas SET especificaciones=? WHERE id=?",
+                     (a['especificaciones'], sid))
+        for orden, it in enumerate(a['items'], 1):
+            rid = importer._resolve_recurso(
+                conn, importer._pad_codigo(it['codigo']), it['descripcion'],
+                it['tipo'], it['unidad'], it['precio'], scope_map=scope)
+            lid = conn.execute("INSERT INTO acu_items (partida_id,recurso_id,cuadrilla,"
+                         "cantidad,precio,orden) VALUES (?,?,?,?,?,?)",
+                         (sid, rid, it['cuadrilla'], it['cantidad'],
+                          it['precio'], orden)).lastrowid
+            if it['codigo_bc3'] in auxiliares:
+                pendientes.append((sid, lid, it, True))
+        pu = _recalcular_pu(conn, sid)
+        if abs(pu - a['precio_unitario']) > .005:
+            info['bc3_avisos'].append(f"Auxiliar {cod}: PU del motor {pu:.2f} "
+                                       f"frente al calculado BC3 {a['precio_unitario']:.2f}.")
+    for item, acu in acus.items():
+        # sub-partidas: incluidas (lectura explícita de datos importados).
+        p = conn.execute("SELECT id FROM partidas WHERE proyecto_id=? AND item=? "
+                         "AND es_subanalisis=0", (pid, item)).fetchone()
+        if not p:
+            continue
+        filas = conn.execute("SELECT id,cantidad FROM acu_items WHERE partida_id=? "
+                             "ORDER BY id", (p['id'],)).fetchall()
+        if len(filas) != len(acu['items']):
+            info['bc3_avisos'].append(f"No se enlazaron auxiliares de {item}: "
+                                       "no coincide el número de líneas.")
+            continue
+        for fila, it in zip(filas, acu['items']):
+            if it['codigo_bc3'] in ids:
+                pendientes.append((p['id'], fila['id'], it, False))
+    enlazados = anidados = no_enlazados = 0
+    for padre, lid, it, anidado in pendientes:
+        sid = ids[it['codigo_bc3']]
+        pu = conn.execute("SELECT precio_unitario FROM partidas WHERE id=?",
+                          (sid,)).fetchone()[0]
+        if abs(pu - it['precio']) > .005:
+            no_enlazados += 1
+            continue
+        try:
+            subpartidas.validar_enlace(conn, padre, sid)
+        except ValueError as exc:
+            info['bc3_avisos'].append(f"Auxiliar {it['codigo_bc3']}: {exc}")
+            no_enlazados += 1
+            continue
+        # No sustituir recurso_id: sus categorías MO/MAT/EQ/SC son
+        # necesarias para las bases de porcentajes del análisis padre.
+        conn.execute("UPDATE acu_items SET sub_partida_id=?,precio=? WHERE id=?",
+                     (sid, pu, lid))
+        _recalcular_pu(conn, padre)
+        enlazados += 1
+        anidados += int(anidado)
+    if no_enlazados:
+        info['bc3_avisos'].append(f"{no_enlazados} usos de auxiliares conservados "
+                                  "como recursos por ciclo o PU incompatible.")
+    info['bc3_auxiliares_guardados'] = len(ids)
+    info['bc3_auxiliares_anidados'] = sum(int(a) for _,_,_,a in pendientes)
+    info['bc3_auxiliares_anidados_enlazados'] = anidados
+    info['bc3_auxiliares_enlaces_dinamicos'] = enlazados
+    info['bc3_auxiliares_enlaces_no_resueltos'] = no_enlazados
+
+
 def guardar_presupuesto_bc3(ruta: str) -> tuple[int, str, dict]:
     """Importa un presupuesto BC3 como proyecto. Devuelve
     ``(pid, resumen, info)``.
@@ -966,6 +1312,7 @@ def guardar_presupuesto_bc3(ruta: str) -> tuple[int, str, dict]:
         conn.executemany(
             "UPDATE recursos SET indice_inei='' WHERE id>? AND codigo=?",
             [(max_rec, cod) for cod in codigos])
+        _guardar_auxiliares_bc3(conn, pid, info, acus)
         conn.commit()
     finally:
         conn.close()
@@ -974,6 +1321,8 @@ def guardar_presupuesto_bc3(ruta: str) -> tuple[int, str, dict]:
               f"{len(recursos)} insumos"]
     if metrados:
         partes.append(f"{len(metrados)} partidas con mediciones")
+    if info.get('bc3_auxiliares_guardados'):
+        partes.append(f"{info['bc3_auxiliares_guardados']} auxiliares")
     resumen = "  ·  ".join(partes)
     if info['bc3_avisos']:
         resumen += "\n\n" + "\n".join(info['bc3_avisos'][:8])
