@@ -222,7 +222,7 @@ def set_metrado_ejecutado(val_id: int, partida_id: int, metrado) -> bool:
 
 # ── Cálculo derivado: base / anterior / actual / acumulado / saldo ───────────
 
-def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
+def get_valorizacion_detalle(val_id: int, *, incluir_reajuste=True) -> tuple[list[dict], dict]:
     """Devuelve ``(filas, resumen)`` de la valorización.
 
     Cada fila (en orden de ítem) incluye los datos de la partida + los bloques
@@ -369,8 +369,9 @@ def get_valorizacion_detalle(val_id: int) -> tuple[list[dict], dict]:
             continue
         por_sub[f['sub_presupuesto_id']] = (
             por_sub.get(f['sub_presupuesto_id'], 0.0) + (f['act_val'] or 0))
-    resumen['reajuste'] = _reajuste_del_periodo(
-        pid, val['periodo_hasta'], resumen['act_val'], por_sub)
+    if incluir_reajuste:
+        resumen['reajuste'] = _reajuste_del_periodo(
+            pid, val['periodo_hasta'], resumen['act_val'], por_sub)
     return filas, resumen
 
 

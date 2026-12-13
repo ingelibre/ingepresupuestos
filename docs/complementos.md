@@ -359,6 +359,11 @@ costo_directo total`, y `hojas()` (sin títulos).
   `bloques_de`, `mediciones` (tabla de mediciones) e `impuesto_materiales`
 - **API 3**: `Presupuesto.administrador` (quién administra la obra, vacío si no
   se indicó; issue #63)
+- **API 4**: `Presupuesto.certificaciones` (cabeceras de períodos) y
+  `Presupuesto.certificacion(numero)` (detalle autorizado de solo lectura,
+  con importes base, anteriores, del período, a origen y saldo). Los precios
+  de períodos cerrados se conservan; no se aplican reajustes ni impuestos
+  de forma implícita. Declara `"api_version": 4` para usarlos.
 
 **`Documento(titulo, bloques, horizontal=False)`** — bloques: `Titulo(texto,
 nivel)`, `Parrafo(texto, negrita, alinear)`, `Campos([(etiqueta, valor)])`,

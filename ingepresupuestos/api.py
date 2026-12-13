@@ -30,7 +30,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
-API_VERSION = 3
+API_VERSION = 4
 
 
 class ErrorComplemento(Exception):
@@ -160,6 +160,47 @@ class InsumoTotal:
 
 
 @dataclass(frozen=True)
+class PeriodoCertificacion:
+    """Cabecera de un período registrado en ejecución de obra (API 4)."""
+    numero: int
+    desde: str
+    hasta: str
+    estado: str
+
+
+@dataclass(frozen=True)
+class LineaCertificacion:
+    """Importes y cantidades calculados por el núcleo (API 4)."""
+    partida_id: int
+    codigo: str
+    descripcion: str
+    unidad: str
+    sub_presupuesto: str
+    precio_unitario: float
+    medicion_base: float
+    importe_base: float
+    medicion_anterior: float
+    importe_anterior: float
+    medicion_periodo: float
+    importe_periodo: float
+    medicion_origen: float
+    importe_origen: float
+    medicion_saldo: float
+    importe_saldo: float
+
+
+@dataclass(frozen=True)
+class Certificacion:
+    periodo: PeriodoCertificacion
+    lineas: tuple[LineaCertificacion, ...]
+    importe_base: float
+    importe_anterior: float
+    importe_periodo: float
+    importe_origen: float
+    importe_saldo: float
+
+
+@dataclass(frozen=True)
 class Presupuesto:
     id: int
     nombre: str
@@ -188,6 +229,19 @@ class Presupuesto:
     #: Quién administra la obra cuando no es el cliente; vacío si no se
     #: indicó (issue #63). (API 3)
     administrador: str = ''
+    # API 4: cabeceras ligeras y lectura del detalle bajo demanda.
+    certificaciones: tuple[PeriodoCertificacion, ...] = ()
+    _leer_certificacion: Callable[[int], Certificacion] | None = field(
+        default=None, repr=False, compare=False)
+
+    def certificacion(self, numero: int) -> Certificacion:
+        """Detalle de un período del proyecto, sin modificarlo (API 4)."""
+        if type(numero) is not int or not any(c.numero == numero
+                                              for c in self.certificaciones):
+            raise ErrorComplemento("Certificación no encontrada en este proyecto.")
+        if self._leer_certificacion is None:
+            raise ErrorComplemento("No está disponible el detalle de la certificación.")
+        return self._leer_certificacion(numero)
 
     def importe(self, partida: Partida, precio_unitario: float) -> float:
         """Metrado × precio, con el mismo redondeo que el programa. (API 2)"""
