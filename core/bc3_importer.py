@@ -327,7 +327,7 @@ def leer_bc3(ruta: str) -> dict:
                 fac = _num(subs[i + 1], 1.0) if i + 1 < len(subs) and subs[i + 1] else 1.0
                 ren = _num(subs[i + 2], 1.0) if i + 2 < len(subs) and subs[i + 2] else 1.0
                 # FIEBDC establece 1 por defecto. Esta exportación concreta
-                # de Menfis 10.1 omite ceros; conservar la excepción acotada.
+                # omite ceros; conservar la excepción acotada al productor y versión.
                 if (i + 2 < len(subs) and not subs[i + 2]
                         and re.match(r'^menfis\s+10\.1\.', bc3['programa'], re.I)
                         and bc3['version'].startswith('FIEBDC-3/2016')):
@@ -1041,7 +1041,7 @@ def import_bc3_presupuesto(ruta: str, bc3: dict | None = None):
                 suma_alt = sum(f.get('parcial') or 0 for f in alternativa)
                 if alternativa and _rn(suma_alt,dm) == _rn(metrado,dm):
                     filas, suma = alternativa, suma_alt
-            # Presto 18.04 calcula las líneas con dimensiones previamente
+            # Esta exportación concreta calcula las líneas con dimensiones previamente
             # redondeadas a la precisión de medición (ver PDF de Landaben).
             # Conservar también los valores originales, y no activar esta
             # regla si no concuerda con ambas referencias del BC3.
