@@ -167,10 +167,9 @@ class SubpartidasTab(QWidget):
         vl = QVBoxLayout(self)
         vl.setContentsMargins(8, 8, 8, 8)
         vl.setSpacing(6)
-        hint = QLabel(tr("Una sub-partida no puede contener otra sub-partida.") if self._es_sub
-                      else tr("Análisis propios del proyecto (un mortero, un concreto…) que entran "
-                              "como una línea en otros ACU. Su precio sale de su propio análisis: "
-                              "ábralo con doble clic en el panel ACU."))
+        hint = QLabel(tr("Análisis propios del proyecto que entran como una línea en otros ACU. "
+                         "Pueden usar otros auxiliares sin formar ciclos. Abra su análisis "
+                         "con doble clic en el panel ACU."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#6c757d; font-size:11px;")
         vl.addWidget(hint)
@@ -184,13 +183,11 @@ class SubpartidasTab(QWidget):
             b.setFixedHeight(28)
             b.setStyleSheet("QPushButton { font-size:11px; padding:0 10px; min-height:0; }")
             b.clicked.connect(f)
-            b.setEnabled(not self._es_sub)
             hl.addWidget(b)
         hl.addStretch()
         hl.addWidget(QLabel(tr("Cantidad:")))
         self.inp_cant = QLineEdit("1")
         self.inp_cant.setMaximumWidth(80)
-        self.inp_cant.setEnabled(not self._es_sub)
         hl.addWidget(self.inp_cant)
         vl.addLayout(hl)
         self.tbl = QTableWidget(0, 5)
@@ -201,7 +198,6 @@ class SubpartidasTab(QWidget):
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tbl.setEnabled(not self._es_sub)
         self.tbl.itemDoubleClicked.connect(lambda _i: self.doble_clic.emit())
         vl.addWidget(self.tbl, 1)
         self.cargar()

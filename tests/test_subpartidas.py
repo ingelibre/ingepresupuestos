@@ -194,20 +194,70 @@ def test_un_ciclo_en_la_base_no_cuelga_el_recalculo(conn):
     d.partidas_pu_inconsistente(conn, x['pid'])
 
 
-def test_un_solo_nivel_y_sin_autorreferencia(conn):
+def test_auxiliares_anidados_y_sin_ciclos(conn):
     x = _proyecto(conn)
     s2 = SP.crear(conn, x['pid'], 'ZZ OTRA', 'm3')
-    with pytest.raises(ValueError, match='no puede contener otra'):
-        SP.enlazar(conn, s2, x['sub'])
+    SP.enlazar(conn, s2, x['sub'], 2)
+    d._recalcular_pu(conn, s2)
+    assert _pu(conn,s2) == pytest.approx(2*_pu(conn,x['sub']))
+    with pytest.raises(ValueError, match='ciclo'):
+        SP.enlazar(conn, x['sub'], s2)
     with pytest.raises(ValueError, match='sí misma'):
         SP.enlazar(conn, x['sub'], x['sub'])
-    with pytest.raises(ValueError, match='no puede contener otra'):
-        SP.crear_desde_partida(conn, x['pid'], x['a'])
+    copiada = SP.crear_desde_partida(conn, x['pid'], x['a'])
+    assert _pu(conn,copiada) == _pu(conn,x['a'])
     with pytest.raises(ValueError):
-        SP.enlazar(conn, x['a'], x['b'])            # no es sub-partida
+        SP.enlazar(conn, x['a'], x['b'])
     y = _proyecto(conn, 'ZZ otro')
     with pytest.raises(ValueError, match='otro proyecto'):
         SP.enlazar(conn, x['a'], y['sub'])
+
+
+def test_cascada_y_exportacion_de_auxiliares_anidados(conn,tmp_path):
+    from core import requerimientos as R
+    from core.exporter import exportar_proyecto_db
+    from core.ingepresupuestos_db_importer import importar_proyecto_db_directo
+    from utils import partidas_clipboard as K
+    x = _proyecto(conn)
+    s2 = SP.crear(conn,x['pid'],'ZZ NIVEL INTERMEDIO','m3')
+    SP.enlazar(conn,s2,x['sub'],2)
+    d._recalcular_pu(conn,s2)
+    s3 = SP.crear(conn,x['pid'],'ZZ NIVEL SUPERIOR','m3')
+    SP.enlazar(conn,s3,s2,3)
+    d._recalcular_pu(conn,s3)
+    p = _partida(conn,x['pid'],'03','ZZ ANIDADA','m3',2)
+    SP.enlazar(conn,p,s3,4)
+    d._recalcular_pu(conn,p)
+    assert _pu(conn,p) == pytest.approx(24*_pu(conn,x['sub']))
+    hojas = d.get_acu_hojas(conn,p)
+    assert not any(i['sub_partida_id'] for i in hojas)
+    cemento = next(i for i in hojas if i['recurso_id']==x['rec']['cem'])
+    assert cemento['cantidad'] == pytest.approx(8.91*24)
+    sql = conn.execute("SELECT cantidad FROM acu_hojas WHERE partida_id=? AND recurso_id=?",
+                       (p,x['rec']['cem'])).fetchone()
+    assert sql and sql[0] == pytest.approx(cemento['cantidad'])
+    assert sum(i['parcial'] for i in hojas) == pytest.approx(_pu(conn,p))
+    antes = _pu(conn,p)
+    d.unificar_precio_recurso(conn,x['pid'],x['rec']['cem'],40)
+    conn.commit()
+    assert _pu(conn,p)>antes
+    assert _pu(conn,p)==pytest.approx(24*_pu(conn,x['sub']))
+    assert not d.partidas_pu_inconsistente(conn,x['pid'])
+    assert {s['id'] for s in SP.usadas_en(conn,[p])}=={x['sub'],s2,s3}
+    dst=conn.execute("INSERT INTO proyectos(nombre) VALUES('ZZ copia anidada')").lastrowid
+    K.copiar(conn,[p],x['pid'])
+    copia=K.pegar(conn,dst,None)[0]
+    assert len(SP.listar(conn,dst))==3
+    assert _pu(conn,copia)==_pu(conn,p)
+    assert all(not h['sub_partida_id'] for h in d.get_acu_hojas(conn,copia))
+    conn.commit()
+    f=str(tmp_path/'anidado.db')
+    exportar_proyecto_db(dst,f)
+    nuevo=importar_proyecto_db_directo(f,dst)
+    nuevo=nuevo['proyecto_id'] if isinstance(nuevo,dict) else nuevo
+    assert len(SP.listar(conn,nuevo))==3
+    assert _cd(nuevo)==_cd(dst)
+    assert _insumos(conn,nuevo)==_insumos(conn,dst)
 
 
 def test_validacion_de_la_ficha(conn):

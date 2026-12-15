@@ -36,8 +36,10 @@ def descripcion_clipboard() -> str:
 
 # ── Helpers internos ───────────────────────────────────────────────────────────
 
-def _serializar_partida(conn, part_id: int) -> dict:
-    """Serializa una partida con todas sus relaciones a un dict."""
+def _serializar_partida(conn, part_id: int, camino=frozenset()) -> dict:
+    """Serializa una partida y sus dependencias sin admitir ciclos."""
+    if part_id in camino:
+        raise ValueError("El análisis contiene un ciclo entre sub-partidas.")
     p = conn.execute("SELECT * FROM partidas WHERE id=?", (part_id,)).fetchone()
     if not p:
         return {}
@@ -50,14 +52,14 @@ def _serializar_partida(conn, part_id: int) -> dict:
                   COALESCE(ai.precio, r.precio, 0) AS precio,
                   r.codigo, r.descripcion, r.tipo, r.unidad, r.indice_inei
            FROM acu_items ai JOIN recursos r ON r.id = ai.recurso_id
-           WHERE ai.partida_id = ?""",
+           WHERE ai.partida_id = ? ORDER BY ai.id""",
         (part_id,)
     ).fetchall()
     out['acu_items'] = [dict(r) for r in acu]
     # La sub-partida viaja entera con la línea que la usa (issue #23).
     for ai in out['acu_items']:
         if ai.get('sub_partida_id'):
-            ai['sub_partida'] = _serializar_partida(conn, ai['sub_partida_id'])
+            ai['sub_partida'] = _serializar_partida(conn, ai['sub_partida_id'], camino | {part_id})
 
     out['metrados_detalle'] = [dict(r) for r in conn.execute(
         "SELECT * FROM metrados_detalle WHERE partida_id=? ORDER BY orden",
@@ -302,7 +304,10 @@ def _pegar_subpartida(conn, sub: dict, pid_destino: int, hechas: dict) -> int:
                   float(i.get('precio') or 0)),
               'cuadrilla': i.get('cuadrilla'), 'cantidad': i.get('cantidad'),
               'desperdicio': i.get('desperdicio') or 0,
-              'precio': i.get('precio')} for i in sub.get('acu_items') or []]
+              'precio': i.get('precio'), 'orden': i.get('orden'),
+              'sub_partida_id': (_pegar_subpartida(conn, i['sub_partida'], pid_destino, hechas)
+                                 if i.get('sub_partida') else None)}
+             for i in sub.get('acu_items') or []]
     sid = (SP._gemela(conn, pid_destino, sub['descripcion'], sub['unidad'], items)
            or SP._crear_con_items(conn, pid_destino, sub['descripcion'],
                                   sub['unidad'], sub.get('rendimiento'), items))
@@ -409,8 +414,11 @@ def pegar(conn, pid_destino: int, sub_ppto_id: int | None,
                     from core.subpartidas import enlazar
                     sid = _pegar_subpartida(conn, ai['sub_partida'],
                                             pid_destino, subs_pegadas)
+                    rid = _resolve_recurso_dst(conn, ai.get('codigo') or '',
+                            ai.get('descripcion') or '', ai.get('tipo') or 'SC',
+                            ai.get('unidad') or '', float(ai.get('precio') or 0))
                     enlazar(conn, new_pid, sid, ai.get('cantidad') or 0,
-                            ai.get('orden'))
+                            ai.get('orden'), recurso_id=rid)
                     # Su costo puede ser otro aquí (precios del proyecto): solo
                     # entonces cambia el PU de la partida pegada.
                     pu = conn.execute("SELECT precio_unitario FROM partidas"

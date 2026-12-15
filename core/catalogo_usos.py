@@ -207,7 +207,7 @@ def _filtro_editables(alias_partida: str = 'p') -> str:
 def _recalcular_cu_biblioteca(conn, cu_ids) -> None:
     for cu_id in cu_ids:
         items = [dict(x) for x in conn.execute(
-            """SELECT bi.cantidad, bi.desperdicio, COALESCE(bi.precio, r.precio, 0) AS precio,
+            """SELECT bi.id, bi.cantidad, bi.desperdicio, COALESCE(bi.precio, r.precio, 0) AS precio,
                       r.unidad, r.tipo
                FROM biblioteca_acu_items bi JOIN recursos r ON r.id = bi.recurso_id
                WHERE bi.cu_id = ?""", (cu_id,))]

@@ -1075,8 +1075,11 @@ class ReportesView(QWidget):
         self._preview_stack.setContentsMargins(0, 0, 0, 0)
 
         # PDF view
-        self._pdf_doc  = QPdfDocument(self)
         self._pdf_view = QPdfView(self)
+        # El visor conserva referencias al documento y a su renderizador.
+        # Hacer que el documento viva dentro del visor evita que el padre
+        # común destruya el documento mientras el visor todavía lo usa.
+        self._pdf_doc = QPdfDocument(self._pdf_view)
         self._pdf_view.setDocument(self._pdf_doc)
         self._pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
         self._pdf_view.setZoomMode(QPdfView.ZoomMode.Custom)

@@ -253,7 +253,7 @@ def _porcentajes(acu) -> None:
     mano de obra, materiales o equipos, se nombra con su unidad (%MO, %MT,
     %EQ) y sigue al subtotal. Si no hay una así (subcontratos), queda como
     monto fijo: cantidad 1 y el parcial del archivo, marcada para el aviso."""
-    from core.database import base_overhead
+    from core.database import importe_base_overhead
     subt: dict = {}
     for i in acu['items']:
         if not (i['unidad'] or '').startswith('%'):
@@ -265,7 +265,7 @@ def _porcentajes(acu) -> None:
         if not u.startswith('%') or not i['precio']:
             continue
         tol = max(0.02, 0.0005 * i['precio'])
-        if abs(subt.get(base_overhead(u), 0.0) - i['precio']) <= tol:
+        if abs(importe_base_overhead(u, subt) - i['precio']) <= tol:
             continue                      # el programa ya da lo mismo
         if i['parcial'] is not None and abs(
                 (i['cantidad'] or 0) / 100 * i['precio'] - i['parcial']) > 0.011:
