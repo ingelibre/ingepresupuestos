@@ -515,3 +515,43 @@ def test_cada_rotulo_del_codigo_esta_en_la_lista():
                 assert isinstance(n.args[1], ast.Constant), f
                 usados.add(n.args[1].value)
     assert usados and usados <= set(temas.ROTULOS), usados - set(temas.ROTULOS)
+
+
+def test_complemento_informes_espana_real(tmp_path):
+    import zipfile
+    import openpyxl
+    from core import exporter, word_reports
+    origen = RAIZ / 'complementos' / 'informes-es'
+    m = esquema.leer((origen / 'complemento.json').read_bytes())
+    t = m['temas'][0]
+    assert set(t['rotulos']) == set(temas.ROTULOS)
+    assert set(t['nombres']) == {x[0] for x in pr.REPORT_TYPES if x[0] != 'completo'}
+
+    def numeros():
+        wb = openpyxl.load_workbook(exporter.exportar_presupuesto(PID))
+        try:
+            return [(ws.title, c.coordinate, c.value) for ws in wb.worksheets
+                    for fila in ws.iter_rows() for c in fila
+                    if c.data_type in ('n', 'f') and c.value is not None]
+        finally:
+            wb.close()
+
+    antes = numeros()
+    i = gestor.instalar(origen)
+    gestor.activar(i.id, i.paquete.huella)
+    temas.elegir_proyecto(PID, 'informes-es/espana')
+    assert temas.activo(PIDS[1]) is None
+    assert temas.idioma(PID) == 'es-ES'
+    assert numeros() == antes
+    assert 'Mediciones' in _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Cuadro de precios descompuestos' in _textos_excel(exporter.exportar_acus(PID))
+    assert 'Medición' in _texto('presupuesto')
+    assert 'Relación de recursos' in _texto('insumos')
+    archivo = word_reports.generar_word_resumen_ejecutivo(
+        PID, str(tmp_path / 'resumen-es.docx'))
+    with zipfile.ZipFile(archivo) as z:
+        assert 'w:val="es-ES"' in z.read('word/styles.xml').decode()
+        assert '>Importe<' in z.read('word/document.xml').decode()
+    gestor.desinstalar('informes-es')
+    assert temas.activo(PID) is None
+    assert numeros() == antes
