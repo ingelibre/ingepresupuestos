@@ -1,0 +1,23 @@
+name: Validación de informes de España
+on:
+  push:
+    branches: [localizacion-informes-es]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  temas:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest pypdfium2
+      - run: python -m pytest tests/test_temas.py -q
