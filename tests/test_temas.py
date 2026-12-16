@@ -161,6 +161,10 @@ def test_sin_tema_el_html_es_el_de_antes():
     assert _hash(pr._base_css()) == foto.pop('css')
     ahora = {k: _hash(pr._build_html_for(k.split(':')[1], PIDS[int(k[0])])[1])
              for k in foto}
+    if ahora != foto:
+        for k in foto:
+            if ahora[k] != foto[k]:
+                print('HTML divergente', k, pr._build_html_for(k.split(':')[1], PIDS[int(k[0])])[1])
     assert ahora == foto
 
 
@@ -545,7 +549,10 @@ def test_complemento_informes_espana_real(tmp_path):
     assert numeros() == antes
     assert 'Mediciones' in _textos_excel(exporter.exportar_metrados(PID))
     assert 'Cuadro de precios descompuestos' in _textos_excel(exporter.exportar_acus(PID))
-    assert 'Medición' in _texto('presupuesto')
+    html = pr._build_html_for('presupuesto', PID)[1]
+    assert 'Medición' in html[html.index('<thead>'):html.index('</thead>')]
+    texto = _texto('presupuesto')
+    assert 'Medición' in texto, repr(texto[:5000])
     assert 'Relación de recursos' in _texto('insumos')
     archivo = word_reports.generar_word_resumen_ejecutivo(
         PID, str(tmp_path / 'resumen-es.docx'))
