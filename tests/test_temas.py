@@ -161,10 +161,13 @@ def test_sin_tema_el_html_es_el_de_antes():
     assert _hash(pr._base_css()) == foto.pop('css')
     ahora = {k: _hash(pr._build_html_for(k.split(':')[1], PIDS[int(k[0])])[1])
              for k in foto}
-    if ahora != foto:
-        for k in foto:
-            if ahora[k] != foto[k]:
-                print('HTML divergente', k, pr._build_html_for(k.split(':')[1], PIDS[int(k[0])])[1])
+    # En CI se comprueba además la igualdad con la revisión anterior,
+    # generada en el mismo sistema y con las mismas dependencias.
+    referencia = os.environ.get('INGEPRES_TEMAS_BASE_HTML')
+    if referencia:
+        base = json.loads(Path(referencia).read_text(encoding='utf-8'))
+        assert ahora == base
+        return
     assert ahora == foto
 
 
