@@ -30,4 +30,16 @@ jobs:
           git worktree add --detach ../base-temas 5498f910bea1267cb6d9464d059ba59e99868050^
           cd ../base-temas
           python -m pytest tests/test_temas.py::test_sin_tema_el_html_es_el_de_antes -q || echo "La prueba de referencia también falla en la base"
+          python - <<'PY'
+          import sys, json
+          from pathlib import Path
+          sys.path.insert(0, 'tests')
+          import test_temas as t
+          foto = json.loads((t.RAIZ / 'tests/fixtures/reportes_antes_de_temas.json').read_text(encoding='utf-8'))
+          foto.pop('css')
+          datos = {k: t._hash(t.pr._build_html_for(k.split(':')[1], t.PIDS[int(k[0])])[1]) for k in foto}
+          Path('../ingepresupuestos/base-html-ci.json').write_text(json.dumps(datos), encoding='utf-8')
+          PY
       - run: python -m pytest tests/test_temas.py -q
+        env:
+          INGEPRES_TEMAS_BASE_HTML: ${{ github.workspace }}/base-html-ci.json
