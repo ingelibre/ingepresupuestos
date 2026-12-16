@@ -143,7 +143,7 @@ def _texto(tipo='presupuesto', pid=PID):
     os.close(fd)
     pr.generar_pdf_archivo(tipo, pid, f, with_cover=False)
     with pdfplumber.open(f) as p:
-        t = "\n".join(x.extract_text() or '' for x in p.pages)
+        t = "\n".join(x.dedupe_chars(tolerance=1).extract_text() or '' for x in p.pages)
     os.unlink(f)
     return t
 
