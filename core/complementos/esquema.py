@@ -381,7 +381,7 @@ def _tema(v: _V, x, d):
     guardar y a exportar."""
     from core import temas
     secciones = ('colores', 'tipografia', 'margenes', 'encabezado', 'pie', 'logo',
-                 'bordes', 'nombres', 'columnas', 'firmas')
+                 'bordes', 'nombres', 'columnas', 'firmas', 'rotulos', 'idioma')
     x = v.obj(x, d, dict.fromkeys(('clave', 'nombre', *secciones)),
               ('clave', 'nombre'))
     clave = x.get('clave', 'x')
@@ -441,6 +441,15 @@ def _tema(v: _V, x, d):
         from core.pdf_reports import REPORT_TYPES
         sub('nombres', dict.fromkeys((t[0] for t in REPORT_TYPES if t[0] != 'completo'),
                                      lambda v, t, dd: v.texto(t, dd, 80)))
+    if 'rotulos' in x:
+        sub('rotulos', dict.fromkeys(temas.ROTULOS,
+                                     lambda v, t, dd: v.texto(t, dd, 60)))
+    if 'idioma' in x:
+        i = v.texto(x['idioma'], f"{d}.idioma", 5)
+        if not temas.RE_IDIOMA.fullmatch(i or ''):
+            v.mal(f"{d}.idioma", "como «es-ES» o «es-MX»")
+        else:
+            out['idioma'] = i
     if 'columnas' in x:
         out['columnas'] = {}
         s = v.obj(x['columnas'], f"{d}.columnas", dict.fromkeys(temas.COLUMNAS))

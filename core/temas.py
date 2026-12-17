@@ -137,6 +137,33 @@ def activo(pid=None) -> Tema | None:
         return None
 
 
+#: Textos de Excel y Word que un tema puede cambiar con su sección
+#: `rotulos` ({texto de fábrica: texto propio}), p. ej. para el español de
+#: España: «Hoja de Metrados» → «Mediciones». Solo presentación: los datos
+#: del proyecto nunca cambian. `rotulo()` solo acepta estos textos.
+ROTULOS = (
+    'Und', 'Cantidad', 'Precio', 'Parcial', 'Metrado', 'Valorizado', 'Insumo',
+    'Ingresado', 'Descripción Insumo', 'Análisis de Costos Unitarios',
+    'ANÁLISIS DE COSTOS UNITARIOS', 'Relación de Insumos',
+    'LISTADO TOTAL DE INSUMOS', 'Hoja de Metrados', 'Hoja de Metrados de Acero',
+    'Valorización N°', 'Control de materiales — Kárdex de obra',
+)
+#: Idioma del corrector de Word (sección `idioma` del tema): «es-ES», «es-MX»…
+RE_IDIOMA = re.compile(r'[a-z]{2}-[A-Z]{2}')
+
+
+def rotulo(pid, texto: str) -> str:
+    """`texto` (uno de `ROTULOS`) como lo pide el tema del proyecto."""
+    t = activo(pid)
+    return ((t.datos.get('rotulos') or {}).get(texto) or texto) if t else texto
+
+
+def idioma(pid) -> str | None:
+    """El idioma del corrector que pide el tema, o None (el de fábrica)."""
+    t = activo(pid)
+    return (t.datos.get('idioma') or None) if t else None
+
+
 def aviso(pid=None) -> str:
     """Por qué el reporte no sale con el tema elegido; '' si todo va bien."""
     ref = elegido(pid)

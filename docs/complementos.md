@@ -193,6 +193,8 @@ Todo es opcional menos `clave` y `nombre`; lo que no digas sale como de fábrica
 | `nombres` | el título de cada reporte: `{"presupuesto": "Propuesta económica"}` |
 | `columnas` | `presupuesto` e `insumos`: qué columnas, en qué orden, con qué `titulo` y `ancho` (pt) |
 | `firmas` | hasta cuatro `{"nombre", "cargo"}` al final del presupuesto |
+| `rotulos` | textos de **Excel y Word** con otro nombre: `{"Hoja de Metrados": "Mediciones", "Und": "Ud."}`. Solo los de `temas.ROTULOS`; cambian la presentación, nunca los datos |
+| `idioma` | el del corrector ortográfico de Word: `"es-ES"`, `"es-MX"`… (por defecto `es-PE`) |
 
 Columnas de `presupuesto`: `descripcion` (con el ítem; va primero), `unidad`,
 `cantidad`, `desglose`, `precio`, `parcial`. De `insumos`: `codigo`,
@@ -207,8 +209,8 @@ Un tema no admite HTML, CSS, SVG ni archivos de fuera del paquete.
 **En qué reportes.** Todo lo anterior, en los PDF. **Excel, Word y sus versiones
 de LibreOffice** toman lo que ya entendían de «Configurar formato»: colores de
 marca y de títulos, logo, subtítulo, mostrar u ocultar encabezado y pie, y los
-textos del pie sin número de página. No toman tipografía, márgenes, bordes,
-columnas ni firmas. El **Gantt y la Curva S** toman encabezado, pie, logo y
+textos del pie sin número de página, además de `rotulos` e `idioma`. No toman
+tipografía, márgenes, bordes, columnas ni firmas. El **Gantt y la Curva S** toman encabezado, pie, logo y
 colores de marca; exportados desde la vista del cronograma usan el tema general,
 no el del proyecto. Un reporte con otra estructura se hace con la API.
 
