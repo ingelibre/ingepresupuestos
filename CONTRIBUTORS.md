@@ -15,3 +15,4 @@ Formato — una línea por persona, en orden de llegada:
 ---
 
 - Marco Sumari (@tuxiasumari) — 2026-07-06 — autor original
+- Jesús Gracia (@jgraciar) — 2026-11-30 — Acepto el CLA v1.0

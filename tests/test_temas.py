@@ -143,7 +143,7 @@ def _texto(tipo='presupuesto', pid=PID):
     os.close(fd)
     pr.generar_pdf_archivo(tipo, pid, f, with_cover=False)
     with pdfplumber.open(f) as p:
-        t = "\n".join(x.extract_text() or '' for x in p.pages)
+        t = "\n".join(x.dedupe_chars(tolerance=1).extract_text() or '' for x in p.pages)
     os.unlink(f)
     return t
 
@@ -161,6 +161,13 @@ def test_sin_tema_el_html_es_el_de_antes():
     assert _hash(pr._base_css()) == foto.pop('css')
     ahora = {k: _hash(pr._build_html_for(k.split(':')[1], PIDS[int(k[0])])[1])
              for k in foto}
+    # En CI se comprueba además la igualdad con la revisión anterior,
+    # generada en el mismo sistema y con las mismas dependencias.
+    referencia = os.environ.get('INGEPRES_TEMAS_BASE_HTML')
+    if referencia:
+        base = json.loads(Path(referencia).read_text(encoding='utf-8'))
+        assert ahora == base
+        return
     assert ahora == foto
 
 
@@ -193,7 +200,9 @@ def test_un_tema_vacio_no_cambia_ni_un_pixel(tmp_path):
     {'columnas': {'presupuesto': [{'campo': 'descripcion'}] * 2}},
     {'columnas': {'insumos': [{'campo': 'parcial'}, {'campo': 'descripcion'}]}},
     {'columnas': {'insumos': [{'campo': 'descripcion', 'ancho': 5000}]}},
-    {'columnas': {'acus': []}}, {'firmas': [{}] * 5}, {'firmas': [{'x': 'y'}]}])
+    {'columnas': {'acus': []}}, {'firmas': [{}] * 5}, {'firmas': [{'x': 'y'}]},
+    {'rotulos': {'Texto inventado': 'x'}}, {'rotulos': {'Und': ''}},
+    {'rotulos': {'Und': 'x' * 61}}, {'idioma': 'español'}, {'idioma': 'es_ES'}])
 def test_esquema_de_tema_rechaza(cambio):
     with pytest.raises(esquema.ErrorEsquema):
         esquema.validar(tema(**cambio))
@@ -458,3 +467,101 @@ def test_los_de_ejemplo(nombre, tmp_path):
     if nombre == 'tema-propuesta':
         t = _texto()
         assert 'Propuesta económica' in t and 'Importe' in t and 'Aceptado por' in t
+
+
+# ── Rótulos e idioma de Excel y Word (PR #78, español de España) ────────────
+
+ESPANA = {'Hoja de Metrados': 'Mediciones', 'Und': 'Ud.', 'Parcial': 'Importe',
+          'Análisis de Costos Unitarios': 'Cuadro de precios descompuestos'}
+
+
+def _textos_excel(buf):
+    import openpyxl
+    wb = openpyxl.load_workbook(buf)
+    return {str(c.value) for ws in wb.worksheets for fila in ws.iter_rows()
+            for c in fila if c.value is not None}
+
+
+def test_sin_tema_los_rotulos_son_los_de_fabrica():
+    assert all(temas.rotulo(PID, t) == t for t in temas.ROTULOS)
+    assert temas.idioma(PID) is None
+
+
+def test_los_rotulos_del_tema_llegan_al_excel(tmp_path):
+    from core import exporter
+    antes = _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Hoja de Metrados' in antes and 'Mediciones' not in antes
+    poner_tema(tmp_path, rotulos=ESPANA)
+    despues = _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Mediciones' in despues and 'Hoja de Metrados' not in despues
+    acus = _textos_excel(exporter.exportar_acus(PID))
+    assert 'Cuadro de precios descompuestos' in acus and 'Importe' in acus
+    assert 'Parcial' not in acus
+
+
+def test_el_idioma_del_tema_llega_al_word(tmp_path):
+    import zipfile
+    from core import word_reports
+    poner_tema(tmp_path, rotulos=ESPANA, idioma='es-ES')
+    archivo = word_reports.generar_word_resumen_ejecutivo(
+        PID, str(tmp_path / 'resumen.docx'))
+    estilos = zipfile.ZipFile(archivo).read('word/styles.xml').decode()
+    assert 'w:val="es-ES"' in estilos and 'es-PE' not in estilos
+    doc = zipfile.ZipFile(archivo).read('word/document.xml').decode()
+    assert '>Importe<' in doc
+
+
+def test_cada_rotulo_del_codigo_esta_en_la_lista():
+    """`rotulo(pid, 'texto')` solo con textos de `temas.ROTULOS`: si no, un
+    tema no podría cambiarlo (el esquema lo rechazaría)."""
+    import ast
+    usados = set()
+    for f in ('core/exporter.py', 'core/word_reports.py'):
+        for n in ast.walk(ast.parse((RAIZ / f).read_text(encoding='utf-8'))):
+            if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'rotulo':
+                assert isinstance(n.args[1], ast.Constant), f
+                usados.add(n.args[1].value)
+    assert usados and usados <= set(temas.ROTULOS), usados - set(temas.ROTULOS)
+
+
+def test_complemento_informes_espana_real(tmp_path):
+    import zipfile
+    import openpyxl
+    from core import exporter, word_reports
+    origen = RAIZ / 'complementos' / 'informes-es'
+    m = esquema.leer((origen / 'complemento.json').read_bytes())
+    t = m['temas'][0]
+    assert set(t['rotulos']) == set(temas.ROTULOS)
+    assert set(t['nombres']) == {x[0] for x in pr.REPORT_TYPES if x[0] != 'completo'}
+
+    def numeros():
+        wb = openpyxl.load_workbook(exporter.exportar_presupuesto(PID))
+        try:
+            return [(ws.title, c.coordinate, c.value) for ws in wb.worksheets
+                    for fila in ws.iter_rows() for c in fila
+                    if c.data_type in ('n', 'f') and c.value is not None]
+        finally:
+            wb.close()
+
+    antes = numeros()
+    i = gestor.instalar(origen)
+    gestor.activar(i.id, i.paquete.huella)
+    temas.elegir_proyecto(PID, 'informes-es/espana')
+    assert temas.activo(PIDS[1]) is None
+    assert temas.idioma(PID) == 'es-ES'
+    assert numeros() == antes
+    assert 'Mediciones' in _textos_excel(exporter.exportar_metrados(PID))
+    assert 'Cuadro de precios descompuestos' in _textos_excel(exporter.exportar_acus(PID))
+    html = pr._build_html_for('presupuesto', PID)[1]
+    assert 'Medición' in html[html.index('<thead>'):html.index('</thead>')]
+    texto = _texto('presupuesto')
+    assert 'Medición' in texto, repr(texto[:5000])
+    assert 'Relación de recursos' in _texto('insumos')
+    archivo = word_reports.generar_word_resumen_ejecutivo(
+        PID, str(tmp_path / 'resumen-es.docx'))
+    with zipfile.ZipFile(archivo) as z:
+        assert 'w:val="es-ES"' in z.read('word/styles.xml').decode()
+        assert '>Importe<' in z.read('word/document.xml').decode()
+    gestor.desinstalar('informes-es')
+    assert temas.activo(PID) is None
+    assert numeros() == antes

@@ -1,0 +1,108 @@
+{
+  "esquema": 1,
+  "id": "informes-es",
+  "nombre": "Informes de España",
+  "version": "1.0.0",
+  "autor": "Jesús Gracia",
+  "licencia": "GPL-3.0-or-later",
+  "descripcion": "Localización de títulos y rótulos de informes para España, sin modificar cálculos ni datos.",
+  "categorias": [
+    "reportes"
+  ],
+  "temas": [
+    {
+      "clave": "espana",
+      "nombre": "Informes de España",
+      "idioma": "es-ES",
+      "rotulos": {
+        "Und": "Ud.",
+        "Cantidad": "Cantidad",
+        "Precio": "P. unitario",
+        "Parcial": "Importe",
+        "Análisis de Costos Unitarios": "Cuadro de precios descompuestos",
+        "Relación de Insumos": "Relación de recursos",
+        "Hoja de Metrados": "Mediciones",
+        "Hoja de Metrados de Acero": "Mediciones de armaduras",
+        "Valorización N°": "Certificación n.º",
+        "Metrado": "Medición",
+        "Valorizado": "Valorado",
+        "ANÁLISIS DE COSTOS UNITARIOS": "CUADRO DE PRECIOS DESCOMPUESTOS",
+        "Descripción Insumo": "Descripción del recurso",
+        "LISTADO TOTAL DE INSUMOS": "RELACIÓN VALORADA DE RECURSOS",
+        "Control de materiales — Kárdex de obra": "Control de materiales — Registro de existencias",
+        "Insumo": "Recurso",
+        "Ingresado": "Recibido"
+      },
+      "nombres": {
+        "memoria_descriptiva": "Memoria descriptiva",
+        "resumen": "Resumen ejecutivo",
+        "presupuesto": "Presupuesto",
+        "gastos_generales": "Desglose del resumen económico",
+        "insumos": "Relación de recursos",
+        "insumos_sub": "Relación de recursos por subpresupuesto",
+        "acus": "Cuadro de precios descompuestos",
+        "metrados": "Mediciones",
+        "especificaciones": "Especificaciones técnicas",
+        "cronograma": "Programa de trabajos — Diagrama de Gantt",
+        "cronograma_valorizado": "Programa de trabajos valorado",
+        "cronograma_adquisiciones": "Programa de aprovisionamiento",
+        "cronograma_curva_s": "Programa de trabajos — Curva S",
+        "presupuesto_formula": "Presupuesto por fórmula polinómica",
+        "presupuesto_cerrado": "Presupuesto para el cliente"
+      },
+      "columnas": {
+        "presupuesto": [
+          {
+            "campo": "descripcion",
+            "titulo": "Descripción"
+          },
+          {
+            "campo": "unidad",
+            "titulo": "Ud."
+          },
+          {
+            "campo": "cantidad",
+            "titulo": "Medición"
+          },
+          {
+            "campo": "desglose"
+          },
+          {
+            "campo": "precio",
+            "titulo": "P. unitario"
+          },
+          {
+            "campo": "parcial",
+            "titulo": "Importe"
+          }
+        ],
+        "insumos": [
+          {
+            "campo": "codigo",
+            "titulo": "Código"
+          },
+          {
+            "campo": "descripcion",
+            "titulo": "Descripción"
+          },
+          {
+            "campo": "unidad",
+            "titulo": "Ud."
+          },
+          {
+            "campo": "cantidad",
+            "titulo": "Cantidad"
+          },
+          {
+            "campo": "precio",
+            "titulo": "P. unitario"
+          },
+          {
+            "campo": "parcial",
+            "titulo": "Importe"
+          }
+        ]
+      }
+    }
+  ]
+}
