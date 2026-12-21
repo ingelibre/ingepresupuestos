@@ -153,6 +153,9 @@ def presupuesto(pid: int, usuario, complemento: str | None = None) -> api.Presup
             "ORDER BY item, id", (pid,)).fetchall())
         lineas, total = pie_efectivo(conn, pid, t['cd'])
         insumos = get_insumos_proyecto(conn, pid)
+        periodos = tuple(_periodo_certificacion(v) for v in conn.execute(
+            'SELECT numero, periodo_desde, periodo_hasta, estado FROM valorizaciones '
+            'WHERE proyecto_id=? ORDER BY numero', (pid,)))
     finally:
         conn.close()
     return api.Presupuesto(
@@ -176,7 +179,48 @@ def presupuesto(pid: int, usuario, complemento: str | None = None) -> api.Presup
         decimales_metrado=get_decimales_metrado(),
         auxiliares=auxiliares, modalidad=proy.get('modalidad') or '',
         nombre_total=(proy.get('total_nombre') or '').strip(),
-        administrador=(proy.get('administrador') or '').strip())
+        administrador=(proy.get('administrador') or '').strip(),
+        certificaciones=periodos,
+        _leer_certificacion=lambda numero: _certificacion(pid, usuario, numero))
+
+
+def _periodo_certificacion(v):
+    return api.PeriodoCertificacion(v['numero'], v['periodo_desde'] or '',
+                                     v['periodo_hasta'] or '', v['estado'] or '')
+
+
+def _certificacion(pid, usuario, numero):
+    """Solo datos de un proyecto autorizado; preservar los PU cerrados."""
+    from core.database import get_db
+    from core.valorizacion import get_valorizacion_detalle
+    conn = get_db()
+    try:
+        try:
+            proy = Operaciones(usuario)._proyecto(conn, pid)
+        except ErrorMCP as e:
+            raise api.ErrorComplemento(str(e)) from None
+        v = conn.execute('SELECT * FROM valorizaciones WHERE proyecto_id=? AND numero=?',
+                         (pid, numero)).fetchone()
+        if v is None:
+            raise api.ErrorComplemento("Certificación no encontrada en este proyecto.")
+        subs = {None: proy.get('sub_presupuesto') or ''}
+        subs.update((r['id'], r['nombre']) for r in conn.execute(
+            'SELECT id, nombre FROM sub_presupuestos WHERE proyecto_id=?', (pid,)))
+        filas, resumen = get_valorizacion_detalle(v['id'], incluir_reajuste=False)
+        if not resumen:
+            raise api.ErrorComplemento("Certificación no disponible.")
+        lineas = tuple(api.LineaCertificacion(
+            f['id'], f['item'] or '', f['descripcion'] or '', f['unidad'] or '',
+            subs.get(f['sub_presupuesto_id'], ''), f['precio_unitario'],
+            f['base_metr'], f['base_val'], f['ant_metr'], f['ant_val'],
+            f['act_metr'], f['act_val'], f['acu_metr'], f['acu_val'],
+            f['sal_metr'], f['sal_val']) for f in filas if not f['es_titulo'])
+        return api.Certificacion(_periodo_certificacion(resumen), lineas,
+                                 resumen['base_val'], resumen['ant_val'],
+                                 resumen['act_val'], resumen['acu_val'],
+                                 resumen['sal_val'])
+    finally:
+        conn.close()
 
 
 def _texto_plano(spec) -> str:

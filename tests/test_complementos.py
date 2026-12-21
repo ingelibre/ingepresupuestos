@@ -1068,3 +1068,41 @@ def test_pedir_datos_comprueba_y_el_formulario_devuelve_tipos():
                  [api.Dato('a', 'A', minimo=5, maximo=1)]):
         with pytest.raises(api.ErrorComplemento):
             contexto.comprobar_datos(malo)
+
+def test_api_certificaciones_lee_precios_cerrados_y_limita_proyecto(admin):
+    from core import valorizacion as v
+    conn = d.get_db()
+    pid = conn.execute("INSERT INTO proyectos (nombre, estado) "
+                       "VALUES ('Prueba certificaciones', 'ejecutado')").lastrowid
+    partida = conn.execute(
+        "INSERT INTO partidas (proyecto_id, item, descripcion, unidad, metrado, "
+        "precio_unitario, nivel, es_titulo) VALUES (?, '01', 'Canalización', "
+        "'m', 10, 8, 1, 0)", (pid,)).lastrowid
+    conn.commit()
+    conn.close()
+    try:
+        v1 = v.crear_valorizacion(pid, '2026-01-01', '2026-01-31')
+        assert v.set_metrado_ejecutado(v1, partida, 4)
+        v.cerrar_valorizacion(v1)
+        conn = d.get_db()
+        conn.execute("UPDATE partidas SET precio_unitario=10 WHERE id=?", (partida,))
+        conn.commit()
+        conn.close()
+        v2 = v.crear_valorizacion(pid, '2026-02-01', '2026-02-28')
+        assert v.set_metrado_ejecutado(v2, partida, 3)
+        p = contexto.presupuesto(pid, admin)
+        assert [x.numero for x in p.certificaciones] == [1, 2]
+        assert p.certificacion(1).importe_periodo == 32
+        c = p.certificacion(2)
+        assert c.importe_anterior == 32
+        assert c.importe_periodo == 30
+        assert c.importe_origen == 62
+        assert c.lineas[0].precio_unitario == 10
+        with pytest.raises(api.ErrorComplemento):
+            p.certificacion(999)
+    finally:
+        conn = d.get_db()
+        conn.execute("DELETE FROM proyectos WHERE id=?", (pid,))
+        conn.commit()
+        conn.close()
+
