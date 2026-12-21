@@ -734,7 +734,7 @@ class AgregarPartidaDialog(QDialog):
         conn = get_db()
         cu = conn.execute("SELECT * FROM biblioteca_cu WHERE id=?", (cu_id,)).fetchone()
         items = conn.execute(
-            """SELECT r.tipo, r.descripcion, r.unidad, bi.cuadrilla, bi.cantidad,
+            """SELECT bi.id, r.tipo, r.descripcion, r.unidad, bi.cuadrilla, bi.cantidad,
                       bi.desperdicio, COALESCE(bi.precio, r.precio, 0) AS precio
                FROM biblioteca_acu_items bi JOIN recursos r ON r.id=bi.recurso_id
                WHERE bi.cu_id=?""", (cu_id,)).fetchall()
@@ -783,10 +783,16 @@ class AgregarPartidaDialog(QDialog):
                 t = d['tipo'] if d['tipo'] in tot else 'MAT'
                 tot[t] += d['parcial']
                 normales.append(d)
+        from core.database import base_overhead, porcentajes_encadenados
+        if any(base_overhead(d['unidad'])=='PREV' for d in pct):
+            porcentajes_encadenados(normales+pct,sum(i['cantidad']*(i['precio'] or 0) for i in normales))
         for d in pct:
+            if any(base_overhead(i['unidad'])=='PREV' for i in pct):
+                continue
             # Misma regla que el ACU real: una sola definición en core.database.
-            from core.database import base_overhead
-            base = tot.get(base_overhead(d['unidad']), 0)
+            from core.database import importe_base_overhead
+            base = importe_base_overhead(d['unidad'], tot,
+                                         base_bruta=sum(i['cantidad']*(i['precio'] or 0) for i in normales))
             d['parcial'] = _rn((d['cantidad'] or 0) / 100 * base, 2)
 
         # Render agrupado por tipo

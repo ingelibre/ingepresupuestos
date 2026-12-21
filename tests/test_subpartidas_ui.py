@@ -128,7 +128,7 @@ def test_copiar_y_pegar_insumos_del_acu(vista, conn, monkeypatch):  # noqa: F811
     vista._pegar_acu()
     assert len(vista._acu_subs) == 1
     assert _pu(conn, p) == _pu(conn, vista.x['a'])
-    # Dentro de otra sub-partida no entra, y se avisa.
+    # Se admite pegar dentro de otra sub-partida si no produce un ciclo.
     avisos = []
     monkeypatch.setattr(QMessageBox, 'information',
                         staticmethod(lambda *a, **k: avisos.append(a[2])))
@@ -136,8 +136,8 @@ def test_copiar_y_pegar_insumos_del_acu(vista, conn, monkeypatch):  # noqa: F811
     conn.commit()
     vista.cargar_acu(s2)
     vista._pegar_acu()
-    assert avisos and vista._acu_subs == {}
-    assert not SP.contiene_subpartidas(conn, s2)
+    assert not avisos and SP.contiene_subpartidas(conn, s2)
+    assert len(vista._acu_subs)==1
 
 
 def test_guardar_en_biblioteca_la_aplana(vista, conn, monkeypatch):  # noqa: F811
@@ -159,7 +159,7 @@ def test_guardar_en_biblioteca_la_aplana(vista, conn, monkeypatch):  # noqa: F81
     assert ('ZZ MORTERO 1:4', 'SC', _pu(conn, vista.x['sub'])) in [tuple(f) for f in filas]
 
 
-def test_pestana_crear_agregar_y_un_nivel(vista, conn):             # noqa: F811
+def test_pestana_crear_agregar_y_anidar(vista, conn):             # noqa: F811
     from views.recurso_selector_dialog import RecursoSelectorDialog
     from views.subpartidas_tab import FichaSubpartidaDialog
     f = FichaSubpartidaDialog(vista.x['pid'])
@@ -184,12 +184,21 @@ def test_pestana_crear_agregar_y_un_nivel(vista, conn):             # noqa: F811
     dlg._agregar()
     assert conn.execute("SELECT cantidad FROM acu_items WHERE partida_id=? AND"
                         " sub_partida_id=?", (vista.x['b'], f.sub_id)).fetchone()[0] == 0.5
-    # En el ACU de una sub-partida la pestaña queda apagada.
+    # Un auxiliar puede contener otro, pero no a sí mismo ni a un antecesor.
     otra = RecursoSelectorDialog(f.sub_id, {}, parent=vista)
     _VIVAS.append(otra)
-    assert not otra.tab_subs.btn_nueva.isEnabled()
+    assert otra.tab_subs.btn_nueva.isEnabled()
     otra.tab_subs.cargar(vista.x['sub'])
-    assert 'no puede contener otra' in otra.tab_subs.agregar()
+    assert not otra.tab_subs.agregar()
+    otra.tab_subs.cargar(f.sub_id)
+    assert 'sí misma' in otra.tab_subs.agregar()
+    vista.cargar_acu(vista.x['b'])
+    vista._abrir_subpartida(f.sub_id)
+    vista._abrir_subpartida(vista.x['sub'])
+    vista._volver_de_subpartida()
+    assert vista._partida_actual_id==f.sub_id
+    vista._volver_de_subpartida()
+    assert vista._partida_actual_id==vista.x['b']
 
 
 def test_eliminar_en_uso_pregunta(vista, conn, monkeypatch):        # noqa: F811
